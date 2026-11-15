@@ -16,7 +16,11 @@ services:
       - ./deploy/envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
     depends_on:
       - api
+      - dashboard
       - auth
+
+  dashboard:
+    build: ./apps/dashboard
 
   api:
     build:

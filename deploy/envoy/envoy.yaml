@@ -25,6 +25,18 @@ static_resources:
                               disabled: true
                         - match: { prefix: "/api/v1/organizations/" }
                           route: { cluster: api }
+                        - match: { path: "/" }
+                          route: { cluster: dashboard }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        - match: { prefix: "/assets/" }
+                          route: { cluster: dashboard }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
                         - match: { prefix: "/" }
                           direct_response: { status: 404 }
                           typed_per_filter_config:
@@ -81,3 +93,13 @@ static_resources:
               - endpoint:
                   address:
                     socket_address: { address: api, port_value: 3001 }
+    - name: dashboard
+      type: STRICT_DNS
+      connect_timeout: 1s
+      load_assignment:
+        cluster_name: dashboard
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: dashboard, port_value: 80 }

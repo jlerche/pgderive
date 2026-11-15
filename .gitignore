@@ -13,3 +13,6 @@ __pycache__/
 /.env
 
 /services/auth/node_modules/
+
+/apps/dashboard/node_modules/
+/apps/dashboard/dist/

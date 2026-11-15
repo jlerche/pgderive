@@ -32,3 +32,15 @@ local stack and its auth data. Restarting the database alone also discards its
 data. Use `docker compose down` followed by `docker compose up --build -d`
 to initialize a fresh database and rerun migrations. The credentials and listener are
 for local use.
+
+The dashboard at `http://localhost:8080/` supports creating an account,
+signing in, and signing out. Local signup uses email and password with
+verification disabled. A local SMTP inbox such as Mailpit becomes useful when
+developing verification, password reset, or email invitations.
+
+### Authentication roadmap
+
+Email and password are the starting point while we build the dashboard.
+Planned account flows include email verification, password reset, and
+organization invitations. OIDC SSO will be available out of the box at no
+extra charge.
