@@ -5,6 +5,7 @@ use super::{
 };
 use crate::engine::Batch;
 use anyhow::{Context, Result, ensure};
+use bytes::Bytes;
 use object_store::{ObjectStore, ObjectStoreExt, path::Path};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -74,17 +75,17 @@ impl ObjectRef {
     pub fn schema(&self) -> &str {
         &self.schema
     }
-    pub(super) async fn index_bytes(&self, store: &Arc<dyn ObjectStore>) -> Result<Vec<u8>> {
+    pub(super) async fn index_bytes(&self, store: &Arc<dyn ObjectStore>) -> Result<Bytes> {
         self.validate_identity()?;
         ensure!(
             self.bytes > 0 && self.bytes <= u64::try_from(super::bounded::MAX_BYTES)?,
             "invalid index byte limit"
         );
-        let path = Path::from(self.path.clone());
+        let path = Path::from(self.path.as_str());
         ensure!(store.head(&path).await?.size == self.bytes, "root size mismatch");
         let bytes = store.get_range(&path, 0..self.bytes).await?;
         ensure!(hash_matches(&bytes, &self.hash), "root checksum mismatch");
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
     /// Content-addressed object path.
     #[must_use]
@@ -253,8 +254,10 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         cache: Arc<BlockCache>,
     ) -> Result<Self> {
         ensure!(reference.schema == schema, "batch schema mismatch");
-        let bytes = reference.index_bytes(&store).await?;
-        let mut index: Root<(K, V)> = serde_json::from_slice(&bytes)?;
+        let mut index: Root<(K, V)> = {
+            let bytes = reference.index_bytes(&store).await?;
+            serde_json::from_slice(&bytes)?
+        };
         ensure!(index.schema == schema, "object schema mismatch");
         index.validate()?;
         if let Some(pack) = &index.pack {
@@ -288,8 +291,8 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             cache,
             span: None,
         };
-        if let Some(address) = batch.index.node.clone() {
-            batch.node(&address).await?;
+        if let Some(address) = &batch.index.node {
+            batch.node(address).await?;
         }
         if let Some(range) = selection {
             batch.install_span(range).await?;
@@ -407,18 +410,20 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if let Some(pages) = self.span.as_ref().and_then(|span| span.pages.as_ref()) {
             return pages.get(ordinal).cloned().context("invalid extent block ordinal");
         }
-        let mut address = self.index.node.as_ref().context("empty object index")?.clone();
+        let root = self.index.node.as_ref().context("empty object index")?;
         ensure!(ordinal < self.block_count(), "invalid block ordinal");
         let mut relative = ordinal + self.span.as_ref().map_or(0, |span| span.range.start);
+        let mut node = self.node(root).await?;
         loop {
-            match self.node(&address).await?.as_ref() {
+            let address = match node.as_ref() {
                 Node::Leaf(leaves) => {
                     return leaves.get(relative).cloned().context("missing index leaf");
                 }
-                Node::Branch(children) => {
-                    address = super::index::ordinal_child(children, &mut relative)?;
-                }
-            }
+                Node::Branch(children) => super::index::ordinal_child(children, &mut relative)?,
+            };
+            // Own the selected child before releasing the decoded parent page.
+            drop(node);
+            node = self.node(&address).await?;
         }
     }
     pub(super) async fn seek_block(
@@ -442,20 +447,17 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if before(&root.last) {
             return Ok(None);
         }
-        let mut address = root.clone();
         let mut ordinal = 0;
+        let mut node = self.node(root).await?;
         loop {
-            let node = self.node(&address).await?;
-            match node.as_ref() {
-                Node::Leaf(_) => return Ok(Some((ordinal, node))),
-                Node::Branch(children) => {
-                    let Some(child) = super::index::seek_child(children, before, &mut ordinal)
-                    else {
-                        return Ok(None);
-                    };
-                    address = child;
-                }
-            }
+            let Node::Branch(children) = node.as_ref() else {
+                return Ok(Some((ordinal, node)));
+            };
+            let Some(address) = super::index::seek_child(children, before, &mut ordinal) else {
+                return Ok(None);
+            };
+            drop(node);
+            node = self.node(&address).await?;
         }
     }
 
@@ -649,9 +651,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let block = &leaf.block;
         let range =
             block.offset..block.offset.checked_add(block.length).context("block range overflow")?;
-        let key = Self::encoded_key(block);
-        let cached = match &self.cache.encoded {
-            Some(cache) => cache.get(&key, &block.hash).await,
+        let disk = self.cache.encoded.as_ref().map(|cache| (cache, Self::encoded_key(block)));
+        let cached = match &disk {
+            Some((cache, key)) => cache.get(key, &block.hash).await,
             None => None,
         };
         let bytes = if let Some(bytes) = cached {
@@ -667,9 +669,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
                 anyhow::bail!("object block checksum mismatch");
             }
             if self.cache.admits_encoded()
-                && let Some(cache) = &self.cache.encoded
+                && let Some((cache, key)) = &disk
             {
-                cache.insert(&key, bytes.clone());
+                cache.insert(key, bytes.clone());
             }
             bytes
         };
