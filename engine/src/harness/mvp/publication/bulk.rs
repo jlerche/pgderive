@@ -9,12 +9,12 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, std::hash::Hash, Serialize, Deserialize)]
-struct Native(Option<String>, Option<String>, Option<Vec<Option<String>>>, Option<String>);
+struct Native(Option<String>, Option<String>, Option<String>, Option<String>);
 fn native(number: &str, id: &str) -> Native {
     Native(
         Some(number.into()),
         Some("é🙂'".repeat(20000)),
-        Some(vec![Some("x".into()), None, Some(String::new())]),
+        Some(r#"{x,NULL,""}"#.into()),
         Some(id.into()),
     )
 }

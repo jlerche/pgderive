@@ -103,7 +103,7 @@ impl Typed {
         resolve: &impl Fn(&ColumnRef) -> Result<u32>,
     ) -> Result<Derivation> {
         use Derivation::{Explicit, Implicit, Indeterminate};
-        let collatable = matches!(self.oid, 25 | 1043 | 705);
+        let collatable = matches!(self.oid, 25 | 705 | 1009 | 1043);
         if let Value::Call(call) = &self.value {
             if let Some(collation) = call.result_collation {
                 return Ok(collation);

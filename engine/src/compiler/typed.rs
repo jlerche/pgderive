@@ -138,6 +138,7 @@ pub(super) fn bind(
                         | 21
                         | 23
                         | 25
+                        | 1009
                         | 1043
                         | 1700
                         | 2950
@@ -328,7 +329,7 @@ pub(super) fn computed(
         typed.oid = 25;
     }
     ensure!(
-        (typed.oid == 3802 && typed.as_column().is_some())
+        (matches!(typed.oid, 1009 | 3802) && typed.as_column().is_some())
             || matches!(
                 typed.oid,
                 16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186

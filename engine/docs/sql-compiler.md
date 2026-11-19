@@ -215,6 +215,12 @@ exact send representation, including distinct numeric scales and SQL NULL
 versus JSON null. JSONB can be carried through a row cutoff ordered by a
 supported key of another type. JSONB operators, casts, primary keys and SQL
 comparison keys are deferred.
+Direct text[] projections preserve array dimensions, lower bounds, element
+order, NULL elements and collation through snapshot, CDC and restart. Star
+projection and cutoffs ordered by supported non-array keys can carry text[].
+The sink reads canonical array text with array_nulls enabled. Diagnostic SQL
+replay must enable array_nulls on its PostgreSQL session. Array primary keys,
+comparisons, casts, constructors, subscripting and cardinality remain deferred.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,
 rules or RLS are unsupported; initialization verifies the owned table layout.

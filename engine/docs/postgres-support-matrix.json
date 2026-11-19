@@ -13,6 +13,7 @@
     21,
     23,
     25,
+    1009,
     1043,
     1082,
     1114,
@@ -25,8 +26,7 @@
   "unsupported_source_type_oids": [
     700,
     701,
-    1007,
-    1009
+    1007
   ],
   "scalar_functions": [
     {
@@ -1166,6 +1166,20 @@
       ]
     },
     {
+      "id": "text-array-projection",
+      "status": "bounded",
+      "domain": "Native text[] columns preserve dimensions, lower bounds, NULL elements, collation and exact send identity. Direct and star projections may pass through a cutoff ordered by a supported non-array key. Array primary keys, comparison, casts, constructors and element operations are deferred.",
+      "implementation": [
+        "src/source/contract.rs",
+        "src/compiler/projection.rs",
+        "src/catalog/sink/rows.rs",
+        "src/semantics.rs"
+      ],
+      "qualification": [
+        "scripts/text_array_projection_harness.py"
+      ]
+    },
+    {
       "id": "jsonb-projection",
       "status": "bounded",
       "domain": "Direct JSONB projection through canonical PostgreSQL text, including when selecting rows by a supported non-JSONB sort key. Preserves SQL NULL, JSON null, duplicate occurrences and exact native send identity. JSONB primary keys and JSONB operators, casts and SQL comparison keys are deferred.",
@@ -1366,11 +1380,6 @@
     {
       "oid": 1007,
       "sql_type": "integer[]",
-      "error_contains": "unsupported source column contract"
-    },
-    {
-      "oid": 1009,
-      "sql_type": "text[]",
       "error_contains": "unsupported source column contract"
     }
   ]

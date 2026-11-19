@@ -92,11 +92,7 @@ impl ResultColumn {
         Ok(format!("{} pg_catalog.{}{collation}", quote(&self.name), self.type_spec()?))
     }
     pub(super) fn value(&self, tuple: &str, index: usize) -> Result<String> {
-        Ok(if self.oid == 1009 {
-            format!(
-                "CASE WHEN {tuple}->1->{index}='null'::jsonb THEN NULL ELSE ARRAY(SELECT pg_catalog.jsonb_array_elements_text({tuple}->1->{index})) END"
-            )
-        } else if matches!(self.oid, 1114 | 1184) {
+        Ok(if matches!(self.oid, 1114 | 1184) {
             self.timestamp_value(tuple, index)?
         } else if self.oid == 1186
             && self.modifier == crate::temporal::Precision::INTERVAL_FOUR_DIGITS

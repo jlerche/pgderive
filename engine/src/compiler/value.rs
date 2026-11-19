@@ -9,6 +9,7 @@ pub enum Value {
     // including proper prefixes, as well as exact equality.
     Bytea(String),
     Jsonb(String),
+    TextArray(String),
     Integer(i64),
     Numeric(crate::numeric::Numeric),
     Uuid([u8; 16]),
@@ -24,6 +25,7 @@ pub fn decode(oid: u32, text: &str) -> Result<Value> {
             _ => anyhow::bail!("invalid native boolean"),
         },
         17 => Ok(Value::Bytea(text.into())),
+        1009 => Ok(Value::TextArray(text.into())),
         3802 => Ok(Value::Jsonb(text.into())),
         20 | 21 | 23 => Ok(Value::Integer(text.parse()?)),
         1700 => Ok(Value::Numeric(crate::numeric::Numeric::parse(text)?)),
@@ -94,7 +96,10 @@ impl Value {
             Self::Boolean(value) => if value { "t" } else { "f" }.into(),
             Self::Integer(value) => value.to_string(),
             Self::Numeric(value) => value.text(),
-            Self::Text(value) | Self::Bytea(value) | Self::Jsonb(value) => value,
+            Self::Text(value)
+            | Self::Bytea(value)
+            | Self::Jsonb(value)
+            | Self::TextArray(value) => value,
             Self::Timestamp(value) => value.text(oid)?,
             Self::Uuid(bytes) => uuid_text(bytes)?,
             Self::Interval(value) => value.text(),
