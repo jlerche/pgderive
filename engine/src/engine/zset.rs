@@ -94,6 +94,17 @@ impl<T: Ord + Clone> ZSet<T> {
         self.entries.iter().map(|(tuple, weight)| (tuple, weight))
     }
 
+    pub(crate) fn key_range(
+        &self,
+        below: impl Fn(&T) -> bool,
+        through: impl Fn(&T) -> bool,
+    ) -> impl Iterator<Item = (&T, &i64)> {
+        let start = self.entries.partition_point(|(tuple, _)| below(tuple));
+        let rest = &self.entries[start..];
+        let end = rest.partition_point(|(tuple, _)| through(tuple));
+        rest[..end].iter().map(|(tuple, weight)| (tuple, weight))
+    }
+
     // Only finalized, sorted, unique, nonzero entries can reach cursor storage.
     pub(super) fn shared_entries(&self) -> Arc<Vec<(T, i64)>> {
         Arc::clone(&self.entries)

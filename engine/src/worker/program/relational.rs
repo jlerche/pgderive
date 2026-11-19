@@ -103,6 +103,8 @@ fn bind(
         Node::CrossKey { .. } => Operator::Project(super::bindings::cross_key()),
         Node::EquijoinKey { keys, .. } => Operator::Project(super::bindings::key_by(keys)),
         Node::Join { .. } => Operator::Join(join_map()),
+        Node::BandInput { column, .. } => Operator::Project(super::band_join::input(column)),
+        Node::BandJoin { offsets, .. } => Operator::Window(super::band_join::operator(*offsets)),
         Node::Partition { spec, .. } => Operator::Partition(partition_operator(spec, settings)),
         Node::Output { .. } => Operator::Project(output(projected)),
         Node::SetDistinct { columns, .. } => {
@@ -234,12 +236,16 @@ fn expand(
 
 fn join_map() -> Project<Key, (Row, Row), Key, Row> {
     Project::new(|key: &Key, pair: &(Row, Row)| {
-        let mut row = pair.0.clone();
-        for (name, value) in &pair.1 {
-            ensure!(row.insert(name.clone(), value.clone()).is_none(), "duplicate joined field");
-        }
-        Ok(Some((key.clone(), row)))
+        Ok(Some((key.clone(), joined_row(&pair.0, &pair.1)?)))
     })
+}
+
+pub(super) fn joined_row(left: &Row, right: &Row) -> Result<Row> {
+    let mut row = left.clone();
+    for (name, value) in right {
+        ensure!(row.insert(name.clone(), value.clone()).is_none(), "duplicate joined field");
+    }
+    Ok(row)
 }
 
 pub(in crate::worker) fn map(

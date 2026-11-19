@@ -7,7 +7,7 @@
     "numeric_arithmetic": 19,
     "temporal_arithmetic": 40,
     "join_predicate": 29,
-    "outer_join": 51,
+    "outer_join": 52,
     "ordering": 18,
     "ordering_domains": 14,
     "unordered": 17,
@@ -295,6 +295,7 @@
     "outer_join--full-using-varchar-text",
     "outer_join--full-where",
     "outer_join--inner-band",
+    "outer_join--inner-indexed-band",
     "outer_join--inner-using",
     "outer_join--inner-using-collation",
     "outer_join--inner-using-mixed-numeric",
@@ -1784,6 +1785,11 @@
       "oracle_checks": 12,
       "restarts": 1
     },
+    "outer_join--inner-indexed-band": {
+      "commits": 11,
+      "oracle_checks": 12,
+      "restarts": 1
+    },
     "outer_join--inner-using": {
       "commits": 11,
       "oracle_checks": 12,
@@ -2594,7 +2600,7 @@
     "scripts/numeric_compiler_harness.py": "d79b31a3a2390895a5f26b9530f58916e93a3143c0378b347635f5a8406a0ce7",
     "scripts/ordering_domains_harness.py": "d1684eacd7bcd02a524f689c32cc166ed9f384ed4b8fc2793487fe3d415bb377",
     "scripts/ordering_harness.py": "8dff6f3c89937c36c0f086350a01e02d9a4f711e5f53398226974cd555987d62",
-    "scripts/outer_join_harness.py": "51ccb9e85a7dfc6301566dbf256e1af6b9ed7c888fb684d3c0c05af9a4a6f9ee",
+    "scripts/outer_join_harness.py": "a2ab42e58337027c57008ffc1b0aa990afa2c66b51b70c89dac82e5e085a1a74",
     "scripts/partition_compiler_harness.py": "009120f50a23ee9f7fdb8d03c3343af3d317df5072f44d5567ae9bee6af1fdeb",
     "scripts/prefix_window_harness.py": "d4f3c611e359db4688e9e396e8c24bf117f77ff94eeddf6faf4417829ed2252b",
     "scripts/query_ordered_state_harness.py": "d95365d32ac871be1995c12ee1eae50e0d27c3d945dd49ff7ec42f97254fbc32",
@@ -2613,5 +2619,5 @@
     "scripts/worker_case_shard.py": "c9923643432a2a298bbb4195bdd04a6d5cd97061dd4c24a1eba3e4d6c4f0bd49",
     "scripts/worker_harness.py": "005ab8aa6a1a488755973a0c728dbb41bd922d07d6065666379a26de047ff032"
   },
-  "fixture_sha256": "f4fed47ea7e5b76edc8dc3b9ccf918ed3491ac00401787184ac84549a2fe0b6d"
+  "fixture_sha256": "1f0469f71790f1770fa97f32383b7ba91fc8e568988c6305a50dec7f4e9c251d"
 }

@@ -57,8 +57,32 @@ as needed to settle transitions between matched and unmatched output. Scans
 can still cost a Cartesian product in the worst case. The candidate work
 budget is `execution.contributions` (10,000,000 by default). Outer match
 tracking is also bounded by `execution.output_bytes` (64 MiB by default).
-An exceeded limit leaves the last durable publication intact. A specialized
-range index would be a separate performance slice.
+An exceeded limit leaves the last durable publication intact.
+
+### Ordered integral band INNER JOIN
+
+For a keyless INNER JOIN with an inclusive band such as
+`r.price BETWEEN l.center::bigint - 2 AND l.center::bigint + 3`, Pgderive
+indexes both inputs by signed integral order. The center must be a smallint
+or integer column explicitly widened to bigint before applying constant
+int32 offsets; the probe may be smallint, integer, or bigint. The widening
+makes both bounds safe over the full admitted center domain. Equivalent
+inclusive comparisons in the same ON clause are recognized. Other predicates
+use the existing join path.
+
+Each delta probes the matching range in the opposite old arrangement. The
+right delta uses the inverse band, and the same-tick cross term seeks in the
+ordered right delta. NULL keys do not match. Full rows remain the weighted
+identities, and all three terms consolidate exactly before narrowing. This
+reuses the seek-and-stop traversal in Feldera's `dynamic/join_range.rs` while
+keeping Pgderive's synchronized old boundaries.
+
+The locality test holds the delta and matched band fixed while adding unrelated
+rows to both sides and disabling the decoded cache. Candidate visits and
+selected data pages stay bounded. Index reads still depend on index depth
+and the number of overlapping runs; narrow bands do not eliminate output
+fan-out or maintenance. Existing registrations that select this plan require
+a rebuild to install the two ordered arrangements.
 
 The LEFT join plan records its ON predicate explicitly, including its absence.
 Existing LEFT join registrations therefore require an explicit rebuild before

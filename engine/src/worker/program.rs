@@ -1,4 +1,5 @@
 mod aggregate;
+mod band_join;
 mod bindings;
 mod distinct;
 mod distinct_statistics;

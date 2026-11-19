@@ -16,6 +16,14 @@ S includes every participating input from that boundary, not a mixture of source
 transactions. A published result may lag the current source database. Comparing it
 with a fresh SELECT over newer tables is not a correctness oracle. Qualification
 fixtures must control writes or reconstruct the matching source state separately.
+One publication epoch can combine consecutive complete source commits. The
+engine evaluates the net change at the epoch endpoint. A transient evaluation
+error can disappear when a later commit in that epoch retracts the offending
+input. With epoch coalescing disabled, the worker evaluates each commit
+separately and can observe that error. A grouped evaluation that fails can
+retry with narrower epochs to expose its valid prefix. These publication
+boundaries therefore affect which transient errors can be observed.
+
 Source LSNs identify source progress; DBSP ticks describe computation order, not
 wall-clock time or PostgreSQL snapshots available to arbitrary later connections.
 

@@ -535,6 +535,24 @@ impl Predicate {
         collect(&self.0, &mut out);
         out
     }
+    pub(super) fn integral_band(&self) -> Option<IntegralBand> {
+        let (Expr::And(terms) | Expr::Quals(terms)) = &self.0 else { return None };
+        let [first, second] = terms.as_slice() else { return None };
+        let a = integral_band_bound(first)?;
+        let b = integral_band_bound(second)?;
+        let (lower, upper) = if a.lower { (a, b) } else { (b, a) };
+        (lower.lower
+            && !upper.lower
+            && lower.center == upper.center
+            && lower.probe == upper.probe
+            && lower.offset <= upper.offset)
+            .then(|| IntegralBand {
+                center: lower.center.clone(),
+                probe: lower.probe.clone(),
+                offsets: [lower.offset, upper.offset],
+            })
+    }
+
     pub(super) fn row_number_cutoff(&self, field: &str) -> Option<usize> {
         let Expr::Compare(compare, left, right) = &self.0 else {
             return None;
@@ -620,4 +638,31 @@ impl Expr {
             Self::Not(value) | Self::BooleanTest { input: value, .. } => value.cost(),
         }
     }
+}
+
+pub(super) struct IntegralBand {
+    pub(super) center: ColumnRef,
+    pub(super) probe: ColumnRef,
+    pub(super) offsets: [i64; 2],
+}
+
+struct BandBound<'a> {
+    lower: bool,
+    center: &'a ColumnRef,
+    probe: &'a ColumnRef,
+    offset: i64,
+}
+
+fn integral_band_bound(expr: &Expr) -> Option<BandBound<'_>> {
+    let Expr::Compare(compare, a, b) = expr else { return None };
+    let (probe, bound, lower) = match compare {
+        Compare::Ge if a.as_column().is_some() => (a, b, true),
+        Compare::Le if a.as_column().is_some() => (a, b, false),
+        Compare::Le => (b, a, true),
+        Compare::Ge => (b, a, false),
+        _ => return None,
+    };
+    let probe = probe.as_column()?;
+    let (center, offset) = bound.integral_band_offset()?;
+    matches!(probe.oid, 20 | 21 | 23).then_some(BandBound { lower, center, probe, offset })
 }

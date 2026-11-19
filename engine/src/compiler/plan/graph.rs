@@ -109,6 +109,7 @@ impl<'a> Graph<'a> {
                 columns.iter().map(|column| column.reference.name.clone()).collect()
             }
             Node::Filter { input, .. }
+            | Node::BandInput { input, .. }
             | Node::EquijoinKey { input, .. }
             | Node::CrossKey { input, .. }
             | Node::LeftJoinInput { input, .. }
@@ -124,7 +125,7 @@ impl<'a> Graph<'a> {
             Node::Rebind { fields, .. } => {
                 fields.iter().map(|field| field.output.name.clone()).collect()
             }
-            Node::Join { left, right, .. } => {
+            Node::Join { left, right, .. } | Node::BandJoin { left, right, .. } => {
                 let mut out = self.columns(left)?;
                 out.extend(self.columns(right)?);
                 out

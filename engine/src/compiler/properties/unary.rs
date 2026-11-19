@@ -19,7 +19,7 @@ impl Analysis {
     ) -> Result<Properties> {
         match node {
             Node::Source { source, .. } => Self::source(contract, ir, *source),
-            Node::Join { id, left, right } => {
+            Node::Join { id, left, right } | Node::BandJoin { id, left, right, .. } => {
                 super::joins::inner(self.edge(left)?, self.edge(right)?, id)
             }
             Node::Union { id, left, right } => {
@@ -85,6 +85,12 @@ impl Analysis {
             | Node::SetDistinct { .. }
             | Node::SetOperation { .. } => self.grouping(ir, node)?,
             Node::Expand { id, input, series } => expanded(self.edge(input)?, id, series)?,
+            Node::BandInput { input, column, .. } => {
+                let mut facts = self.edge(input)?.clone();
+                facts.navigation.clear();
+                facts.non_null([column.name.clone()]);
+                facts
+            }
             Node::TopKInput { input, .. }
             | Node::PrefixInput { input, .. }
             | Node::Sorted { input, .. }
@@ -92,6 +98,7 @@ impl Analysis {
             Node::TopK { id, input, spec } => ranked(self.edge(input)?, id, spec.field.as_deref()),
             Node::PrefixWindow { id, left, spec, .. } => partition(self.edge(left)?, id, spec)?,
             Node::Source { .. }
+            | Node::BandJoin { .. }
             | Node::Join { .. }
             | Node::Union { .. }
             | Node::LeftJoin { .. }

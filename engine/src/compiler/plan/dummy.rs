@@ -97,6 +97,8 @@ fn empties(graph: &Graph<'_>, edge: &str) -> Result<Option<String>> {
     Ok(match consumer {
         Node::Filter { .. }
         | Node::Map { .. }
+        | Node::BandInput { .. }
+        | Node::BandJoin { .. }
         | Node::EquijoinKey { .. }
         | Node::CrossKey { .. }
         | Node::Join { .. }

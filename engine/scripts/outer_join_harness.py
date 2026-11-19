@@ -30,6 +30,7 @@ CASES = {
     'full-residual': Case(variant='residual'),
     'right-keyless': Case('RIGHT', variant='keyless'),
     'inner-band': Case('INNER', variant='band'),
+    'inner-indexed-band': Case('INNER', variant='indexed-band'),
     'left-band': Case('LEFT', variant='band'),
     'right-band': Case('RIGHT', variant='band'),
     'full-true': Case(variant='true'), 'full-false': Case(variant='false'),
@@ -179,6 +180,7 @@ class OuterFixture(SqlFixture):
                      'keyless': 'a.group_id<b.price', 'true': 'true',
                      'false': 'false', 'null': 'NULL',
                      'band': 'b.price BETWEEN a.k AND a.group_id',
+                     'indexed-band': 'b.price BETWEEN a.k::bigint - 2 AND a.k::bigint + 3',
                      'folded-true': 'a.k<b.k OR TRUE',
                      'folded-false': 'a.k<b.k AND 1=0',
                      'folded-null': 'a.k < NULL::integer'}.get(case.variant, 'a.k=b.k')
@@ -221,6 +223,9 @@ class OuterFixture(SqlFixture):
             return True
         if variant == 'keyless':
             return greater(b['price'], a['group_id'])
+        if variant == 'indexed-band':
+            center, value = a['k'], b['price']
+            return center is not None and value is not None and center - 2 <= value <= center + 3
         if variant == 'band':
             lo, value, hi = a['k'], b['price'], a['group_id']
             return lo is not None and value is not None and hi is not None and lo <= value <= hi
