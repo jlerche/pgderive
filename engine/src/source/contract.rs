@@ -225,7 +225,7 @@ pub(super) fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
 const SOURCE_TYPE_OIDS: &[u32] =
-    &[16, 17, 20, 21, 23, 25, 1043, 1082, 2950, 1114, 1184, 1186, 1700];
+    &[16, 17, 20, 21, 23, 25, 1043, 1082, 2950, 1114, 1184, 1186, 1700, 3802];
 
 pub(super) fn validate_columns(columns: &[Column]) -> Result<()> {
     ensure!(
@@ -243,6 +243,10 @@ pub(super) fn validate_columns(columns: &[Column]) -> Result<()> {
             "invalid source column layout"
         );
         previous = column.position;
+        ensure!(
+            !(column.primary && column.oid == 3802),
+            "JSONB source primary keys are unsupported"
+        );
         ensure!(
             SOURCE_TYPE_OIDS.contains(&column.oid) && !(column.primary && column.nullable),
             "unsupported source column contract"

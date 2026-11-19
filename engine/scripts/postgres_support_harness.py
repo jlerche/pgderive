@@ -166,7 +166,7 @@ class SupportFixture(SqlFixture):
             ADD COLUMN small_value smallint, ADD COLUMN large_value bigint,
             ADD COLUMN codepoint integer, ADD COLUMN vartext varchar(64),
             ADD COLUMN event_time timestamptz, ADD COLUMN local_time timestamp, ADD COLUMN amount numeric,
-            ADD COLUMN on_date date, ADD COLUMN span interval, ADD COLUMN payload bytea, ADD COLUMN hex_input text;
+            ADD COLUMN on_date date, ADD COLUMN span interval, ADD COLUMN payload bytea, ADD COLUMN hex_input text, ADD COLUMN document jsonb;
             UPDATE {self.name}.auction SET
             category=CASE WHEN id IN(1,2) THEN '2ABC_fOO-bar BOB''S É🙂á Zıß' WHEN id=3 THEN ''
                           WHEN id=4 THEN NULL ELSE 'sKip me' END,

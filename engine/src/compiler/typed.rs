@@ -133,7 +133,19 @@ pub(super) fn bind(
             ensure!(
                 matches!(
                     column.oid,
-                    16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
+                    16 | 17
+                        | 20
+                        | 21
+                        | 23
+                        | 25
+                        | 1043
+                        | 1700
+                        | 2950
+                        | 1082
+                        | 1114
+                        | 1184
+                        | 1186
+                        | 3802
                 ),
                 "column type is not available in-engine typed expressions"
             );
@@ -316,10 +328,11 @@ pub(super) fn computed(
         typed.oid = 25;
     }
     ensure!(
-        matches!(
-            typed.oid,
-            16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
-        ),
+        (typed.oid == 3802 && typed.as_column().is_some())
+            || matches!(
+                typed.oid,
+                16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
+            ),
         "computed scalar requires supported native type"
     );
     typed.projected_column(computed, &format!("@typed_{scope:?}_"))

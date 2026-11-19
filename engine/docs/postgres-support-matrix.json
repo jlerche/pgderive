@@ -19,14 +19,14 @@
     1184,
     1186,
     1700,
-    2950
+    2950,
+    3802
   ],
   "unsupported_source_type_oids": [
     700,
     701,
     1007,
-    1009,
-    3802
+    1009
   ],
   "scalar_functions": [
     {
@@ -1166,6 +1166,20 @@
       ]
     },
     {
+      "id": "jsonb-projection",
+      "status": "bounded",
+      "domain": "Direct JSONB projection through canonical PostgreSQL text, including when selecting rows by a supported non-JSONB sort key. Preserves SQL NULL, JSON null, duplicate occurrences and exact native send identity. JSONB primary keys and JSONB operators, casts and SQL comparison keys are deferred.",
+      "implementation": [
+        "src/compiler/projection.rs",
+        "src/compiler/value.rs",
+        "src/worker/program/topk_encoding.rs",
+        "src/catalog/sink/rows.rs"
+      ],
+      "qualification": [
+        "scripts/jsonb_projection_harness.py"
+      ]
+    },
+    {
       "id": "scalar-functions",
       "status": "bounded",
       "domain": "Only scalar_functions signatures and declared coercions. Strict NULL propagation after eager argument evaluation. CASE/COALESCE remain lazy. Integer overflow, expansion budgets and invalid code points fail without publication.",
@@ -1357,11 +1371,6 @@
     {
       "oid": 1009,
       "sql_type": "text[]",
-      "error_contains": "unsupported source column contract"
-    },
-    {
-      "oid": 3802,
-      "sql_type": "jsonb",
       "error_contains": "unsupported source column contract"
     }
   ]

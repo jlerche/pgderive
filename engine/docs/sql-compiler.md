@@ -191,7 +191,7 @@ occurrence maps. Engine arrangements and retained operands remain object-backed.
 The first implementation limits each publication to 1,000,000 physical row changes
 and scans the destination for retractions. Supported output types remain bounded:
 bool, bytea, int2/int4/int8, text/varchar, UUID, date, timestamp/timestamptz,
-interval, numeric and text[]. Direct bytea columns retain their PostgreSQL type
+interval, numeric, JSONB and text[]. Direct bytea columns retain their PostgreSQL type
 and exact bytes. Snapshot and pgoutput use canonical hex on the wire, preserving
 empty values, SQL NULLs and duplicate occurrences across retractions and restart.
 The hex representation counts toward existing execution size limits.
@@ -210,6 +210,11 @@ An INNER JOIN can use conjunctive equality between bytea columns from opposite
 inputs as an [indexed join key](join-predicates.md#indexed-bytea-inner-join).
 Bytea casts, implicit string conversion, other direct bytea join comparisons,
 bytea window sort keys, and bytea DISTINCT ON keys remain outside this subset.
+Direct JSONB projections preserve PostgreSQL's canonical document text and
+exact send representation, including distinct numeric scales and SQL NULL
+versus JSON null. JSONB can be carried through a row cutoff ordered by a
+supported key of another type. JSONB operators, casts, primary keys and SQL
+comparison keys are deferred.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,
 rules or RLS are unsupported; initialization verifies the owned table layout.
