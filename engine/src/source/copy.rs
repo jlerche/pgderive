@@ -31,7 +31,7 @@ impl SnapshotReader {
         limits: Limits,
     ) -> Result<Self> {
         let limits = limits.validate()?;
-        sql.batch_execute("SET LOCAL row_security=off; SET LOCAL search_path=pg_catalog; SET LOCAL DateStyle='ISO,MDY'; SET LOCAL TimeZone='UTC'; SET LOCAL IntervalStyle='iso_8601'; SET LOCAL extra_float_digits=3").await?;
+        sql.batch_execute("SET LOCAL row_security=off; SET LOCAL search_path=pg_catalog; SET LOCAL DateStyle='ISO,MDY'; SET LOCAL TimeZone='UTC'; SET LOCAL IntervalStyle='iso_8601'; SET LOCAL extra_float_digits=3; SET LOCAL bytea_output=hex").await?;
         contract.validate()?;
         contract.verify(sql).await?;
         ensure!(projection.len() == contract.relations.len(), "snapshot projection count mismatch");

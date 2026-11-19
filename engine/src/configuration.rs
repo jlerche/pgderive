@@ -140,7 +140,9 @@ impl Config {
         .with_max_message_size(crate::replication::MAX_PAYLOAD)
         .with_port(pg.port)
         .with_tls(tls)
-        .with_options("-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601")
+        .with_options(
+            "-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601 -c bytea_output=hex",
+        )
     }
 }
 

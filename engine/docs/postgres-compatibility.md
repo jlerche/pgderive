@@ -169,7 +169,9 @@ session configuration happen during initialization. Evaluation
 uses the bound program without semantic catalog queries or repeated session SETs.
 Workers set pg_catalog search_path, UTC, ISO/MDY
 DateStyle, ISO intervals and extra_float_digits=3 during initialization; callers
-must keep that session context stable for the worker lifetime.
+must keep that session context stable for the worker lifetime. Snapshot COPY
+and logical replication pin `bytea_output=hex` so both produce the same canonical
+bytea identity even with an escape-format database default.
 
 Incompatible serialized source bindings are rejected. Development changes cut
 over directly to the current format and require fresh registration/bootstrap;

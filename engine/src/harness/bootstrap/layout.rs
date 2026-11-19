@@ -38,7 +38,7 @@ pub(super) async fn check(
         format!(
             "ALTER TABLE {first} ADD COLUMN generated bigint GENERATED ALWAYS AS (id+1) STORED"
         ),
-        format!("ALTER TABLE {first} ADD COLUMN unsupported bytea"),
+        format!("ALTER TABLE {first} ADD COLUMN added bytea"),
     ] {
         let tx = sql.transaction().await?;
         tx.batch_execute(&change).await?;

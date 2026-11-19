@@ -190,7 +190,12 @@ occurrence maps. Engine arrangements and retained operands remain object-backed.
 
 The first implementation limits each publication to 1,000,000 physical row changes
 and scans the destination for retractions. Supported output types remain bounded:
-bool, int2/int4/int8, text/varchar, UUID, timestamp/timestamptz, numeric and text[].
+bool, bytea, int2/int4/int8, text/varchar, UUID, date, timestamp/timestamptz,
+interval, numeric and text[]. Direct bytea columns retain their PostgreSQL type
+and exact bytes. Snapshot and pgoutput use canonical hex on the wire, preserving
+empty values, SQL NULLs and duplicate occurrences across retractions and restart.
+The hex representation counts toward existing execution size limits.
+Bytea casts, comparisons, binary operators and encode/decode remain unsupported.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,
 rules or RLS are unsupported; initialization verifies the owned table layout.

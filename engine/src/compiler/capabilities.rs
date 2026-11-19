@@ -211,6 +211,7 @@ pub(in crate::compiler) fn type_name(oid: u32) -> String {
     let name = match oid {
         0 => "untyped NULL",
         16 => "boolean",
+        17 => "bytea",
         20 => "bigint",
         21 => "smallint",
         23 => "integer",

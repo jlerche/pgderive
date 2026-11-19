@@ -4,10 +4,11 @@
   "environment": {
     "parser": "PostgreSQL 17.7 grammar pinned by pg_query",
     "live_qualification": "PostgreSQL 17 owned fixtures; exact runtime/catalog identity bound per registration",
-    "execution_settings": "pg_catalog search_path, UTF8, UTC, ISO/MDY dates, ISO intervals; deterministic source collations only"
+    "execution_settings": "pg_catalog search_path, UTF8, UTC, ISO/MDY dates, ISO intervals, canonical hex bytea transport; deterministic source collations only"
   },
   "source_type_oids": [
     16,
+    17,
     20,
     21,
     23,
@@ -1128,6 +1129,20 @@
       "qualification": [
         "scripts/native_compiler_harness.py",
         "scripts/projection_compiler_harness.py"
+      ]
+    },
+    {
+      "id": "bytea-projection",
+      "status": "bounded",
+      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Binary expressions and encode/decode remain unsupported.",
+      "implementation": [
+        "src/source/copy.rs",
+        "src/configuration.rs",
+        "src/compiler/projection.rs",
+        "src/catalog/sink/rows.rs"
+      ],
+      "qualification": [
+        "scripts/bytea_projection_harness.py"
       ]
     },
     {

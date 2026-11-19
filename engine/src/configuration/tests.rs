@@ -72,7 +72,7 @@ fn replication_pins_canonical_native_text_settings() -> Result<()> {
     assert_eq!(settings.max_message_size, crate::replication::MAX_PAYLOAD);
     assert_eq!(
         settings.options.as_deref(),
-        Some("-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601")
+        Some("-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601 -c bytea_output=hex")
     );
     Ok(())
 }

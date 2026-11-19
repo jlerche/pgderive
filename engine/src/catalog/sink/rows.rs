@@ -137,6 +137,7 @@ pub(super) fn declaration(columns: &[ResultColumn]) -> Result<String> {
 pub(super) fn native(oid: u32) -> Result<(&'static str, &'static str)> {
     Ok(match oid {
         16 => ("bool", "boolsend"),
+        17 => ("bytea", "byteasend"),
         20 => ("int8", "int8send"),
         21 => ("int2", "int2send"),
         23 => ("int4", "int4send"),
