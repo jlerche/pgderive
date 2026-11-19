@@ -187,20 +187,26 @@ fn cast(value: Native, source: u32, oid: u32, typmod: Option<Modifier>) -> Resul
 
 fn concatenate(left: Option<Native>, right: Option<Native>) -> Result<Option<Native>> {
     match (left, right) {
-        (Some(Native::Text(mut left)), Some(Native::Text(right))) => {
-            ensure!(
-                left.len()
-                    .checked_add(right.len())
-                    .is_some_and(|size| size <= super::TEXT_OUTPUT_LIMIT),
-                "concatenation output exceeds 16 MiB engine budget"
-            );
-            left.try_reserve_exact(right.len()).context("allocate text concatenation")?;
-            left.push_str(&right);
-            Ok(Some(Native::Text(left)))
+        (Some(Native::Text(left)), Some(Native::Text(right))) => {
+            Ok(Some(Native::Text(append_concat(left, &right)?)))
+        }
+        (Some(Native::Bytea(left)), Some(Native::Bytea(right))) => {
+            let right = right.strip_prefix(r"\x").context(PlanFault("invalid canonical bytea"))?;
+            Ok(Some(Native::Bytea(append_concat(left, right)?)))
         }
         (None, _) | (_, None) => Ok(None),
         _ => Err(PlanFault("invalid concatenation operands").into()),
     }
+}
+
+fn append_concat(mut left: String, right: &str) -> Result<String> {
+    ensure!(
+        left.len().checked_add(right.len()).is_some_and(|size| size <= super::TEXT_OUTPUT_LIMIT),
+        "concatenation output exceeds 16 MiB engine budget"
+    );
+    left.try_reserve_exact(right.len()).context("allocate concatenation")?;
+    left.push_str(right);
+    Ok(left)
 }
 
 fn numeric(value: Native) -> Result<Numeric> {

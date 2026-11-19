@@ -1148,11 +1148,13 @@
     {
       "id": "bytea-projection",
       "status": "bounded",
-      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Binary operators remain unsupported. Encode and decode accept only a constant hex format (case insensitive) or NULL.",
+      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Scalar equality, inequality, NULL-safe distinctness and strict concatenation accept bytea operands or a bare NULL. Ordering, implicit string conversion and direct bytea comparisons in JOIN ON are excluded from this slice. Encode and decode accept only a constant hex format (case insensitive) or NULL.",
       "implementation": [
         "src/source/copy.rs",
         "src/configuration.rs",
         "src/compiler/projection.rs",
+        "src/compiler/expression.rs",
+        "src/compiler/typed/evaluate.rs",
         "src/compiler/typed/functions/kernels/binary.rs",
         "src/catalog/sink/rows.rs"
       ],

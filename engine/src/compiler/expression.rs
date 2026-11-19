@@ -246,7 +246,7 @@ fn comparison_oid(left: Option<u32>, right: Option<u32>, literals: [u32; 2]) -> 
         left.or(right).unwrap_or_else(|| literals.into_iter().find(|oid| *oid != 0).unwrap_or(25))
     };
     ensure!(
-        matches!(oid, 16 | 20 | 21 | 23 | 1700 | 25 | 1043 | 2950 | 1082 | 1114 | 1184 | 1186),
+        matches!(oid, 16 | 17 | 20 | 21 | 23 | 1700 | 25 | 1043 | 2950 | 1082 | 1114 | 1184 | 1186),
         "SQL type: unsupported comparison type"
     );
     Ok(oid)
@@ -258,6 +258,13 @@ pub(super) fn check_comparison(
     text: TextCollation<'_>,
 ) -> Result<()> {
     let oid = left.oid();
+    if oid == 17 {
+        ensure!(text.is_none(), "bytea comparisons in JOIN ON are unsupported");
+        ensure!(
+            matches!(op, Compare::Eq | Compare::Ne),
+            "bytea ordering comparisons are unsupported"
+        );
+    }
     if matches!(oid, 25 | 1043) && text.is_none() {
         ensure!(
             matches!(op, Compare::Eq | Compare::Ne) && (left.is_constant() || right.is_constant()),

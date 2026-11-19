@@ -277,6 +277,16 @@ fn remainder(left: Typed, right: Typed) -> Result<Typed> {
 }
 
 fn concat(left: Typed, right: Typed) -> Result<Typed> {
+    if left.oid == 17 || right.oid == 17 {
+        ensure!(
+            matches!(left.oid, 0 | 17) && matches!(right.oid, 0 | 17),
+            "bytea concatenation requires two bytea operands or an untyped NULL"
+        );
+        return Ok(Typed {
+            oid: 17,
+            value: Value::Concat { left: Box::new(left), right: Box::new(right) },
+        });
+    }
     ensure!(
         matches!(left.oid, 0 | 25 | 705) && matches!(right.oid, 0 | 25 | 705),
         "concatenation requires text operands"
