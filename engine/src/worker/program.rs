@@ -1,6 +1,8 @@
 mod aggregate;
 mod band_join;
 mod bindings;
+#[cfg(test)]
+mod bytea_join_tests;
 mod distinct;
 mod distinct_statistics;
 mod group_cursor;

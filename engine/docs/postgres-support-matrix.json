@@ -1148,7 +1148,7 @@
     {
       "id": "bytea-projection",
       "status": "bounded",
-      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Scalar equality, inequality, NULL-safe distinctness and strict concatenation accept bytea operands or a bare NULL. Scalar ordering uses unsigned lexicographic comparison, with a shorter common prefix first. ORDER BY supports LIMIT/OFFSET and WITH TIES. Implicit string conversion, direct bytea comparisons in JOIN ON, and bytea window sort keys remain excluded. Encode and decode accept only a constant hex format (case insensitive) or NULL.",
+      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Scalar equality, inequality, NULL-safe distinctness and strict concatenation accept bytea operands or a bare NULL. Scalar ordering uses unsigned lexicographic comparison, with a shorter common prefix first. ORDER BY supports LIMIT/OFFSET and WITH TIES. INNER JOIN accepts conjunctive equality between opposite-side bytea columns as an exact navigation key. Implicit string conversion, other direct bytea join comparisons, and bytea window sort keys remain excluded. Encode and decode accept only a constant hex format (case insensitive) or NULL.",
       "implementation": [
         "src/source/copy.rs",
         "src/configuration.rs",
@@ -1160,7 +1160,9 @@
       ],
       "qualification": [
         "scripts/bytea_projection_harness.py",
-        "scripts/bytea_ordering_harness.py"
+        "scripts/bytea_ordering_harness.py",
+        "scripts/bytea_join_harness.py",
+        "src/worker/program/bytea_join_tests.rs"
       ]
     },
     {

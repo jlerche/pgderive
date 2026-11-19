@@ -44,7 +44,8 @@ impl Builder<'_> {
         condition: Option<&Ast>,
     ) -> Result<Edge> {
         let id = format!("tree_join_{}", self.joins);
-        let mut bound = keys::condition(condition, &left.columns, &right.columns, &id)?;
+        let mut bound =
+            keys::condition(condition, &left.columns, &right.columns, &id, kind == Kind::Inner)?;
         if kind == Kind::Full && bound.keys.is_empty() {
             fold_full_condition(&mut bound)?;
         }

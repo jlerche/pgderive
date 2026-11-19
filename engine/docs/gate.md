@@ -46,12 +46,12 @@ or supplying a report with missing histories or oracle checks.
 
 ## Focused live boundaries
 
-The default worker suite retains 134 result cases plus rebuild and tenant reports:
+The default worker suite retains 135 result cases plus rebuild and tenant reports:
 
 - A memtable/checkpoint case and publication while a checkpoint upload is held.
 - Real result-table pgoutput decoding, PostgreSQL codec/support checks and
-  native bytea projection, ordering and cold restart, and projection publication with a
-  lost COMMIT reply.
+  native bytea projection, ordering, indexed join and cold restart, and projection
+  publication with a lost COMMIT reply.
 - Transaction faults before/after authoritative COMMIT and five witnessed process
   kills during bootstrap PUT, restore GET, publication COMMIT, checkpoint COMMIT
   and physical deletion.
@@ -113,7 +113,7 @@ phases and the semantic-report verifier to pass. A unit or semantic-report
 failure still waits for live cleanup/evidence preservation before returning an
 error. In the full profile, the same isolated lanes run replication, the
 PostgreSQL expression-error corpus, the complete query matrix and operational
-harnesses. The full worker verifier requires 932 distinct result reports and
+harnesses. The full worker verifier requires 933 distinct result reports and
 the named rebuild, health, TLS, recovery, container and capacity evidence. The expression-error shards retain all 1,286 cases in the original
 order within each shard; the gate verifies each shard against the pinned corpus.
 The 80 composition-matrix histories also run in shards with complete transactions

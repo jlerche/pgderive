@@ -105,7 +105,12 @@ def qualify(output, command, _mode):
                  'requires a constant hex format'),
                 ('mixed-concat', f'SELECT a.payload || a.category FROM {source} a',
                  'bytea concatenation requires two bytea operands'),
-                ('join-only-bytea', f'SELECT a.payload FROM {source} a JOIN {source} b ON a.payload=b.payload',
+                ('outer-bytea-join', f'SELECT a.payload FROM {source} a LEFT JOIN {source} b '
+                 'ON a.payload=b.payload', 'bytea comparisons in JOIN ON are unsupported'),
+                ('range-bytea-join', f'SELECT a.payload FROM {source} a JOIN {source} b '
+                 'ON a.payload<b.payload', 'bytea comparisons in JOIN ON are unsupported'),
+                ('computed-bytea-join', f'SELECT a.payload FROM {source} a JOIN {source} b '
+                 "ON (a.payload || decode('','hex'))=b.payload",
                  'bytea comparisons in JOIN ON are unsupported'),
             ):
                 fixture.sql('EXPLAIN ' + query)

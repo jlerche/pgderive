@@ -206,7 +206,9 @@ NULL-safe distinctness with two bytea expressions or a bare NULL. Concatenation
 Scalar comparison and ORDER BY compare unsigned bytes lexicographically.
 A proper prefix sorts first in ascending order. LIMIT, OFFSET and FETCH WITH
 TIES preserve the existing NULL placement and duplicate semantics.
-Bytea casts, implicit string conversion, direct bytea comparisons in JOIN ON,
+An INNER JOIN can use conjunctive equality between bytea columns from opposite
+inputs as an [indexed join key](join-predicates.md#indexed-bytea-inner-join).
+Bytea casts, implicit string conversion, other direct bytea join comparisons,
 bytea window sort keys, and bytea DISTINCT ON keys remain outside this subset.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,

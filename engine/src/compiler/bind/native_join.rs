@@ -147,7 +147,7 @@ impl Builder<'_> {
         (alias, checked, condition): (String, bool, Option<&pg_query::Node>),
     ) -> Result<Edge> {
         let id = format!("tree_join_{}", self.joins);
-        let bound = keys::condition(condition, &left.columns, &right.columns, &id)?;
+        let bound = keys::condition(condition, &left.columns, &right.columns, &id, false)?;
         ensure!(
             !checked || bound.predicate.is_none(),
             "scalar correlation requires indexable equality"

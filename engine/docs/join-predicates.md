@@ -59,6 +59,22 @@ budget is `execution.contributions` (10,000,000 by default). Outer match
 tracking is also bounded by `execution.output_bytes` (64 MiB by default).
 An exceeded limit leaves the last durable publication intact.
 
+### Indexed bytea INNER JOIN
+
+A top-level equality conjunct between bytea columns on opposite inputs uses the
+same exact-key arrangements as other native keys. Canonical hex identifies the
+entire byte sequence independent of collation. Empty values participate and NULL
+keys never match. Each probe retains the complete input tuple and its signed
+weight, so duplicate values and simultaneous updates still exercise all three
+delta terms. Direct bytea range conditions, computed bytea key expressions,
+outer joins on bytea keys and bytea USING keys are deferred.
+
+The cold locality test fixes the matched key and deltas while growing unrelated
+rows on both sides. It bounds candidate pair contributions, decoded rows and
+cold reads. Object index depth and the number of overlapping runs can still affect
+metadata reads. The live harness compares the native PostgreSQL materialized view
+and an independent byte-level oracle across CDC, retractions and cold restart.
+
 ### Ordered integral band INNER JOIN
 
 For a keyless INNER JOIN with an inclusive band such as

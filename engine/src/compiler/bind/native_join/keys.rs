@@ -25,12 +25,13 @@ struct Operand {
 struct Scope<'a> {
     all: Vec<Column>,
     left: &'a [Column],
+    bytea_keys: bool,
 }
 impl<'a> Scope<'a> {
-    fn new(left: &'a [Column], right: &[Column]) -> Self {
+    fn new(left: &'a [Column], right: &[Column], bytea_keys: bool) -> Self {
         let mut all = left.to_vec();
         all.extend_from_slice(right);
-        Self { all, left }
+        Self { all, left, bytea_keys }
     }
     fn collation(&self, value: &ColumnRef) -> Result<u32> {
         self.all
@@ -70,7 +71,7 @@ impl Bound {
     const fn new() -> Self {
         Self { keys: Vec::new(), computed: [Vec::new(), Vec::new()], predicate: None }
     }
-    fn key(&mut self, a: Operand, b: Operand, prefix: &str) -> Result<bool> {
+    fn key(&mut self, a: Operand, b: Operand, prefix: &str, bytea_keys: bool) -> Result<bool> {
         if !matches!((a.sides, b.sides), (1, 2) | (2, 1)) {
             return Ok(false);
         }
@@ -80,8 +81,13 @@ impl Bound {
         let compatible = aoid == boid
             || (matches!(aoid, 20 | 21 | 23) && matches!(boid, 20 | 21 | 23))
             || (matches!(aoid, 25 | 1043) && matches!(boid, 25 | 1043));
+        let native_bytea = bytea_keys
+            && aoid == 17
+            && a.expression.as_column().is_some()
+            && b.expression.as_column().is_some();
         if !compatible
-            || !matches!(aoid, 16 | 20 | 21 | 23 | 25 | 1043 | 1082 | 1700 | 2950 | 1114 | 1184)
+            || !(native_bytea
+                || matches!(aoid, 16 | 20 | 21 | 23 | 25 | 1043 | 1082 | 1700 | 2950 | 1114 | 1184))
         {
             return Ok(false);
         }
@@ -118,11 +124,11 @@ pub(super) fn bind(
     right: &[Column],
     prefix: &str,
 ) -> Result<Bound> {
-    let scope = Scope::new(left, right);
+    let scope = Scope::new(left, right, false);
     let mut bound = Bound::new();
     for (a, b) in names {
         ensure!(
-            bound.key(scope.operand(a)?, scope.operand(b)?, prefix)?,
+            bound.key(scope.operand(a)?, scope.operand(b)?, prefix, false)?,
             "ON equality must connect compatible side-local inputs"
         );
     }
@@ -134,8 +140,9 @@ pub(super) fn condition(
     left: &[Column],
     right: &[Column],
     prefix: &str,
+    bytea_keys: bool,
 ) -> Result<Bound> {
-    let scope = Scope::new(left, right);
+    let scope = Scope::new(left, right, bytea_keys);
     let mut bound = Bound::new();
     let mut residual = Vec::new();
     if let Some(condition) = condition {
@@ -175,7 +182,7 @@ fn conjunct(
             let b = scope.operand(crate::compiler::parser::scalar::key(optional(
                 value.rexpr.as_deref(),
             )?)?)?;
-            if bound.key(a, b, prefix)? {
+            if bound.key(a, b, prefix, scope.bytea_keys)? {
                 return Ok(());
             }
         }
@@ -202,7 +209,7 @@ pub(super) fn using(pairs: &[super::using::Pair], prefix: &str) -> Result<Bound>
             expression: typed::Typed::set_cast(pair.right.value.clone(), pair.oid, None)?,
             collation: pair.right.collation,
         };
-        ensure!(bound.key(left, right, prefix)?, "incompatible USING key types");
+        ensure!(bound.key(left, right, prefix, false)?, "incompatible USING key types");
     }
     bound.normalize();
     Ok(bound)

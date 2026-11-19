@@ -64,7 +64,7 @@ impl Builder<'_> {
         self.map(&mut left, computed, &format!("mark_{}_probe", self.joins));
         let columns = left.columns.clone();
         let id = format!("tree_join_{}", self.joins);
-        let bound = keys::condition(condition, &left.columns, &right.columns, &id)?;
+        let bound = keys::condition(condition, &left.columns, &right.columns, &id, false)?;
         validate_correlation(&bound, quantified.is_some() || ordered, has_residual)?;
         let cutoff = if let Some(cutoff) = cutoff {
             let (cutoff, keys) = self.mark_cutoff(&mut right, cutoff, &bound)?;
