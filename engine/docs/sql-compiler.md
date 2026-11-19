@@ -200,11 +200,14 @@ native bytea. The format argument must be a constant case-insensitive `hex` or
 NULL. Both calls propagate SQL NULL. Decoding accepts mixed-case digits and
 spaces, tabs, carriage returns and newlines between byte pairs. Invalid digits
 and a missing final digit fail evaluation before publication.
-Scalar bytea comparisons support `=`, `<>` and NULL-safe distinctness with
-two bytea expressions or a bare NULL. Concatenation (`||`) returns bytea,
-appends bytes in operand order, and propagates NULL. Bytea casts, implicit
-string conversion, ordering, direct bytea comparisons in JOIN ON and other
-binary operations remain outside this subset.
+Scalar bytea comparisons support `=`, `<>`, `<`, `<=`, `>`, `>=` and
+NULL-safe distinctness with two bytea expressions or a bare NULL. Concatenation
+(`||`) returns bytea, appends bytes in operand order, and propagates NULL.
+Scalar comparison and ORDER BY compare unsigned bytes lexicographically.
+A proper prefix sorts first in ascending order. LIMIT, OFFSET and FETCH WITH
+TIES preserve the existing NULL placement and duplicate semantics.
+Bytea casts, implicit string conversion, direct bytea comparisons in JOIN ON,
+bytea window sort keys, and bytea DISTINCT ON keys remain outside this subset.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,
 rules or RLS are unsupported; initialization verifies the owned table layout.

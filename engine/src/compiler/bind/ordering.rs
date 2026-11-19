@@ -54,7 +54,7 @@ pub(super) fn apply(
             "COLLATE requires text ordering"
         );
         ensure!(
-            crate::compiler::partition::orderable(column.oid),
+            column.oid == 17 || crate::compiler::partition::orderable(column.oid),
             "unsupported ORDER BY native type"
         );
         ensure!(

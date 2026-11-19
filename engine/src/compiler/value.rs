@@ -5,6 +5,8 @@ use serde::Serialize;
 pub enum Value {
     Boolean(bool),
     Text(String),
+    // Canonical lowercase hex with a fixed prefix preserves unsigned byte order,
+    // including proper prefixes, as well as exact equality.
     Bytea(String),
     Integer(i64),
     Numeric(crate::numeric::Numeric),

@@ -258,13 +258,7 @@ pub(super) fn check_comparison(
     text: TextCollation<'_>,
 ) -> Result<()> {
     let oid = left.oid();
-    if oid == 17 {
-        ensure!(text.is_none(), "bytea comparisons in JOIN ON are unsupported");
-        ensure!(
-            matches!(op, Compare::Eq | Compare::Ne),
-            "bytea ordering comparisons are unsupported"
-        );
-    }
+    ensure!(oid != 17 || text.is_none(), "bytea comparisons in JOIN ON are unsupported");
     if matches!(oid, 25 | 1043) && text.is_none() {
         ensure!(
             matches!(op, Compare::Eq | Compare::Ne) && (left.is_constant() || right.is_constant()),

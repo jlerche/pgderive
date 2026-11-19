@@ -25,7 +25,7 @@ PostgreSQL computation fallback, or placement report.
 | Family | Implemented path and limits |
 | --- | --- |
 | Native scalar source codecs | Boolean, integral, text/varchar, UUID, date, timestamps, full interval and bounded exact numeric; source modifiers and environment captured |
-| Native bytea projection and expressions | Direct column output with exact bytes, NULLs and duplicates through snapshot, CDC, retractions and restart. Snapshot and replication use canonical hex transport. Local encode/decode support constant hex format. Scalar equality, NULL-safe distinctness and concatenation operate on native bytea. See `scripts/bytea_projection_harness.py`. |
+| Native bytea projection and expressions | Direct column output with exact bytes, NULLs and duplicates through snapshot, CDC, retractions and restart. Snapshot and replication use canonical hex transport. Local encode/decode support constant hex format. Scalar comparison and concatenation operate on native bytea. Ordered selection uses unsigned lexicographic byte order. See `scripts/bytea_projection_harness.py` and `scripts/bytea_ordering_harness.py`. |
 | Integral casts and +, -, * | Checked native widths in Rust; unavailable casts reject |
 | CASE/COALESCE and predicates | Local lazy branches and SQL NULL behavior in supported typed domains |
 | Numeric arithmetic | Exact bounded coefficient/scale +, -, *, /, numeric AVG, rounding and checked numeric/integral/typmod casts; [contract](numeric-arithmetic.md) |

@@ -105,8 +105,6 @@ def qualify(output, command, _mode):
                  'requires a constant hex format'),
                 ('mixed-concat', f'SELECT a.payload || a.category FROM {source} a',
                  'bytea concatenation requires two bytea operands'),
-                ('ordering', f'SELECT a.payload < a.payload FROM {source} a',
-                 'bytea ordering comparisons are unsupported'),
                 ('join-only-bytea', f'SELECT a.payload FROM {source} a JOIN {source} b ON a.payload=b.payload',
                  'bytea comparisons in JOIN ON are unsupported'),
             ):

@@ -107,6 +107,7 @@ fn encoded_order_matches_signed_boundaries_and_mixed_null_prefixes() -> Result<(
 fn native_tokens_match_shared_scalar_order_and_variable_prefixes() -> Result<()> {
     for (oid, values) in [
         (16, vec!["f", "t"]),
+        (17, vec![r"\x", r"\x00", r"\x0000", r"\x01", r"\x7f", r"\x80", r"\xff", r"\xff00"]),
         (
             2950,
             vec![
