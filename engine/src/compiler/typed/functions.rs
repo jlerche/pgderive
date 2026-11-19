@@ -86,6 +86,16 @@ fn bind_signature(name: &str, arguments: Vec<Typed>) -> Result<Typed> {
     if matches!(signature.operation, registry::Builtin::Extract | registry::Builtin::DateTrunc) {
         validate_calendar(&arguments, signature)?;
     }
+    if matches!(signature.operation, registry::Builtin::Encode | registry::Builtin::Decode) {
+        let format = arguments.get(1).context("missing bytea encoding format")?;
+        ensure!(format.is_constant(), "function {name} requires a constant hex format");
+        ensure!(
+            format
+                .evaluate(&crate::transaction::Row::new())?
+                .is_none_or(|value| value.eq_ignore_ascii_case("hex")),
+            "function {name} supports only the hex format"
+        );
+    }
     let result_collation = if signature.operation.is_ascii_case_conversion() {
         let input = arguments.first().context("missing case conversion input")?;
         let collation = input.derive_collation(&|column| Ok(column.collation))?;

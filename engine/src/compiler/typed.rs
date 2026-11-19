@@ -306,11 +306,10 @@ pub(super) fn computed(
         typed.oid = 25;
     }
     ensure!(
-        (typed.oid == 17 && typed.as_column().is_some())
-            || matches!(
-                typed.oid,
-                16 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
-            ),
+        matches!(
+            typed.oid,
+            16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
+        ),
         "computed scalar requires supported native type"
     );
     typed.projected_column(computed, &format!("@typed_{scope:?}_"))

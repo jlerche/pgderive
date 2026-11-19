@@ -30,6 +30,20 @@
   ],
   "scalar_functions": [
     {
+      "name": "encode",
+      "input_oids": [17, 25],
+      "result_oid": 25,
+      "expression": "encode(a.payload,'hex')",
+      "arguments": [{"column": "payload"}, {"literal": "hex"}]
+    },
+    {
+      "name": "decode",
+      "input_oids": [25, 25],
+      "result_oid": 17,
+      "expression": "decode(a.hex_input,'hex')",
+      "arguments": [{"column": "hex_input"}, {"literal": "hex"}]
+    },
+    {
       "name": "initcap",
       "input_oids": [25],
       "result_oid": 25,
@@ -1134,11 +1148,12 @@
     {
       "id": "bytea-projection",
       "status": "bounded",
-      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Binary expressions and encode/decode remain unsupported.",
+      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Binary operators remain unsupported. Encode and decode accept only a constant hex format (case insensitive) or NULL.",
       "implementation": [
         "src/source/copy.rs",
         "src/configuration.rs",
         "src/compiler/projection.rs",
+        "src/compiler/typed/functions/kernels/binary.rs",
         "src/catalog/sink/rows.rs"
       ],
       "qualification": [

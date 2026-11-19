@@ -195,7 +195,12 @@ interval, numeric and text[]. Direct bytea columns retain their PostgreSQL type
 and exact bytes. Snapshot and pgoutput use canonical hex on the wire, preserving
 empty values, SQL NULLs and duplicate occurrences across retractions and restart.
 The hex representation counts toward existing execution size limits.
-Bytea casts, comparisons, binary operators and encode/decode remain unsupported.
+`encode(bytea, 'hex')` returns lowercase text and `decode(text, 'hex')` returns
+native bytea. The format argument must be a constant case-insensitive `hex` or
+NULL. Both calls propagate SQL NULL. Decoding accepts mixed-case digits and
+spaces, tabs, carriage returns and newlines between byte pairs. Invalid digits
+and a missing final digit fail evaluation before publication. Bytea casts,
+comparisons, binary operators and other formats remain unsupported.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,
 rules or RLS are unsupported; initialization verifies the owned table layout.

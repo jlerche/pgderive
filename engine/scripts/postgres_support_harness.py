@@ -83,8 +83,12 @@ def evaluate(case, row):
             for argument in case['arguments']]
     if any(value is None for value in args):
         return None
-    text, *rest = args
     name = case['name']
+    text, *rest = args
+    if name == 'encode':
+        return bytes.fromhex(text.removeprefix('\\x')).hex()
+    if name == 'decode':
+        return '\\x' + bytes.fromhex(text).hex()
     if name in ['length', 'char_length', 'character_length']:
         return len(text)
     if name in ['octet_length', 'bit_length']:
@@ -155,14 +159,14 @@ def evaluate(case, row):
 class SupportFixture(SqlFixture):
     def __init__(self, output, cases):
         super().__init__(output, False)
-        self.pg[1:1] = ['-q','-c',"SET DateStyle='ISO,MDY'; SET TimeZone='UTC'; SET IntervalStyle='iso_8601'"]
+        self.pg[1:1] = ['-q','-c',"SET DateStyle='ISO,MDY'; SET TimeZone='UTC'; SET IntervalStyle='iso_8601'; SET bytea_output='hex'"]
         self.cases = cases
         self.labels = ['v' + str(index) for index in range(len(self.cases))]
         self.sql(f'''ALTER TABLE {self.name}.auction
             ADD COLUMN small_value smallint, ADD COLUMN large_value bigint,
             ADD COLUMN codepoint integer, ADD COLUMN vartext varchar(64),
             ADD COLUMN event_time timestamptz, ADD COLUMN local_time timestamp, ADD COLUMN amount numeric,
-            ADD COLUMN on_date date, ADD COLUMN span interval, ADD COLUMN payload bytea;
+            ADD COLUMN on_date date, ADD COLUMN span interval, ADD COLUMN payload bytea, ADD COLUMN hex_input text;
             UPDATE {self.name}.auction SET
             category=CASE WHEN id IN(1,2) THEN '2ABC_fOO-bar BOB''S É🙂á Zıß' WHEN id=3 THEN ''
                           WHEN id=4 THEN NULL ELSE 'sKip me' END,
@@ -173,6 +177,8 @@ class SupportFixture(SqlFixture):
             vartext=CASE WHEN id=4 THEN NULL ELSE '界🙂' END,
             event_time='2024-03-10 01:30:00-05',local_time='2024-03-10 01:30:00',amount=3.14,
             on_date=CASE WHEN id=4 THEN NULL ELSE '2024-02-29'::date END,
+            payload=CASE WHEN id IN (1,2) THEN pg_catalog.decode('00ff80','hex') WHEN id=3 THEN ''::bytea END,
+            hex_input=CASE WHEN id IN (1,2) THEN ' aF 01 ' WHEN id=3 THEN '' END,
             span=CASE WHEN id=4 THEN NULL ELSE 'P1Y1M1DT2H3M4.123456S'::interval END''')
         self.query = ('SELECT ' + ','.join(case['expression'] + ' AS ' + label
                       for case, label in zip(self.cases, self.labels))

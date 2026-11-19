@@ -3,6 +3,7 @@ use super::super::TEXT_OUTPUT_LIMIT;
 use crate::compiler::capabilities::Builtin;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
+mod binary;
 
 pub(super) fn evaluate(
     operation: Builtin,
@@ -42,6 +43,8 @@ pub(super) fn evaluate(
             Ok(value.to_string())
         }
         Builtin::Hex => hexadecimal(first, input_oid),
+        Builtin::Encode => binary::encode_hex(first),
+        Builtin::Decode => binary::decode_hex(first),
         Builtin::Length => count(first.chars().count()),
         Builtin::OctetLength => count(first.len()),
         Builtin::BitLength => count(first.len().checked_mul(8).context("bit length overflow")?),

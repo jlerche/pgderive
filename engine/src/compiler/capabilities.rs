@@ -24,6 +24,8 @@ pub(in crate::compiler) enum Builtin {
     SplitPart,
     Substring,
     Hex,
+    Encode,
+    Decode,
     Abs,
     Round,
     Trunc,
@@ -67,6 +69,8 @@ impl Signature {
     }
 }
 const SIGNATURES: &[Signature] = &[
+    Signature::strict("encode", &[17, 25], 25, Builtin::Encode),
+    Signature::strict("decode", &[25, 25], 17, Builtin::Decode),
     Signature::strict("extract", &[25, 1082], 1700, Builtin::Extract),
     Signature::strict("date_trunc", &[25, 1082], 1184, Builtin::DateTrunc),
     Signature::strict("extract", &[25, 1114], 1700, Builtin::Extract),
@@ -201,6 +205,7 @@ const fn compatible(expected: u32, actual: u32, operation: Builtin) -> bool {
         return expected == actual;
     }
     match expected {
+        17 => matches!(actual, 0 | 17),
         25 => matches!(actual, 0 | 25 | 1043 | 705),
         23 => matches!(actual, 0 | 21 | 23),
         1700 => matches!(actual, 0 | 20 | 21 | 23 | 705 | 1700),

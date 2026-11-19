@@ -18,7 +18,7 @@ fn scalar(oid: u32, text: &str) -> Result<String> {
             format!("{:016x}", super::super::order::biased(value.sort_value(), false))
         }
         Value::Numeric(value) => value.order_key(),
-        Value::Text(value) => value,
+        Value::Text(value) | Value::Bytea(value) => value,
         Value::Uuid(value) => {
             let mut text = String::new();
             for byte in value {

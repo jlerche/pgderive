@@ -3,6 +3,7 @@
 from collections import Counter
 import hashlib
 import json
+import subprocess
 from uuid import uuid4
 
 from multi_tenant_memory_harness import database
@@ -19,22 +20,51 @@ class ByteaFixture(SqlFixture):
     def __init__(self, output, db):
         super().__init__(output, False, database=db)
         self.source = self.name + '.auction'
-        self.labels = ['bytes']
-        self.query = f'SELECT a.payload AS bytes FROM {self.source} a WHERE a.category IS NOT NULL'
+        self.labels = ['bytes', 'encoded', 'decoded', 'roundtrip', 'null_input', 'null_format']
+        self.query = (f"SELECT a.payload AS bytes, pg_catalog.encode(a.payload,'hEx') AS encoded, "
+                      "decode(a.hex_input,'hex') AS decoded, "
+                      "encode(decode(a.hex_input,'hex'),'hex') AS roundtrip, "
+                      "encode(NULL,'hex') AS null_input, decode(a.hex_input,NULL) AS null_format "
+                      f"FROM {self.source} a WHERE a.category IS NOT NULL")
 
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0'
-        assert self.sql(f"""SELECT atttypid FROM pg_attribute
-            WHERE attrelid='{self.name}.groups'::regclass AND attname='bytes'""").strip() == '17'
+        types = self.sql(f"""SELECT array_agg(atttypid ORDER BY attnum) FROM pg_attribute
+            WHERE attrelid='{self.name}.groups'::regclass AND attnum>0 AND NOT attisdropped""").strip()
+        assert types == '{17,25,17,25,25,17}', types
 
-        raw = json.loads(self.sql(f"""SELECT json_agg(json_build_array(category,encode(payload,'hex')))
+        raw = json.loads(self.sql(f"""SELECT json_agg(json_build_array(category,encode(payload,'hex'),hex_input))
             FROM {self.source}"""))
-        expected_bytes = Counter(value for category, value in raw if category is not None)
-        observed = json.loads(self.sql(f"""SELECT json_agg(encode(bytes,'hex'))
-            FROM {self.name}.groups"""))
-        assert Counter(observed) == expected_bytes
+        def project(value, text):
+            decoded = None if text is None else bytes.fromhex(text).hex()
+            return value, value, decoded, decoded, None, None
+
+        expected_bytes = Counter(project(value, text) for category, value, text in raw if category is not None)
+        observed = json.loads(self.sql(f"""SELECT json_agg(json_build_array(encode(bytes,'hex'),encoded,
+            encode(decoded,'hex'),roundtrip,null_input,encode(null_format,'hex'))) FROM {self.name}.groups"""))
+        assert Counter(map(tuple, observed)) == expected_bytes
         assert self.acknowledgement_ahead().strip() == '0'
+
+    def recover_bad_hex(self, command, label, payload, diagnostic):
+        worker = self.start(command, label)
+        worker.event('ready')
+        progress = f"SELECT to_jsonb(p)-'fence' FROM {self.name}.pgderive_progress p"
+        bag = f"SELECT jsonb_agg(g ORDER BY tuple) FROM {self.bag_relation()} g"
+        prior, output = self.sql(progress), self.sql(bag)
+        self.sql(f"INSERT INTO {self.source}(id,category,hex_input) VALUES (200,'invalid',{payload})")
+        native = subprocess.run(self.pg + [self.query], env=self.environment, capture_output=True, text=True)
+        (self.output / label / 'postgres-error.log').write_text(native.stderr)
+        assert native.returncode != 0 and diagnostic in native.stderr, native.stderr
+        event = worker.event('evaluation_blocked', 60)
+        assert diagnostic in event['error'], event
+        assert self.sql(progress) == prior and self.sql(bag) == output
+        assert self.acknowledgement_ahead().strip() == '0'
+        self.sql(f'DELETE FROM {self.source} WHERE id=200')
+        worker.event('published', 60)
+        assert self.sql(progress) != prior
+        worker.abort()
+        self.verify()
 
 
 def qualify(output, command, _mode):
@@ -48,18 +78,21 @@ def qualify(output, command, _mode):
         with fixture.managed():
             fixture.sql(f"ALTER DATABASE {db} SET bytea_output = 'escape'")
             assert fixture.sql('SHOW bytea_output').strip() == 'escape'
-            fixture.sql(f"""ALTER TABLE {source} ADD COLUMN payload bytea;
+            fixture.sql(f"""ALTER TABLE {source} ADD COLUMN payload bytea, ADD COLUMN hex_input text;
                 ALTER TABLE {source} ALTER COLUMN payload SET STORAGE EXTERNAL;
                 UPDATE {source} SET payload=CASE id
                     WHEN 1 THEN {odd} WHEN 2 THEN {odd} WHEN 3 THEN {empty}
-                    WHEN 4 THEN {large} END""")
+                    WHEN 4 THEN {large} END, hex_input=CASE id
+                    WHEN 1 THEN E' aF\\t00\\r\\nFF ' WHEN 2 THEN 'Af00fF'
+                    WHEN 3 THEN '' WHEN 4 THEN ' ' END""")
             for label, expression, diagnostic in (
-                ('encode', "encode(a.payload,'hex')", 'function encode is not available in-engine'),
-                ('decode', "decode(a.category,'hex')", 'function decode is not available in-engine'),
+                ('base64', "encode(a.payload,'base64')", 'supports only the hex format'),
+                ('escape', "decode(a.category,'escape')", 'supports only the hex format'),
+                ('variable-format', "decode(a.hex_input,a.category)", 'requires a constant hex format'),
                 ('concat', 'a.payload || a.payload', 'concatenation requires text operands'),
                 ('equality', 'a.payload = a.payload', 'unsupported comparison type'),
             ):
-                query = fixture.query.replace('a.payload AS bytes', expression)
+                query = f'SELECT {expression} FROM {source} a'
                 fixture.sql('EXPLAIN ' + query)
                 fixture.rejected(command, label, query)
                 stderr = (output / label / 'stderr.log').read_text()
@@ -68,8 +101,8 @@ def qualify(output, command, _mode):
             assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE database='{db}'").strip() == '0'
             fixture.run_history(command, History(
                 changes=[
-                    f"INSERT INTO {source}(id,category,payload) VALUES (100,'new',{odd}),(101,'new',{empty})",
-                    f"UPDATE {source} SET payload={empty} WHERE id=1; DELETE FROM {source} WHERE id=2",
+                    f"INSERT INTO {source}(id,category,payload,hex_input) VALUES (100,'new',{odd},'Af 00 Ff'),(101,'new',{empty},'')",
+                    f"UPDATE {source} SET payload={empty}, hex_input=NULL WHERE id=1; DELETE FROM {source} WHERE id=2",
                     f"UPDATE {source} SET category=NULL WHERE id=4; UPDATE {source} SET payload=NULL WHERE id=3",
                     f"UPDATE {source} SET category='back' WHERE id=4",
                 ],
@@ -77,10 +110,13 @@ def qualify(output, command, _mode):
                 normalized=fixture.query.replace('a.', '"A".').replace(' a WHERE', ' AS "A" WHERE'),
                 rejected=[],
             ))
+            fixture.recover_bad_hex(command, 'odd-length', "'ABC'", 'odd number of digits')
+            fixture.recover_bad_hex(command, 'invalid-digit', "'A f'", 'invalid hexadecimal digit: " "')
             (output/'result.json').write_text(json.dumps({
                 'native_binary': 'exact', 'memory_oracle': 'exact',
                 'database_bytea_output': 'escape', 'cold_restart': 'same slot and time',
-                'postgres_types': ['bytea'], 'transactions': 5,
+                'postgres_types': ['bytea', 'text'], 'transactions': 5,
+                'malformed_hex': 'native errors and durable recovery',
             })+'\n')
 
 
