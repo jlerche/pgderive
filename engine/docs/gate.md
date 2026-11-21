@@ -8,7 +8,7 @@ modules are not excluded to make the faster gate pass.
 
 ## Deterministic semantics and timers
 
-The default Rust tests replay 417 histories in 26 SQL families from
+The default Rust tests replay 424 histories in 26 SQL families from
 `tests/fixtures/semantics.json.zst`. These reuse the original harness queries,
 source layouts and complete transaction endpoints. Expected weighted bags are
 computed by PostgreSQL during an explicit fixture refresh, independently of the
@@ -46,24 +46,53 @@ or supplying a report with missing histories or oracle checks.
 
 ## Focused live boundaries
 
-The default worker suite retains 21 result cases plus rebuild and tenant reports:
+The default worker suite retains 150 result cases plus rebuild and tenant reports:
 
 - A memtable/checkpoint case and publication while a checkpoint upload is held.
 - Real result-table pgoutput decoding, PostgreSQL codec/support checks and
-  projection publication with a lost COMMIT reply.
+  native bytea projection, ordering, indexed join and cold restart, and projection
+  publication with a lost COMMIT reply.
 - Transaction faults before/after authoritative COMMIT and five witnessed process
   kills during bootstrap PUT, restore GET, publication COMMIT, checkpoint COMMIT
   and physical deletion.
 - Multi-query execution, tenant-separated cross-database packs, unavailable-source
   reclamation and central-manifest COMMIT faults.
 - Query lifecycle and fresh-generation rebuild with pinned-reader reclamation.
+- Quantified and residual subqueries, grouping sets, ordered string aggregation
+  and text ordering against live PostgreSQL.
+- Nexmark q10, q14 and q16 with local timestamps and instants converted to UTC.
 
-The complete low-level replication harness remains live. The default gate
-provisions four independently owned PostgreSQL containers with tmpfs storage.
-Live groups run concurrently across these instances, with strictly sequential
-harnesses within each instance. A database never serves overlapping mutating
-harnesses. These checks use real PostgreSQL/object storage, event witnesses and
-explicit fault barriers. Their timeouts are failure bounds, not a way to simulate scheduling.
+The tenant-storage scenario uses a small three-database, two-tenant fixture.
+It queues source mutations before waiting on their WAL fences, then stops
+churn once the manifest shows a pack shared across databases. The collector
+must relocate retained chunks while their source is still offline. All six
+queries must pass their oracles after a cold reopen.
+
+The low-level replication checks run as independent live scenarios for
+streaming and durable acknowledgement, exported snapshots, maintenance
+recovery, collection, paged collection, retirement cohorts, and the tenant
+manifest protocol. The replication scenarios use real object storage without
+added latency by default. Set `PGDERIVE_S3_LATENCY_SCALE=1` for the synthetic
+latency profile. The default gate
+provisions a pool of independently owned PostgreSQL containers with tmpfs
+storage. The default pool size is the CPU count capped at eight and can be
+adjusted with `PGDERIVE_GATE_LANES`. Each lane takes pending work as it becomes
+free. Residual and quantified subqueries, grouping sets, and text ordering are
+split into disjoint shards of one complete history each. The full profile also
+uses one task per history for scalar subqueries, outer joins, set operations,
+temporal and numeric arithmetic, join predicates, SQL composition, unordered
+selection, expression composition, computed joins, and aggregate inputs.
+Independent memtable, removal, health-failure, and rebuild-fault scenarios
+also run in separate tasks during full qualification.
+The composition matrix runs one history per task and checks the shared
+acceptance and rejection inventory once on its own lane.
+The harness runner records task wall time in `lanes.json`, including tasks
+that run without the object-store latency proxy. Lane Rust executables default
+to two Tokio worker threads to limit oversubscription. Set
+`TOKIO_WORKER_THREADS` to override the default. Each lane runs one harness at a
+time against its own database. The result verifier requires the same counts and
+rejects duplicate case evidence across shards. These checks use real
+PostgreSQL/object storage, event witnesses and explicit fault barriers.
 The exhaustive capacity, query-family, binding and operational matrices remain
 in `--full`. Live-only callback witnesses in the source harnesses remain there;
 the frozen replay covers their committed semantic histories.
@@ -75,15 +104,28 @@ publication, process death and recovery.
 
 Covered executables and the ignored manifest protocol test are built once with
 one unified Cargo target/feature set. Live suites invoke those exact artifacts;
-no Cargo compilation or coverage-counter cleanup runs concurrently with them.
-The unit tests and live suites start together after this build. All processes
+no rebuild or coverage-counter cleanup runs concurrently in the instrumented
+target. Ordinary Rust checks use a separate target. The root control-plane and
+engine checks run concurrently, as do independent Python, file-length, Rust,
+dependency, and coverage checks. The instrumented unit tests and live suites
+start together after their build. All processes
 inherit the same per-process coverage output pattern. Reporting waits for both
 phases and the semantic-report verifier to pass. A unit or semantic-report
 failure still waits for live cleanup/evidence preservation before returning an
-error. Within the full live phase, integration and worker qualification remain
-sequential. The protocol
-log must show the exact named test and one passing test, preventing an obsolete
-filter from silently running zero tests.
+error. In the full profile, the same isolated lanes run replication, the
+PostgreSQL expression-error corpus, the complete query matrix and operational
+harnesses. The full worker verifier requires 940 distinct result reports and
+the named rebuild, health, TLS, recovery, container and capacity evidence. The expression-error shards retain all 1,286 cases in the original
+order within each shard; the gate verifies each shard against the pinned corpus.
+The 80 composition-matrix histories also run in shards with complete transactions
+and restart checks. The release package builds in parallel with the live lanes. Once it is ready,
+the capacity check can overlap image construction and container qualification.
+The capacity check restores storage after it witnesses a failed restart,
+verifies the durable checkpoint and WAL acknowledgement are still protected,
+and queues the final update. After restarting, it waits for publication through
+that update's WAL boundary and verifies the sink against both oracles.
+The protocol log must show the exact named test and one passing test, preventing
+an obsolete filter from silently running zero tests.
 
 All lane servers are removed only after the final result/report verifier passes.
 On failure, owned harness process groups stop, the servers remain available, and
@@ -116,8 +158,7 @@ Push/PR checks run the development gate. The Checks workflow can be dispatched
 with `full=true` for complete release qualification. Each proxy-wrapped live
 suite records `timing.json`, including failures and timeouts. The common gate
 prints its total elapsed wall time. Coverage and virtual replay reports remain
-under `artifacts/coverage/run-*`; live evidence remains under `artifacts/worker`
-and `artifacts/replication`.
+under `artifacts/coverage/run-*`; live evidence remains under `artifacts/worker`.
 
 
 Measured locally on 2026-11-10, the default gate passed in **241 seconds

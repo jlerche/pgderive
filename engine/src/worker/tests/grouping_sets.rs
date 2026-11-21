@@ -52,6 +52,22 @@ fn grouping_syntax_composes_with_ordinary_query_clauses() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn deferrable_primary_key_does_not_prove_grouping_dependency() -> Result<()> {
+    let mut native = contract();
+    native.relations[0].primary_key_deferrable = true;
+    for sql in [
+        "SELECT category, COUNT(*) FROM source.auction GROUP BY id",
+        "SELECT category, COUNT(*) FROM source.auction GROUP BY id, ROLLUP(other)",
+        "SELECT a.category, COUNT(*) FROM source.auction a JOIN source.bid b
+         ON a.id=b.auction GROUP BY a.id",
+    ] {
+        assert!(compile(sql, &native).is_err(), "{sql}");
+    }
+    compile("SELECT category, COUNT(*) FROM source.auction GROUP BY id, category", &native)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn grouping_set_deltas_keep_repeated_groups_and_generated_nulls() -> Result<()> {
     let contract = contract();
@@ -95,6 +111,40 @@ async fn grouping_set_deltas_keep_repeated_groups_and_generated_nulls() -> Resul
                 batch(vec![]),
                 batch(vec![("auction", null.clone(), 1), ("auction", text.clone(), 1)]),
                 batch(vec![("auction", null, -1), ("auction", text, -1)]),
+            ],
+            oracle,
+            apply_joined,
+            |_| true,
+        )
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn false_having_keeps_other_grouping_branches_live() -> Result<()> {
+    let contract = contract();
+    let compiled = compile(
+        "SELECT other AS k, COUNT(*) AS n FROM source.auction
+         GROUP BY GROUPING SETS ((category), (other)) HAVING GROUPING(category) = 1",
+        &contract,
+    )?;
+    let names = compiled.output().columns.iter().map(|c| c.column.name.clone()).collect::<Vec<_>>();
+    let options = settings();
+    let auction = row(&[("id", Some("1")), ("category", Some("a")), ("other", Some("b"))]);
+    let oracle = |state: &JoinedState| {
+        let count = state.0.values().sum::<i64>();
+        let item = (
+            crate::worker::program::relational::Key::new(),
+            names.iter().cloned().zip([Some("b".into()), Some(count.to_string())]).collect(),
+        );
+        Batch::from_updates((count > 0).then_some((item, 1)))
+    };
+    History::new((&contract, &compiled, &options))
+        .run(
+            [
+                batch(vec![]),
+                batch(vec![("auction", auction.clone(), 1)]),
+                batch(vec![("auction", auction, -1)]),
             ],
             oracle,
             apply_joined,

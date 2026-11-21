@@ -147,7 +147,7 @@ impl Builder<'_> {
         (alias, checked, condition): (String, bool, Option<&pg_query::Node>),
     ) -> Result<Edge> {
         let id = format!("tree_join_{}", self.joins);
-        let bound = keys::condition(condition, &left.columns, &right.columns, &id)?;
+        let bound = keys::condition(condition, &left.columns, &right.columns, &id, false)?;
         ensure!(
             !checked || bound.predicate.is_none(),
             "scalar correlation requires indexable equality"
@@ -277,13 +277,7 @@ impl Builder<'_> {
             return self.right_join(left, right, bound);
         }
         let outer = kind != Kind::Inner;
-        ensure!(
-            !left.columns.iter().any(|left| right.columns.iter().any(|right| left
-                .qualifiers
-                .last()
-                .is_some_and(|qualifier| right.qualifiers.last() == Some(qualifier)))),
-            "duplicate exposed table qualifier"
-        );
+        distinct_qualifiers(&left, &right)?;
         let id = format!("tree_join_{}", self.joins);
         let keys::Bound { keys, computed, predicate } = bound;
         let [left_computed, right_computed] = computed;
@@ -394,6 +388,16 @@ impl Builder<'_> {
             Node::EquijoinKey { id, input, keys }
         });
     }
+}
+fn distinct_qualifiers(left: &Edge, right: &Edge) -> Result<()> {
+    ensure!(
+        !left.columns.iter().any(|left| right.columns.iter().any(|right| left
+            .qualifiers
+            .last()
+            .is_some_and(|qualifier| right.qualifiers.last() == Some(qualifier)))),
+        "duplicate exposed table qualifier"
+    );
+    Ok(())
 }
 fn physical_columns(columns: &[Column]) -> Vec<ColumnRef> {
     // A merged USING name and its qualified original may expose the same field.

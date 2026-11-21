@@ -77,10 +77,17 @@ three-argument timestamptz overload accepts constant UTC only. BC century/decade
 boundaries, infinity results, cyclic-field NULL extraction and strict NULL
 arguments follow the native routines.
 
-Named zones, new AT TIME ZONE forms, date_part's float8 result, formatting,
+Literal UTC conversion with AT TIME ZONE takes timestamptz to timestamp and
+preserves UTC wall-clock fields, NULL and infinities. Named zones, the reverse
+AT TIME ZONE conversion, date_part's float8 result, general formatting,
 interval scaling, interval field-range casts and arbitrary literal grammars are
 not added. The registered environment still freezes UTC, ISO dates and ISO
 interval output; there is no ambient-session or timezone-database fallback.
+
+The literal YYYY-MM-DD and HH24:MI patterns of to_char on timestamp without
+time zone use numeric calendar fields. Nullable and infinite inputs produce
+SQL NULL. This supports both the event labels in Nexmark q10 and the labels
+computed from the latest event in q16.
 
 ## State and qualification
 
@@ -104,9 +111,8 @@ native rejection and unchanged sink/progress with no ACK beyond the checkpoint.
 Local oracle tests cover arithmetic phase bounds and the extreme epoch branch.
 
 The closed support matrix adds all nine EXTRACT/date_trunc signatures, including
-explicit UTC truncation. The local q14 fixture now qualifies its EXTRACT/CASE
-composition; the AT TIME ZONE variant and formatting-dependent q10/q16 retain
-their explicit rejection boundaries.
+explicit UTC truncation. The q14 fixture qualifies the whole EXTRACT/CASE query
+for both local timestamps and instants converted to UTC.
 
 The scalar reference is PostgreSQL 17 [date/time operations](https://www.postgresql.org/docs/17/functions-datetime.html),
 [date.c](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/utils/adt/date.c)

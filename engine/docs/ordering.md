@@ -2,16 +2,19 @@
 
 The SQL frontend accepts ORDER BY at a native or derived SELECT boundary,
 including supported joins, groups, windows and DISTINCT. Sort keys must produce
-Boolean, int2/int4/int8, UUID, exact numeric, timestamp/timestamptz or qualified
+Boolean, bytea, int2/int4/int8, UUID, exact numeric, timestamp/timestamptz or qualified
 text/varchar values. Each of at most 16 keys has its
 own ASC/DESC and NULLS FIRST/LAST contract. PostgreSQL defaults apply: ASC puts
 NULL last and DESC puts NULL first. Timestamp infinities and timestamptz instant
 ordering use the existing typed codec. Numeric ordering shares the production
 Numeric comparator's canonical order key, including scale-equivalent values,
 negative infinity, positive infinity and PostgreSQL NaN (greater than infinity).
+Bytea uses unsigned lexicographic order with shorter prefixes first in ascending
+order. This applies to ORDER BY keys and does not extend window ordering or
+DISTINCT ON keys to bytea.
 
 Text and varchar keys require a built-in bytewise collation (C, POSIX,
-`ucs_basic`, or `pg_c_utf8`). Use a source column with one of these collations
+`ucs_basic`, `pg_c_utf8`, or `pg_unicode_fast`). Use a source column with one of these collations
 or specify it explicitly in ORDER BY, such as `COLLATE pg_catalog."C"`.
 Computed text requires explicit COLLATE because its source collation is not
 proven. Unqualified built-in bytewise collation names also resolve in the fixed pg_catalog

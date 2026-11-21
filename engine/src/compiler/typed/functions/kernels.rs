@@ -3,6 +3,10 @@ use super::super::TEXT_OUTPUT_LIMIT;
 use crate::compiler::capabilities::Builtin;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
+mod array;
+mod binary;
+mod jsonb;
+pub(super) use array::subscript as array_subscript;
 
 pub(super) fn evaluate(
     operation: Builtin,
@@ -42,11 +46,23 @@ pub(super) fn evaluate(
             Ok(value.to_string())
         }
         Builtin::Hex => hexadecimal(first, input_oid),
+        Builtin::Encode => binary::encode_hex(first),
+        Builtin::Decode => binary::decode_hex(first),
+        Builtin::Cardinality => array::cardinality(first),
+        Builtin::FormatTimestamp => {
+            return crate::temporal::Timestamp::parse(first, input_oid)?.format_literal(second()?);
+        }
+        Builtin::JsonbExtract | Builtin::JsonbExtractText => {
+            let text = operation == Builtin::JsonbExtractText;
+            return jsonb::extract(first, second()?, input_oid, text);
+        }
+        Builtin::ArraySubscript => anyhow::bail!("unexpected subscript in strict function kernel"),
         Builtin::Length => count(first.chars().count()),
         Builtin::OctetLength => count(first.len()),
         Builtin::BitLength => count(first.len().checked_mul(8).context("bit length overflow")?),
         Builtin::Ascii => Ok(first.chars().next().map_or(0, u32::from).to_string()),
         Builtin::Chr => character(first),
+        Builtin::Lower | Builtin::Upper | Builtin::Initcap => case_conversion(first, operation),
         Builtin::Reverse => Ok(first.chars().rev().collect()),
         Builtin::Left | Builtin::Right => {
             edge(first, second()?.parse()?, operation == Builtin::Right)
@@ -104,6 +120,28 @@ pub(super) fn join_text(
         result.push_str(value);
     }
     Ok(Some(result))
+}
+
+fn case_conversion(text: &str, operation: Builtin) -> Result<String> {
+    ensure!(text.len() <= TEXT_OUTPUT_LIMIT, "case conversion output exceeds 16 MiB engine budget");
+    match operation {
+        Builtin::Lower => Ok(text.to_ascii_lowercase()),
+        Builtin::Upper => Ok(text.to_ascii_uppercase()),
+        Builtin::Initcap => {
+            let mut output = String::with_capacity(text.len());
+            let mut in_word = false;
+            for character in text.chars() {
+                output.push(if in_word {
+                    character.to_ascii_lowercase()
+                } else {
+                    character.to_ascii_uppercase()
+                });
+                in_word = character.is_ascii_alphanumeric();
+            }
+            Ok(output)
+        }
+        _ => anyhow::bail!("unexpected case conversion operation"),
+    }
 }
 
 fn count(value: usize) -> Result<String> {

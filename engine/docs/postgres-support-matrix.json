@@ -4,30 +4,73 @@
   "environment": {
     "parser": "PostgreSQL 17.7 grammar pinned by pg_query",
     "live_qualification": "PostgreSQL 17 owned fixtures; exact runtime/catalog identity bound per registration",
-    "execution_settings": "pg_catalog search_path, UTF8, UTC, ISO/MDY dates, ISO intervals; deterministic source collations only"
+    "execution_settings": "pg_catalog search_path, UTF8, UTC, ISO/MDY dates, ISO intervals, canonical hex bytea transport; deterministic source collations only"
   },
   "source_type_oids": [
     16,
+    17,
     20,
     21,
     23,
     25,
+    1009,
     1043,
     1082,
     1114,
     1184,
     1186,
     1700,
-    2950
+    2950,
+    3802
   ],
   "unsupported_source_type_oids": [
     700,
     701,
-    1007,
-    1009,
-    3802
+    1007
   ],
   "scalar_functions": [
+    {
+      "name": "cardinality",
+      "input_oids": [1009],
+      "result_oid": 23,
+      "expression": "cardinality(a.items)",
+      "arguments": [{"column": "items"}]
+    },
+    {
+      "name": "encode",
+      "input_oids": [17, 25],
+      "result_oid": 25,
+      "expression": "encode(a.payload,'hex')",
+      "arguments": [{"column": "payload"}, {"literal": "hex"}]
+    },
+    {
+      "name": "decode",
+      "input_oids": [25, 25],
+      "result_oid": 17,
+      "expression": "decode(a.hex_input,'hex')",
+      "arguments": [{"column": "hex_input"}, {"literal": "hex"}]
+    },
+    {
+      "name": "initcap",
+      "input_oids": [25],
+      "result_oid": 25,
+      "expression": "initcap(a.category COLLATE pg_catalog.\"POSIX\")",
+      "arguments": [{"column": "category"}]
+    },
+    {
+      "name": "lower",
+      "input_oids": [25],
+      "result_oid": 25,
+      "expression": "lower(a.category COLLATE pg_catalog.\"C\")",
+      "arguments": [{"column": "category"}]
+    },
+    {
+      "name": "upper",
+      "input_oids": [25],
+      "result_oid": 25,
+      "expression": "upper(CASE WHEN false THEN '' COLLATE pg_catalog.\"POSIX\" ELSE a.category END)",
+      "arguments": [{"column": "category"}]
+    },
     {
       "name": "length",
       "input_oids": [
@@ -1025,12 +1068,12 @@
     {
       "id": "locale-case",
       "expression": "lower(a.category)",
-      "error_contains": "function lower is not available in-engine"
+      "error_contains": "function lower requires C/POSIX collation"
     },
     {
       "id": "named-timezone",
       "expression": "timezone('America/New_York',a.event_time)",
-      "error_contains": "function timezone is not available in-engine"
+      "error_contains": "timezone requires a literal UTC zone"
     },
     {
       "id": "named-calendar-zone",
@@ -1040,7 +1083,7 @@
     {
       "id": "formatting",
       "expression": "to_char(a.event_time,'YYYY-MM-DD')",
-      "error_contains": "function to_char is not available in-engine"
+      "error_contains": "to_char requires timestamp without time zone"
     },
     {
       "id": "regex",
@@ -1070,7 +1113,7 @@
     {
       "id": "array-function",
       "expression": "cardinality(ARRAY[1,2])",
-      "error_contains": "function cardinality is not available in-engine"
+      "error_contains": "expression is not available in-engine"
     },
     {
       "id": "ambiguous-null-substring",
@@ -1107,6 +1150,81 @@
       "qualification": [
         "scripts/native_compiler_harness.py",
         "scripts/projection_compiler_harness.py"
+      ]
+    },
+    {
+      "id": "bytea-projection",
+      "status": "bounded",
+      "domain": "Direct native bytea columns through snapshot, CDC, projection, retraction and restart. Canonical hex text transport preserves exact bytes, empty values, NULLs and duplicate occurrences. Scalar equality, inequality, NULL-safe distinctness and strict concatenation accept bytea operands or a bare NULL. Scalar ordering uses unsigned lexicographic comparison, with a shorter common prefix first. ORDER BY supports LIMIT/OFFSET and WITH TIES. INNER JOIN accepts conjunctive equality between opposite-side bytea columns as an exact navigation key. Implicit string conversion, other direct bytea join comparisons, and bytea window sort keys remain excluded. Encode and decode accept only a constant hex format (case insensitive) or NULL.",
+      "implementation": [
+        "src/source/copy.rs",
+        "src/configuration.rs",
+        "src/compiler/projection.rs",
+        "src/compiler/expression.rs",
+        "src/compiler/typed/evaluate.rs",
+        "src/compiler/typed/functions/kernels/binary.rs",
+        "src/catalog/sink/rows.rs"
+      ],
+      "qualification": [
+        "scripts/bytea_projection_harness.py",
+        "scripts/bytea_ordering_harness.py",
+        "scripts/bytea_join_harness.py",
+        "src/worker/program/bytea_join_tests.rs"
+      ]
+    },
+    {
+      "id": "text-array-projection",
+      "status": "bounded",
+      "domain": "Native text[] columns preserve dimensions, lower bounds, NULL elements, collation and exact send identity. Direct and star projections may pass through a cutoff ordered by a supported non-array key. Cardinality counts elements of text[] across ranks. A single smallint or integer subscript returns a text element using PostgreSQL bounds and NULL semantics. Array primary keys, comparisons, casts, constructors and slices are deferred.",
+      "implementation": [
+        "src/source/contract.rs",
+        "src/compiler/projection.rs",
+        "src/catalog/sink/rows.rs",
+        "src/semantics.rs"
+      ],
+      "qualification": [
+        "scripts/text_array_projection_harness.py",
+        "scripts/text_array_operations_harness.py"
+      ]
+    },
+    {
+      "id": "jsonb-projection",
+      "status": "bounded",
+      "domain": "Direct JSONB projection through canonical PostgreSQL text, including when selecting rows by a supported non-JSONB sort key. Preserves SQL NULL, JSON null, duplicate occurrences and exact native send identity. Operators -> and ->> extract object fields by text key and array elements by integral index, with negative indexes and strict SQL NULL inputs. Extracted text may feed supported filters and grouping. JSONB primary keys, other JSONB operators, casts and SQL comparison keys are deferred.",
+      "implementation": [
+        "src/compiler/projection.rs",
+        "src/compiler/value.rs",
+        "src/worker/program/topk_encoding.rs",
+        "src/catalog/sink/rows.rs"
+      ],
+      "qualification": [
+        "scripts/jsonb_projection_harness.py",
+        "scripts/jsonb_extraction_harness.py"
+      ]
+    },
+    {
+      "id": "timestamp-formatting",
+      "status": "bounded",
+      "domain": "to_char(timestamp, text) supports only literal YYYY-MM-DD or HH24:MI. The input is a timestamp without time zone. NULL and infinities return SQL NULL.",
+      "implementation": [
+        "src/compiler/typed/functions.rs",
+        "src/temporal.rs"
+      ],
+      "qualification": [
+        "scripts/nexmark_calendar_harness.py"
+      ]
+    },
+    {
+      "id": "utc-instant-conversion",
+      "status": "bounded",
+      "domain": "AT TIME ZONE 'UTC' and equivalent timezone call on a timestamptz value produce a timestamp with UTC wall-clock fields. The zone must be the literal UTC (case insensitive). NULL and infinities are preserved; other zones and the reverse conversion remain deferred.",
+      "implementation": [
+        "src/compiler/typed/functions.rs",
+        "src/compiler/typed/calendar.rs",
+        "src/temporal.rs"
+      ],
+      "qualification": [
+        "scripts/nexmark_q14_harness.py"
       ]
     },
     {
@@ -1296,16 +1414,6 @@
     {
       "oid": 1007,
       "sql_type": "integer[]",
-      "error_contains": "unsupported source column contract"
-    },
-    {
-      "oid": 1009,
-      "sql_type": "text[]",
-      "error_contains": "unsupported source column contract"
-    },
-    {
-      "oid": 3802,
-      "sql_type": "jsonb",
       "error_contains": "unsupported source column contract"
     }
   ]

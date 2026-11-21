@@ -24,6 +24,13 @@ pub(in crate::compiler) enum Builtin {
     SplitPart,
     Substring,
     Hex,
+    Encode,
+    Decode,
+    Cardinality,
+    ArraySubscript,
+    JsonbExtract,
+    JsonbExtractText,
+    FormatTimestamp,
     Abs,
     Round,
     Trunc,
@@ -36,9 +43,16 @@ pub(in crate::compiler) enum Builtin {
     Concat,
     ConcatWs,
     LikeEscape,
+    Lower,
+    Upper,
+    Initcap,
 }
 
 impl Builtin {
+    pub(in crate::compiler) const fn is_ascii_case_conversion(self) -> bool {
+        matches!(self, Self::Lower | Self::Upper | Self::Initcap)
+    }
+
     pub(in crate::compiler) const fn is_strict(self) -> bool {
         !matches!(self, Self::Concat | Self::ConcatWs)
     }
@@ -60,6 +74,9 @@ impl Signature {
     }
 }
 const SIGNATURES: &[Signature] = &[
+    Signature::strict("encode", &[17, 25], 25, Builtin::Encode),
+    Signature::strict("decode", &[25, 25], 17, Builtin::Decode),
+    Signature::strict("cardinality", &[1009], 23, Builtin::Cardinality),
     Signature::strict("extract", &[25, 1082], 1700, Builtin::Extract),
     Signature::strict("date_trunc", &[25, 1082], 1184, Builtin::DateTrunc),
     Signature::strict("extract", &[25, 1114], 1700, Builtin::Extract),
@@ -76,6 +93,9 @@ const SIGNATURES: &[Signature] = &[
     Signature::strict("bit_length", &[25], 23, Builtin::BitLength),
     Signature::strict("ascii", &[25], 23, Builtin::Ascii),
     Signature::strict("chr", &[23], 25, Builtin::Chr),
+    Signature::strict("lower", &[25], 25, Builtin::Lower),
+    Signature::strict("upper", &[25], 25, Builtin::Upper),
+    Signature::strict("initcap", &[25], 25, Builtin::Initcap),
     Signature::strict("reverse", &[25], 25, Builtin::Reverse),
     Signature::strict("left", &[25, 23], 25, Builtin::Left),
     Signature::strict("right", &[25, 23], 25, Builtin::Right),
@@ -191,6 +211,7 @@ const fn compatible(expected: u32, actual: u32, operation: Builtin) -> bool {
         return expected == actual;
     }
     match expected {
+        17 => matches!(actual, 0 | 17),
         25 => matches!(actual, 0 | 25 | 1043 | 705),
         23 => matches!(actual, 0 | 21 | 23),
         1700 => matches!(actual, 0 | 20 | 21 | 23 | 705 | 1700),
@@ -201,6 +222,8 @@ pub(in crate::compiler) fn type_name(oid: u32) -> String {
     let name = match oid {
         0 => "untyped NULL",
         16 => "boolean",
+        17 => "bytea",
+        1009 => "text[]",
         20 => "bigint",
         21 => "smallint",
         23 => "integer",

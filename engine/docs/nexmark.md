@@ -307,8 +307,8 @@ simultaneous-input deltas. Text collation ordering and nondeterministic equality
 remain unsupported.
 
 
-Named q10 and q16 use closed PostgreSQL date/minute formatting at final
-publication. q16 retains the q15 `day_start` ABI, groups native channel strings
+Named q10 and q16 compute date and minute labels with the local typed
+formatter before publication. q16 retains the q15 `day_start` ABI, groups native channel strings
 under deterministic equality, and formats its retractable MAX event timestamp.
 The calendar harness compares native MVs and independent raw-source bags for
 timestamp/local and timestamptz/UTC fixtures, with additional C varchar and
@@ -382,9 +382,10 @@ The local timestamp fixture compares its query with an original-SQL native
 materialized view, send representations, output metadata and an independent
 Decimal/Unicode/hour bag through updates, deletions, predicate crossings and cold
 restart. The [calendar arithmetic](temporal-arithmetic.md) slice executes these
-expressions in the engine. The instant variant still requires unsupported
-AT TIME ZONE syntax and rejects before activation; no terminal/deferred evaluator
-or implicit replay clock supplies its values.
+expressions in the engine. The original instant query runs locally with
+literal UTC conversion. The live fixture qualifies both variants through
+updates, retractions and cold restart, including signed input offsets on the
+instant path.
 
 ## Explicit text context and hidden operands (q21)
 

@@ -7,6 +7,7 @@ import operator
 from native_mv_oracle import binary_difference, expected
 from quantified_subqueries_harness import COMPARISONS, compare
 from sql_compiler_harness import SqlFixture
+from worker_case_shard import select_cases
 from worker_harness import History, run_cases
 
 
@@ -111,6 +112,88 @@ class ResidualFixture(SqlFixture):
                 FROM {a} a"""
             self.sql(f'''INSERT INTO {b}(id,auction,price,cutoff) VALUES (14,2,NULL,3);
                 UPDATE {a} SET probe=2 WHERE id=9''')
+        elif mode == 'keyed-grouped-comparisons':
+            per_key_group = f"""SELECT max(b.price) FROM {b} b WHERE {keys}
+                GROUP BY b.cutoff HAVING count(*)>1"""
+            order = 'ORDER BY 1 DESC NULLS LAST'
+            unique = per_key_group.replace('SELECT ', 'SELECT DISTINCT ', 1)
+            second = f'{unique} {order} OFFSET 1 LIMIT 1'
+            first = f'{per_key_group} ORDER BY count(*) DESC FETCH FIRST 1 ROW WITH TIES'
+            sets = f"""SELECT b.price FROM {b} b WHERE {keys}
+                GROUP BY GROUPING SETS ((b.price), (b.cutoff))"""
+            partial_key = f"""SELECT b.auction FROM {b} b WHERE {keys}
+                GROUP BY GROUPING SETS ((b.auction), (b.cutoff))"""
+            self.labels = ['id', 'key_group_in', 'key_group_any', 'key_group_all',
+                           'key_group_second', 'key_group_first_any', 'key_group_first_all', 'key_group_sets', 'key_group_partial']
+            self.query = f"""SELECT a.id, a.probe IN ({per_key_group}) AS key_group_in,
+                a.probe < ANY ({per_key_group}) AS key_group_any,
+                a.probe < ALL ({per_key_group}) AS key_group_all,
+                a.probe IN ({second}) AS key_group_second,
+                a.probe < ANY ({first}) AS key_group_first_any,
+                a.probe < ALL ({first}) AS key_group_first_all,
+                a.probe >= ALL ({sets}) AS key_group_sets,
+                a.probe >= ALL ({partial_key}) AS key_group_partial FROM {a} a"""
+            self.sql(f"""INSERT INTO {b}(id,auction,price,cutoff) VALUES
+                (14,2,NULL,2),(15,1,10,1),(16,1,8,1),(17,1,10,4),(18,1,8,4)""")
+        elif mode == 'keyed-empty-grouping-sets':
+            nullable = f"""SELECT max(b.price) FROM {b} b WHERE {keys}
+                GROUP BY ROLLUP(b.price) HAVING count(*)=0"""
+            counted = f"""SELECT count(*) FROM {b} b WHERE {keys}
+                GROUP BY GROUPING SETS ((b.cutoff), (), ()) ORDER BY 1 OFFSET 1 LIMIT 1"""
+            self.labels = ['id', 'empty_group_all', 'bounded_empty_group_in']
+            self.query = f"""SELECT a.id, a.probe >= ALL ({nullable}) AS empty_group_all,
+                a.probe IN ({counted}) AS bounded_empty_group_in FROM {a} a"""
+            self.sql(f'UPDATE {a} SET probe=0 WHERE id IN (5,9)')
+        elif mode == 'grouped-residual':
+            matched = f"""FROM {b} b WHERE {keys}
+                AND (b.id>a.floor OR b.price IS NOT DISTINCT FROM a.ceiling)"""
+            grouped = f"SELECT max(b.price) {matched} GROUP BY b.cutoff HAVING count(*)>1"
+            bounded = grouped.replace('SELECT ', 'SELECT DISTINCT ', 1) + ' ORDER BY 1 NULLS LAST OFFSET 1 LIMIT 1'
+            empty = f"SELECT max(b.price) {matched} GROUP BY ROLLUP(b.cutoff) HAVING count(*)=0"
+            masks = f"""SELECT GROUPING(b.cutoff) {matched}
+                GROUP BY GROUPING SETS ((b.cutoff), (b.price)) HAVING GROUPING(b.cutoff)=1"""
+            self.labels = ['id', 'member', 'earlier', 'earlier_than_all', 'empty_group_all', 'has_mask']
+            self.query = f"""SELECT a.id, a.probe IN ({grouped}) AS member,
+                a.probe < ANY ({bounded}) AS earlier,
+                a.probe < ALL ({grouped}) AS earlier_than_all,
+                a.probe < ALL ({empty}) AS empty_group_all,
+                1 = ANY ({masks}) AS has_mask FROM {a} a"""
+            self.sql(f"""UPDATE {a} SET floor=0 WHERE id IN (1,4,6);
+                UPDATE {a} SET probe=6 WHERE id=1;
+                INSERT INTO {b}(id,auction,price,cutoff) VALUES
+                    (120,1,6,20),(121,1,6,20),(122,1,6,21),(123,1,6,21),
+                    (124,1,10,22),(125,1,10,22)""")
+        elif mode == 'null-safe-residual':
+            same = f"SELECT b.price FROM {b} b WHERE {keys} AND b.price IS NOT DISTINCT FROM a.ceiling"
+            different = f"SELECT b.price FROM {b} b WHERE {keys} AND b.price IS DISTINCT FROM a.ceiling"
+            self.labels = ['id', 'same_exists', 'same_in', 'different_any', 'different_all']
+            self.query = f"""SELECT a.id, EXISTS ({same}) AS same_exists,
+                a.probe IN ({same}) AS same_in, a.probe < ANY ({different}) AS different_any,
+                a.probe < ALL ({different}) AS different_all FROM {a} a"""
+        elif mode == 'nested-quantified':
+            scope = keys if keyed else keys + ' AND b.id > a.id'
+            child = f"""SELECT c.price FROM {b} c WHERE c.id<>99
+                AND c.auction=b.id AND c.id>a.id"""
+            candidates = f'SELECT b.price FROM {b} b WHERE {scope}'
+            self.labels = ['id', 'both_in', 'any_all', 'all_any']
+            self.query = f"""SELECT a.id,
+                a.probe IN ({candidates} AND b.price IN ({child})) AS both_in,
+                a.probe < ANY ({candidates} AND b.price < ALL ({child})) AS any_all,
+                a.probe < ALL ({candidates} AND b.price >= ANY ({child})) AS all_any
+                FROM {a} a"""
+        elif mode == 'nested-domain':
+            scope = keys if keyed else keys + ' AND b.id > a.id'
+            remaining = f"""SELECT b.price FROM {b} b WHERE {scope}
+                AND (b.cutoff IS NULL OR NOT EXISTS (SELECT 1 FROM {b} c WHERE c.id<>99
+                    AND c.auction=b.id AND c.price>=a.probe))"""
+            mixed = f"""SELECT 1 FROM {b} b WHERE {keys}
+                AND (b.id > a.id OR NOT EXISTS (SELECT 1 FROM {b} c WHERE c.id<>99
+                    AND c.auction=b.id AND c.price>=b.price))"""
+            self.labels = ['id', 'present', 'member', 'earlier', 'before_all', 'mixed_present']
+            self.query = f"""SELECT a.id, EXISTS ({remaining}) AS present,
+                a.probe IN ({remaining}) AS member, a.probe < ANY ({remaining}) AS earlier,
+                a.probe < ALL ({remaining}) AS before_all,
+                EXISTS ({mixed}) AS mixed_present FROM {a} a"""
         elif mode == 'nested-exists':
             scope = keys if keyed else keys + ' AND b.id>a.id'
             exists = f"""EXISTS (SELECT 1 FROM {b} b WHERE {scope}
@@ -246,6 +329,99 @@ class ResidualFixture(SqlFixture):
                         compare(row['probe'], maximum, operator.lt, True),
                         compare(row['probe'], maxima, operator.lt, False),
                         compare(row['probe'], maxima, operator.lt, True))] += 1
+            elif self.mode == 'keyed-grouped-comparisons':
+                groups = {}
+                for item in inner:
+                    if item['id'] != 99 and key is not None and key == item['auction']:
+                        groups.setdefault(item['cutoff'], []).append(item['price'])
+                prices = {price for values in groups.values() for price in values}
+                set_values = list(prices | {None}) if groups else []
+                summaries = [(len(prices), max((price for price in prices if price is not None),
+                                                 default=None))
+                             for prices in groups.values() if len(prices) > 1]
+                maxima = [price for _, price in summaries]
+                unique = sorted(set(maxima), key=lambda price: (price is None, -(price or 0)))
+                largest = max((count for count, _ in summaries), default=0)
+                first = [price for count, price in summaries if count == largest]
+                memory[(row['id'], membership(row['probe'], maxima),
+                        compare(row['probe'], maxima, operator.lt, False),
+                        compare(row['probe'], maxima, operator.lt, True),
+                        membership(row['probe'], unique[1:2]),
+                        compare(row['probe'], first, operator.lt, False),
+                        compare(row['probe'], first, operator.lt, True),
+                        compare(row['probe'], set_values, operator.ge, True),
+                        compare(row['probe'], [key, None] if groups else [], operator.ge, True))] += 1
+            elif self.mode == 'keyed-empty-grouping-sets':
+                groups = Counter(item['cutoff'] for item in inner
+                                 if item['id'] != 99 and key is not None and key == item['auction'])
+                count = sum(groups.values())
+                counts = sorted([*groups.values(), count, count])
+                memory[(row['id'], compare(row['probe'], [] if count else [None], operator.ge, True),
+                        membership(row['probe'], counts[1:2]))] += 1
+            elif self.mode == 'grouped-residual':
+                groups = {}
+                for item in inner:
+                    if (item['id'] != 99
+                            and (not self.keyed or key is not None and key == item['auction'])
+                            and (floor is not None and item['id'] > floor
+                                 or item['price'] == row['ceiling'])):
+                        groups.setdefault(item['cutoff'], []).append(item['price'])
+                maxima = [max((p for p in prices if p is not None), default=None)
+                          for prices in groups.values() if len(prices) > 1]
+                bounded = sorted(set(maxima), key=lambda value: (value is None, value or 0))[1:2]
+                memory[(row['id'], membership(row['probe'], maxima),
+                        compare(row['probe'], bounded, operator.lt, False),
+                        compare(row['probe'], maxima, operator.lt, True),
+                        compare(row['probe'], [] if groups else [None], operator.lt, True),
+                        bool(groups))] += 1
+            elif self.mode == 'null-safe-residual':
+                available = [item['price'] for item in inner if item['id'] != 99
+                             and (not self.keyed or key is not None and key == item['auction'])]
+                same = [price for price in available if price == row['ceiling']]
+                different = [price for price in available if price != row['ceiling']]
+                memory[(row['id'], bool(same), membership(row['probe'], same),
+                        compare(row['probe'], different, operator.lt, False),
+                        compare(row['probe'], different, operator.lt, True))] += 1
+            elif self.mode == 'nested-quantified':
+                paired = [
+                    (item['price'], [
+                        child['price'] for child in inner
+                        if child['id'] != 99 and child['auction'] == item['id']
+                        and child['id'] > row['id']
+                    ]) for item in inner if item['id'] != 99
+                    and (key is not None and key == item['auction'] if self.keyed
+                         else item['id'] > row['id'])
+                ]
+                nested_in = [price for price, child in paired if membership(price, child) is True]
+                nested_all = [price for price, child in paired
+                              if compare(price, child, operator.lt, True) is True]
+                nested_any = [price for price, child in paired
+                              if compare(price, child, operator.ge, False) is True]
+                memory[(row['id'], membership(row['probe'], nested_in),
+                        compare(row['probe'], nested_all, operator.lt, False),
+                        compare(row['probe'], nested_any, operator.lt, True))] += 1
+            elif self.mode == 'nested-domain':
+                probe = row['probe']
+                values = [
+                    item['price'] for item in inner if item['id'] != 99
+                    and (key is not None and key == item['auction'] if self.keyed
+                         else item['id'] > row['id'])
+                    and (item['cutoff'] is None or not any(child['id'] != 99 and child['auction'] == item['id']
+                                and probe is not None and child['price'] is not None
+                                and child['price'] >= probe for child in inner))
+                ]
+                mixed = any(
+                    item['id'] != 99
+                    and (not self.keyed or key is not None and key == item['auction'])
+                    and (item['id'] > row['id'] or not any(
+                        child['id'] != 99 and child['auction'] == item['id']
+                        and item['price'] is not None and child['price'] is not None
+                        and child['price'] >= item['price'] for child in inner))
+                    for item in inner
+                )
+                memory[(row['id'], bool(values), membership(probe, values),
+                        compare(probe, values, operator.lt, False),
+                        compare(probe, values, operator.lt, True), mixed)] += 1
             elif self.mode == 'nested-exists':
                 probe = row['probe']
                 present = any(
@@ -323,12 +499,13 @@ def qualify(output, command, mode, keyed):
             VALUES (20,1,NULL,1), (21,20,7,1), (22,20,7,1), (23,1,7,1)""",
         f'DELETE FROM {b} WHERE id=21',
         f'DELETE FROM {b} WHERE id=22',
-    ] if mode == 'nested-exists' else []
+    ] if mode in ('nested-exists', 'nested-domain', 'nested-quantified') else []
     with fixture.managed():
         fixture.run_history(command, History(
             changes=[
                 f'DELETE FROM {b} WHERE id=1; UPDATE {a} SET floor=2 WHERE id IN (1,3)',
                 f'UPDATE {b} SET cutoff=4 WHERE id=3; DELETE FROM {b} WHERE id IN (2,8)',
+                *([f'DELETE FROM {b} WHERE id=14'] if mode == 'keyed-grouped-comparisons' else []),
                 f'UPDATE {b} SET cutoff=NULL WHERE id=3; UPDATE {a} SET ceiling=20 WHERE id=2',
                 f'UPDATE {b} SET auction=3,cutoff=1 WHERE id=3; UPDATE {a} SET probe=7 WHERE id=7',
                 f'DELETE FROM {b}',
@@ -348,8 +525,13 @@ def qualify(output, command, mode, keyed):
 
 if __name__ == '__main__':
     modes = ('exists', 'not-exists', 'in', 'in-filter', 'quantified', 'all-filter', 'exists-projection', 'row', 'joined', 'exists-zero', 'exists-group', 'exists-offset',
-             'exists-ties', 'residual-ordered', 'nested-exists', *GROUP_OFFSET_MODES)
+             'exists-ties', 'residual-ordered', 'nested-exists', 'nested-domain', 'nested-quantified', 'null-safe-residual', 'grouped-residual', *GROUP_OFFSET_MODES)
     cases = [(mode if keyed else f'{mode}-inequality-only', mode, keyed)
              for keyed in (True, False) for mode in modes]
-    run_cases([*cases, ('ordered', 'ordered', True),
-               ('aggregate-quantified', 'aggregate-quantified', True)], qualify)
+    cases.extend([
+        ('ordered', 'ordered', True),
+        ('aggregate-quantified', 'aggregate-quantified', True),
+        ('keyed-grouped-comparisons', 'keyed-grouped-comparisons', True),
+        ('keyed-empty-grouping-sets', 'keyed-empty-grouping-sets', True),
+    ])
+    run_cases(select_cases(cases), qualify)

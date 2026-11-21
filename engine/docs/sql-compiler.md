@@ -190,7 +190,47 @@ occurrence maps. Engine arrangements and retained operands remain object-backed.
 
 The first implementation limits each publication to 1,000,000 physical row changes
 and scans the destination for retractions. Supported output types remain bounded:
-bool, int2/int4/int8, text/varchar, UUID, timestamp/timestamptz, numeric and text[].
+bool, bytea, int2/int4/int8, text/varchar, UUID, date, timestamp/timestamptz,
+interval, numeric, JSONB and text[]. Direct bytea columns retain their PostgreSQL type
+and exact bytes. Snapshot and pgoutput use canonical hex on the wire, preserving
+empty values, SQL NULLs and duplicate occurrences across retractions and restart.
+The hex representation counts toward existing execution size limits.
+`encode(bytea, 'hex')` returns lowercase text and `decode(text, 'hex')` returns
+native bytea. The format argument must be a constant case-insensitive `hex` or
+NULL. Both calls propagate SQL NULL. Decoding accepts mixed-case digits and
+spaces, tabs, carriage returns and newlines between byte pairs. Invalid digits
+and a missing final digit fail evaluation before publication.
+Scalar bytea comparisons support `=`, `<>`, `<`, `<=`, `>`, `>=` and
+NULL-safe distinctness with two bytea expressions or a bare NULL. Concatenation
+(`||`) returns bytea, appends bytes in operand order, and propagates NULL.
+Scalar comparison and ORDER BY compare unsigned bytes lexicographically.
+A proper prefix sorts first in ascending order. LIMIT, OFFSET and FETCH WITH
+TIES preserve the existing NULL placement and duplicate semantics.
+An INNER JOIN can use conjunctive equality between bytea columns from opposite
+inputs as an [indexed join key](join-predicates.md#indexed-bytea-inner-join).
+Bytea casts, implicit string conversion, other direct bytea join comparisons,
+bytea window sort keys, and bytea DISTINCT ON keys remain outside this subset.
+Direct JSONB projections preserve PostgreSQL's canonical document text and
+exact send representation, including distinct numeric scales and SQL NULL
+versus JSON null. JSONB can be carried through a row cutoff ordered by a
+supported key of another type. The -> and ->> operators extract a field by
+text key or an element by smallint or integer index. Negative indexes count
+from the end of an array. A missing field, out-of-range index or SQL NULL input
+returns SQL NULL. The JSONB result of -> preserves JSON null and exact numeric
+scales. The text result of ->> returns SQL NULL for JSON null, unquotes strings,
+and uses canonical PostgreSQL text for other values. Extracted text can feed
+filters and grouping under the existing collation rules. JSONB casts, primary
+keys, comparison keys and other operators remain deferred.
+Direct text[] projections preserve array dimensions, lower bounds, element
+order, NULL elements and collation through snapshot, CDC and restart. Star
+projection and cutoffs ordered by supported non-array keys can carry text[].
+The sink reads canonical array text with array_nulls enabled. Diagnostic SQL
+replay must enable array_nulls on its PostgreSQL session. Cardinality counts
+all elements of a text[] across ranks, including NULL elements. A single
+smallint or integer subscript uses the stored lower bound and returns NULL for
+a missing element, a multidimensional array, NULL index or NULL array. The index is not evaluated when
+the array is NULL. Array primary keys, comparisons, casts, constructors, slices
+and multiple subscripts remain deferred.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,
 rules or RLS are unsupported; initialization verifies the owned table layout.
@@ -202,8 +242,9 @@ finalization execute inside the engine. The PostgreSQL sink accepts fully comput
 rows; it performs native type decoding and ordinary result-table DML, not query
 expression evaluation. There is no connected PostgreSQL computation fallback.
 Unimplemented operations reject validation with the function/feature reason.
-Formatting, collation-sensitive functions, regex and text-array extraction are
-currently unavailable. The typed runtime supports integral `abs`/`to_hex` and
+General formatting, locale-sensitive functions and regex remain outside the
+qualified scalar subset. Literal to_char patterns YYYY-MM-DD and HH24:MI
+are supported on timestamp without time zone. The typed runtime supports integral `abs`/`to_hex` and
 UTF8 text/varchar lengths, code points, reverse, trim, slicing, replacement,
 translation, position/prefix checks, repetition and split fields. The
 `text || text` operator accepts text operands and resolves string and NULL
@@ -237,9 +278,21 @@ Unicode characters, preserve collation, and retain the declared length in
 the result type. Shorter strings and NULLs are preserved. These casts do
 not change assignment coercion.
 
-`LIKE` and `NOT LIKE` match text and varchar under the built-in deterministic
-`C` and `POSIX` collations. A column declaration or explicit `COLLATE` clause
-can supply that collation. Matching is case-sensitive over the whole string.
+`lower(text)`, `upper(text)`, and `initcap(text)` accept inputs whose resolved
+collation is built-in `C` or `POSIX`, supplied by a column declaration or an
+explicit `COLLATE` clause. They convert ASCII letters and preserve non-ASCII
+characters. For `initcap`, each run of ASCII letters and digits forms a word.
+An initial letter is uppercased and later letters are lowercased, including
+letters after an initial digit. The functions return text with the input
+collation, propagate NULL, and enforce the 16 MiB text output limit.
+Existing registrations need a rebuild because the source catalog fingerprint
+now includes `initcap`.
+
+`LIKE`, `NOT LIKE`, `ILIKE`, and `NOT ILIKE` match text and varchar under
+the built-in deterministic `C` and `POSIX` collations. A column declaration or
+explicit `COLLATE` clause can supply that collation. Each matches the whole
+string. `ILIKE` and `NOT ILIKE` fold ASCII letters when comparing literals,
+including escaped literals, and compare non-ASCII characters exactly.
 `%` matches zero or more characters and `_` matches one Unicode character.
 Backslash is the default escape. `ESCAPE` accepts one character or the empty
 string to disable escaping. NULL operands, including a NULL escape, yield NULL.
@@ -496,39 +549,50 @@ grouped MIN/MAX-only queries use the ordered state described below.
 
 ## Explicit bounded hopping expansion
 
-A single-source CROSS JOIN with `generate_series(start, stop) AS w(n)` now lowers
-to a pure Expand node. Both bounds must be int4 constants from 0 through 1023;
-step defaults to one and start greater than stop produces an empty relation.
-The relation and column aliases are required and obey identifier/ambiguity rules.
-The function may be unqualified or qualified by pg_catalog. Other series overloads,
-LATERAL, ordinality, column definitions and arbitrary set-returning functions are
-rejected before registration. Generated values can be projected, grouped or used
-as supported integral aggregate inputs. WHERE currently addresses source columns;
-generated-column filters require a later post-expansion filter node.
+A single-source CROSS JOIN with `generate_series(start, stop [, step])`
+lowers to a pure Expand node. Arguments must be constant integral literals or
+NULLs, optionally cast directly to `smallint`, `integer`, or `bigint`.
+A bigint argument selects the bigint overload. Otherwise an integer argument
+must establish the integer overload. Calls with only smallint and untyped NULL
+arguments are ambiguous. Step defaults to one. The inclusive bounds follow
+the step direction, a NULL argument yields no generated rows, and a zero step
+with non-NULL arguments rejects before registration. The expansion is bounded
+to 1,024 generated values per source occurrence.
+
+`WITH ORDINALITY` adds a separate bigint column starting at one in series
+emission order, including for descending series. Relation and column aliases
+follow PostgreSQL names for this form. Exposed names must be distinct. Generated values and ordinality can be
+projected, grouped, used as supported integral aggregate inputs, or used in
+window ordering. WHERE currently addresses source columns. LATERAL,
+row-dependent series, nonintegral overloads, ROWS FROM, column definitions, and
+other set-returning functions remain unsupported.
 
 Hopping starts are expressed in SQL as `date_bin(...) - w.n * INTERVAL '2 seconds'`.
 The date-bin base keeps its existing typed origin/stride rules. Offset intervals
 use one positive time quantity from microseconds through hours, with exact
-microsecond precision. Calendar days/months/years are rejected. The largest
-ordinal times the duration must fit the exact double-precision integer range used
+microsecond precision. Calendar days/months/years are rejected. Every generated series value times the duration must fit the exact double-precision integer range used
 by PostgreSQL's interval multiplication; finite timestamp arithmetic retains
 PostgreSQL range errors. NULL and infinite timestamp inputs retain their SQL
 values for every generated membership, so NULL/infinite groups receive all the
 rows that the explicit cross join produces. The compiler does not add a NULL filter.
 
 Expansion emits lazily into the exact spillable consolidator. Every emitted full
-row includes the generated ordinal and carries the source contribution's signed
-weight; final projection collisions consolidate normally. The series bounds,
-resolved scalar expressions are explicit in normalized graph identity. There is no clock-driven expiry or late-data rule.
-Non-temporal ROWS over expanded inputs additionally requires the generated ordinal
-in the SQL ORDER BY alongside every source primary-key column, preserving explicit
-occurrence order. Hopping windows are SQL relational membership, distinct from
+row includes the generated series value, the ordinal when requested, and the
+source contribution's signed weight. Final projection collisions consolidate
+normally. The resolved series sequence and output types participate in normalized
+graph identity. Existing registrations require rebuild because the semantic catalog fingerprint
+now includes the integral series overloads. Expansion plans also have a new
+serialized shape. There is no clock-driven expiry or late-data rule.
+Occurrence-sensitive windows over expanded inputs require the generated value
+or ordinality in SQL ORDER BY alongside the complete source primary key. Hopping windows are SQL relational membership, distinct from
 ROWS/RANGE/GROUPS aggregate frames.
 
-The common gate compares both timestamp overloads, pure series projection,
+The full gate compares both timestamp overloads, pure series projection,
 hopping projection collisions and empty expansion with PostgreSQL and an
 independent datetime/full-bag oracle through inserts, updates, deletes, NULLs,
-infinities, pre-origin/DST instants, alias normalization and cold restart. Unit
+infinities, pre-origin/DST instants, alias normalization and cold restart. The
+stepped-series cases compare native output types and binary values, weighted
+duplicates, descending bigint, empty expansions, and cold reopen. Unit
 checks cover weighted membership, complete-tick cancellation and fanout failure
 without changed visibility. Bounds and these checks establish this subset only.
 
@@ -1250,8 +1314,9 @@ representation.
 [EXTRACT and date_trunc](temporal-arithmetic.md) now operate in the typed engine
 over date, timestamps and interval. EXTRACT emits exact numeric fields; timestamptz
 uses the fixed UTC context. Date and interval arithmetic preserve calendar fields
-and native bounds. Named-zone/AT TIME ZONE expansion, volatile functions, user
-functions and arbitrary casts remain rejected. Source LSN and logical time remain
+and native bounds. AT TIME ZONE with a literal UTC converts timestamptz to
+timestamp with UTC wall-clock fields. Other zones, the reverse AT TIME ZONE
+conversion, volatile functions, user functions and arbitrary casts remain rejected. Source LSN and logical time remain
 distinct from temporal SQL values.
 
 ## Native and mixed derived join trees

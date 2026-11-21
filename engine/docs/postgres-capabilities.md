@@ -25,14 +25,19 @@ PostgreSQL computation fallback, or placement report.
 | Family | Implemented path and limits |
 | --- | --- |
 | Native scalar source codecs | Boolean, integral, text/varchar, UUID, date, timestamps, full interval and bounded exact numeric; source modifiers and environment captured |
+| Native bytea projection and expressions | Direct column output with exact bytes, NULLs and duplicates through snapshot, CDC, retractions and restart. Snapshot and replication use canonical hex transport. Local encode/decode support constant hex format. Scalar comparison and concatenation operate on native bytea. Ordered selection uses unsigned lexicographic byte order. INNER JOIN on opposite-side bytea columns uses exact-key probes. See `scripts/bytea_projection_harness.py` and `scripts/bytea_ordering_harness.py`. |
+| Native text[] projection | Canonical array text preserves rank, lower bounds, NULL elements and exact send bytes through retractions and restart. Cardinality and single-element subscripting are evaluated locally. See `scripts/text_array_projection_harness.py` and `scripts/text_array_operations_harness.py`. |
+| Native JSONB projection | Direct opaque columns preserve canonical text and exact binary output through snapshot, CDC, retractions and restart. JSONB payloads also survive ordered cutoffs on supported non-JSONB keys. Field and element extraction with -> and ->> runs locally, including filters and groups on extracted text. See `scripts/jsonb_projection_harness.py` and `scripts/jsonb_extraction_harness.py`. |
 | Integral casts and +, -, * | Checked native widths in Rust; unavailable casts reject |
 | CASE/COALESCE and predicates | Local lazy branches and SQL NULL behavior in supported typed domains |
 | Numeric arithmetic | Exact bounded coefficient/scale +, -, *, /, numeric AVG, rounding and checked numeric/integral/typmod casts; [contract](numeric-arithmetic.md) |
 | Integer AVG | Local arbitrary-precision sum/count finalization with PostgreSQL scale selection and rounding; no SQL numeric_div call |
 | Fixed timestamp bins/offsets and integral MOD | Local qualified bounded implementations |
+| Literal UTC conversion | timestamptz AT TIME ZONE UTC produces a native timestamp with UTC wall-clock fields and runs through the original Nexmark q14 query. |
+| Literal timestamp formatting | to_char supports YYYY-MM-DD and HH24:MI on timestamp without time zone, including instants explicitly converted to UTC. Qualified by Nexmark q10 and q16. |
 | Calendar arithmetic, EXTRACT and date_trunc | [Native date/interval values, exact numeric fields and UTC calendar operations](temporal-arithmetic.md); type/coercion and relational restrictions remain explicit |
 | Pure integer/text functions | Checked integral ABS/to_hex; UTF8 length, trim, slice, replace, translate, reverse, split, repeat, lpad/rpad, code points and prefix checks; exact signatures in `src/compiler/capabilities.rs`; expansion budgets and right/MIN boundary in the roadmap |
-| lower, upper, regexp, array extraction, calendar formatting and named zones | Not available in-engine; compile-time errors, no fallback |
+| lower, upper, regexp, broader array expressions, other calendar formats and named zones | Not available in-engine; compile-time errors, no fallback |
 
 The scalar architecture uses one bound IR in `src/compiler/typed.rs` for maps and
 predicate operands. `src/compiler/value.rs` owns native decoding and literal

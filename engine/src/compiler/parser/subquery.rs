@@ -1,7 +1,9 @@
 //! Lift bounded scalar/IN subqueries into the ordinary relational source tree.
 mod ast;
 pub(super) mod correlation;
+mod nested_domain;
 mod nested_exists;
+mod parameter_groups;
 mod scalar;
 mod scalar_input;
 use super::{
@@ -26,6 +28,7 @@ struct MembershipOptions {
     quantified: Option<Compare>,
     skip: Option<std::num::NonZeroUsize>,
     distinct: Vec<String>,
+    parameterized: bool,
 }
 
 pub(super) fn parse(select: &pg::SelectStmt, visible: usize) -> Result<Option<Parsed>> {
@@ -271,15 +274,24 @@ impl Rewrite<'_> {
         let NodeEnum::SelectStmt(query) = node(optional(link.subselect.as_deref())?)? else {
             anyhow::bail!("subquery requires SELECT");
         };
-        if nested_query(query) {
-            ensure!(
-                link.sub_link_type == i32::from(pg::SubLinkType::ExistsSublink),
-                "nested scalar/IN subqueries inside a lifted subquery are unsupported"
-            );
+        let nested = nested_query(query);
+        if nested
+            && link.sub_link_type == i32::from(pg::SubLinkType::ExistsSublink)
+            && let Ok(flattened) = nested_exists::flatten(self.select, query)
+        {
             ensure!(link.testexpr.is_none() && link.oper_name.is_empty(), "invalid EXISTS sublink");
-            let flattened = nested_exists::flatten(self.select, query)?;
             return self.existence(&flattened);
         }
+        if nested {
+            validate_nested_rhs(link, query)?;
+        }
+        let parameterized;
+        let query = if nested {
+            parameterized = nested_domain::rewrite(self.select, query)?;
+            &parameterized
+        } else {
+            query
+        };
         ensure!(
             link.sub_link_type == i32::from(pg::SubLinkType::ExistsSublink)
                 || query.op != i32::from(pg::SetOperation::SetopNone)
@@ -304,7 +316,7 @@ impl Rewrite<'_> {
                     link.testexpr.is_none() && link.oper_name.is_empty(),
                     "invalid scalar sublink"
                 );
-                Ok(self.scalar((**query).clone())?.value)
+                Ok(self.scalar(query.clone())?.value)
             }
             kind @ (pg::SubLinkType::AnySublink | pg::SubLinkType::AllSublink) => {
                 self.quantified_link(link, query, kind == pg::SubLinkType::AllSublink)
@@ -384,23 +396,100 @@ impl Rewrite<'_> {
         quantified: Option<Compare>,
     ) -> Result<Node> {
         let correlation = correlation::extract(&mut query, true)?;
+        if (!correlation.pairs.is_empty() || !correlation.residuals.is_empty())
+            && has_empty_grouping_set(&query)?
+        {
+            return self.membership_with_empty_group(query, probe, quantified, correlation);
+        }
+        self.membership_input(query, probe, quantified, correlation)
+    }
+
+    fn membership_input(
+        &mut self,
+        mut query: pg::SelectStmt,
+        probe: Node,
+        quantified: Option<Compare>,
+        correlation: correlation::Correlation,
+    ) -> Result<Node> {
+        let parameterized = !query.group_clause.is_empty() && !correlation.residuals.is_empty();
+        let correlation = if parameterized {
+            self.validation.push(super::query(&query)?);
+            parameter_groups::rewrite(self.select, &mut query, correlation)?
+        } else {
+            correlation
+        };
         self.membership_mark(
             query,
             probe,
-            MembershipOptions { quantified, ..MembershipOptions::default() },
+            MembershipOptions { quantified, parameterized, ..MembershipOptions::default() },
             correlation,
         )
     }
+
+    fn membership_with_empty_group(
+        &mut self,
+        query: pg::SelectStmt,
+        probe: Node,
+        quantified: Option<Compare>,
+        correlation: correlation::Correlation,
+    ) -> Result<Node> {
+        let present = self.group_input_present(&query, correlation.clone())?;
+        let mut empty = query.clone();
+        empty.where_clause = Some(Box::new(ast::boolean(false)));
+        let without_rows = self.membership_mark(
+            empty,
+            probe.clone(),
+            MembershipOptions { quantified: quantified.clone(), ..MembershipOptions::default() },
+            correlation::Correlation::default(),
+        )?;
+        let with_rows = self.membership_input(query, probe, quantified, correlation)?;
+        Ok(ast::case(present, with_rows, without_rows))
+    }
+
+    fn group_input_present(
+        &mut self,
+        query: &pg::SelectStmt,
+        correlation: correlation::Correlation,
+    ) -> Result<Node> {
+        let value = ast::boolean(true);
+        let witness = pg::SelectStmt {
+            target_list: vec![ast::target(value.clone(), "")],
+            from_clause: query.from_clause.clone(),
+            where_clause: query.where_clause.clone(),
+            op: i32::from(pg::SetOperation::SetopNone),
+            limit_option: i32::from(pg::LimitOption::Default),
+            ..pg::SelectStmt::default()
+        };
+        self.membership_mark(witness, value, MembershipOptions::default(), correlation)
+    }
+
     fn membership_mark(
         &mut self,
         mut query: pg::SelectStmt,
         probe: Node,
-        MembershipOptions { quantified, skip, distinct }: MembershipOptions,
+        MembershipOptions { quantified, skip, distinct, parameterized }: MembershipOptions,
         correlation: correlation::Correlation,
     ) -> Result<Node> {
         let alias = self.alias()?;
         let has_residual = !correlation.residuals.is_empty();
-        let ordered = prepare_membership_rhs(&mut query, &correlation, quantified.is_some())?;
+        let grouped = !query.group_clause.is_empty() && !correlation.pairs.is_empty();
+        let ordered = if parameterized {
+            let ordered = membership_ordered(&query);
+            if !ordered {
+                query.distinct_clause.clear();
+            }
+            ordered
+        } else if grouped {
+            validate_keyed_grouping(&query, &correlation)?;
+            self.validation.push(super::query(&query)?);
+            let ordered = membership_ordered(&query);
+            if !ordered {
+                query.distinct_clause.clear();
+            }
+            ordered
+        } else {
+            prepare_membership_rhs(&mut query, &correlation, quantified.is_some())?
+        };
         let deferred =
             ordered && (has_residual || query.distinct_clause.iter().any(|key| key.node.is_some()));
         let cutoff = if deferred { Some(defer_membership_cutoff(&mut query)?) } else { None };
@@ -408,6 +497,9 @@ impl Rewrite<'_> {
         let mut conditions = Vec::new();
         for (index, (outer, inner)) in correlation.pairs.into_iter().enumerate() {
             let label = format!("\0key_{index}");
+            if grouped {
+                query.group_clause.push(inner.clone());
+            }
             query.target_list.push(ast::target(inner, &label));
             conditions.push(ast::comparison(outer, ast::column(&alias, &label), "="));
         }
@@ -420,6 +512,9 @@ impl Rewrite<'_> {
                 .map(|term| residual_condition(term, &alias, &mut query.target_list, &mut index)),
         );
         let mut right = super::query(&query)?;
+        if grouped && let Some(sets) = grouping_sets(&mut right) {
+            sets.correlation_targets = key_start..key_end;
+        }
         if ordered && !deferred {
             let Parsed::Ordered(ordering) = &mut right else {
                 anyhow::bail!("correlated comparison requires an ordinary ordered SELECT");
@@ -443,6 +538,51 @@ impl Rewrite<'_> {
         Ok(ast::column(&alias, ast::VALUE))
     }
 }
+fn has_empty_grouping_set(query: &pg::SelectStmt) -> Result<bool> {
+    if query.group_clause.is_empty() {
+        return Ok(false);
+    }
+    let targets = super::partition::parse_targets(query)?;
+    let grouping = super::grouping_sets::parse(query, &targets)?;
+    Ok(grouping.sets.is_some_and(|sets| sets.groups.iter().any(Vec::is_empty)))
+}
+
+fn grouping_sets(parsed: &mut Parsed) -> Option<&mut super::grouping_sets::Sets> {
+    match parsed {
+        Parsed::Partition(partition) | Parsed::Membership { parsed: partition, .. } => {
+            partition.grouping_sets.as_mut()
+        }
+        Parsed::Ordered(order) => grouping_sets(&mut order.inner),
+        _ => None,
+    }
+}
+
+fn validate_keyed_grouping(
+    query: &pg::SelectStmt,
+    correlation: &correlation::Correlation,
+) -> Result<()> {
+    ensure!(
+        correlation.residuals.is_empty()
+            && query.distinct_clause.iter().all(|node| node.node.is_none()),
+        "correlated grouping requires equality keys without residual predicates or DISTINCT ON"
+    );
+    ensure!(
+        correlation
+            .pairs
+            .iter()
+            .all(|(outer, inner)| scalar_input::column(outer) && scalar_input::column(inner)),
+        "correlated grouping requires column equalities"
+    );
+    scalar_input::validate(query, scalar_input::Input::Quantified)
+}
+
+fn membership_ordered(query: &pg::SelectStmt) -> bool {
+    !query.sort_clause.is_empty()
+        || query.limit_count.is_some()
+        || query.limit_offset.is_some()
+        || query.distinct_clause.iter().any(|key| key.node.is_some())
+}
+
 fn prepare_membership_rhs(
     query: &mut pg::SelectStmt,
     correlation: &correlation::Correlation,
@@ -450,13 +590,10 @@ fn prepare_membership_rhs(
 ) -> Result<bool> {
     let residual = !correlation.residuals.is_empty();
     let keyed = !correlation.pairs.is_empty();
-    let ordered = !query.sort_clause.is_empty()
-        || query.limit_count.is_some()
-        || query.limit_offset.is_some()
-        || query.distinct_clause.iter().any(|key| key.node.is_some());
+    let ordered = membership_ordered(query);
     let joined =
         query.from_clause.iter().any(|source| matches!(source.node, Some(NodeEnum::JoinExpr(_))));
-    if quantified || residual || joined || ordered && keyed {
+    if quantified || residual || joined || ordered && keyed || nested_query(query) {
         let input = if quantified {
             scalar_input::Input::Quantified
         } else {
@@ -495,10 +632,16 @@ fn defer_membership_cutoff(query: &mut pg::SelectStmt) -> Result<MembershipCutof
     ensure!(sorts.len() <= 16, "ORDER BY exceeds 16 keys");
     for (index, sort) in sorts.iter().enumerate() {
         let (value, descending, nulls_first) = super::partition::sort_expression(sort)?;
-        let value = order_expression(value, &targets, query)?;
-        let name = format!("\0membership_order_{index}");
-        query.target_list.push(ast::target(value, &name));
-        order.push((name, descending, nulls_first));
+        let position =
+            if let Some(position) = super::ordering::target_index(value, &targets, false)? {
+                position
+            } else {
+                let position = query.target_list.len();
+                let name = format!("\0membership_order_{index}");
+                query.target_list.push(ast::target(value.clone(), &name));
+                position
+            };
+        order.push((position, descending, nulls_first));
     }
     let distinct = match std::mem::take(&mut query.distinct_clause).as_slice() {
         [] => MembershipDistinct::None,
@@ -565,7 +708,7 @@ fn residual_condition(
             } else {
                 (inner, residual.outer)
             };
-            ast::comparison(left, right, &residual.operator)
+            ast::comparison_with_kind(left, right, &residual.operator, residual.kind)
         }
         correlation::Residual::Logical { terms, kind } => {
             let args = terms
@@ -589,7 +732,39 @@ fn dominating(value: &Node, operation: i32) -> bool {
     matches!(&value.node, Some(NodeEnum::AConst(value)) if matches!(&value.val, Some(pg::a_const::Val::Boolval(value)) if (operation == i32::from(pg::BoolExprType::AndExpr) && !value.boolval) || (operation == i32::from(pg::BoolExprType::OrExpr) && value.boolval)))
 }
 
+fn validate_nested_rhs(link: &pg::SubLink, query: &pg::SelectStmt) -> Result<()> {
+    ensure!(
+        link.sub_link_type != i32::from(pg::SubLinkType::ExprSublink)
+            && !nested_outside_where(query)
+            && query.where_clause.as_deref().is_some_and(witness_predicate),
+        "nested subqueries require supported WHERE witnesses in an existence or membership RHS"
+    );
+    ensure!(
+        query.group_clause.is_empty()
+            && query.having_clause.is_none()
+            && !scalar::global_aggregate(query)?,
+        "nested witness RHS requires a nonaggregate SELECT"
+    );
+    Ok(())
+}
+
+fn witness_predicate(value: &Node) -> bool {
+    if let Some(NodeEnum::SubLink(link)) = &value.node {
+        return matches!(
+            pg::SubLinkType::try_from(link.sub_link_type),
+            Ok(pg::SubLinkType::ExistsSublink
+                | pg::SubLinkType::AnySublink
+                | pg::SubLinkType::AllSublink)
+        );
+    }
+    correlation::children(value).into_iter().all(witness_predicate)
+}
+
 fn nested_query(query: &pg::SelectStmt) -> bool {
+    query.where_clause.as_deref().is_some_and(nested_node) || nested_outside_where(query)
+}
+
+fn nested_outside_where(query: &pg::SelectStmt) -> bool {
     query
         .target_list
         .iter()
@@ -597,7 +772,7 @@ fn nested_query(query: &pg::SelectStmt) -> bool {
         .chain(&query.group_clause)
         .chain(&query.sort_clause)
         .chain(
-            [&query.where_clause, &query.having_clause, &query.limit_count, &query.limit_offset]
+            [&query.having_clause, &query.limit_count, &query.limit_offset]
                 .into_iter()
                 .flatten()
                 .map(Box::as_ref),

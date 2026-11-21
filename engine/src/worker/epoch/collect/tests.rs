@@ -98,6 +98,94 @@ async fn virtual_time_coalesces_paced_commits_and_preserves_order() -> Result<()
     Ok(())
 }
 #[tokio::test(start_paused = true)]
+async fn evaluation_errors_are_observable_only_at_evaluated_epoch_boundaries() -> Result<()> {
+    for enabled in [false, true] {
+        let epoch = transient_division_error(enabled).await?;
+        let contract = crate::worker::tests::contract();
+        let compiled =
+            crate::compiler::compile("SELECT 60 / price AS value FROM source.bid", &contract)?;
+        let mut query = crate::worker::program::relational::build(
+            &contract,
+            &compiled,
+            &crate::worker::tests::settings(),
+        )?;
+        let input = crate::worker::program::relational::inputs(
+            &epoch.transaction().batch,
+            compiled.relational(),
+            1,
+        )?;
+        let work = query.prepare_memtable(input, 64 * 1024 * 1024).await;
+        if enabled {
+            assert_eq!(epoch.transactions(), 2);
+            assert_eq!(epoch.progress()?.xid, 2);
+            let work = work?;
+            let rows = work.output().batch.iter().collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(*rows[0].1, 1);
+            assert_eq!(
+                compiled.output().row(&rows[0].0.1)?,
+                vec![Some(crate::compiler::Cell::Integer(10))]
+            );
+            query.commit(work)?;
+            assert_eq!(query.time(), 1);
+        } else {
+            assert_eq!(epoch.transactions(), 1);
+            assert_eq!(epoch.progress()?.xid, 1);
+            let Err(error) = work else { anyhow::bail!("zero divisor published") };
+            assert!(error.is::<crate::engine::execution::EvaluationFailed>(), "{error:#}");
+            assert!(format!("{error:#}").contains("division by zero"));
+            assert_eq!(query.time(), 0);
+        }
+    }
+    Ok(())
+}
+
+async fn transient_division_error(enabled: bool) -> Result<Epoch> {
+    let values = [("id", Some("1")), ("auction", Some("1")), ("price", Some("0"))];
+    let bad = insert("bid", &values);
+    let repair = crate::transaction::Change {
+        operation: crate::transaction::Operation::Update,
+        old: bad.new.clone(),
+        new: Some(crate::worker::tests::row(&[
+            ("id", Some("1")),
+            ("auction", Some("1")),
+            ("price", Some("6")),
+        ])),
+        ..bad.clone()
+    };
+    let mut collector = Collector {
+        held: None,
+        blocked: None,
+        retry: Retry::default(),
+        clock: LogicalClock { origin: Instant::now() },
+        plan: key_plan()?,
+    };
+    let policy = Policy { enabled, max_transactions: 2, ..Policy::default() };
+    let mut scheduler = controller(&policy);
+    let (send, received) = mpsc::channel(2);
+    let mut stream = Inputs(received);
+    let (_send_stop, mut stop) = watch::channel(false);
+    send.send(Input { transaction: transaction(2, vec![repair])?, decode_us: 1 }).await?;
+    let first = Input { transaction: transaction(1, vec![bad])?, decode_us: 1 };
+    Ok(collector
+        .gather(
+            Some(first),
+            &mut stream,
+            &mut scheduler,
+            Bounds {
+                limits: Limits::default(),
+                policy: &policy,
+                remaining: 2,
+                source_changes: 100_000,
+                single: false,
+                stop: &mut stop,
+            },
+        )
+        .await?
+        .epoch)
+}
+
+#[tokio::test(start_paused = true)]
 async fn virtual_time_idle_deadline_shutdown_and_held_input() -> Result<()> {
     let origin = Instant::now();
     let mut collector = Collector {

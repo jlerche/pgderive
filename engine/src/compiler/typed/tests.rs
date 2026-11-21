@@ -691,3 +691,43 @@ fn temporal_common_results_coerce_unknowns_and_widen_in_utc() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn literal_utc_conversion_preserves_instant_fields_and_rejects_other_zones() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        (
+            "TIMESTAMPTZ '2024-03-10 01:00:00.123456+02' AT TIME ZONE 'UTC'",
+            Some("2024-03-09 23:00:00.123456"),
+        ),
+        ("pg_catalog.timezone('utc', TIMESTAMPTZ 'infinity')", Some("infinity")),
+        ("NULL::timestamptz AT TIME ZONE 'UTC'", None),
+    ] {
+        let value = expression(sql)?;
+        assert_eq!(value.oid, 1114, "{sql}");
+        assert_eq!(value.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    for sql in [
+        "TIMESTAMPTZ '2024-03-10 01:00:00+00' AT TIME ZONE 'America/New_York'",
+        "TIMESTAMP '2024-03-10 01:00:00' AT TIME ZONE 'UTC'",
+    ] {
+        assert!(expression(sql).is_err(), "{sql}");
+    }
+    Ok(())
+}
+
+#[test]
+fn timestamp_format_literals_keep_postgresql_null_and_calendar_semantics() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        ("to_char(TIMESTAMP '0002-03-04 05:06:07 BC','YYYY-MM-DD')", Some("0002-03-04")),
+        ("to_char(TIMESTAMP '1999-12-31 23:59:59.999999','HH24:MI')", Some("23:59")),
+        ("to_char(TIMESTAMP '294276-12-31 00:00:00','YYYY-MM-DD')", Some("294276-12-31")),
+        ("to_char(TIMESTAMP 'infinity','HH24:MI')", None),
+        ("to_char(NULL::timestamp,'YYYY-MM-DD')", None),
+    ] {
+        assert_eq!(expression(sql)?.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    assert!(expression("to_char(TIMESTAMP '2000-01-01','Month')").is_err());
+    Ok(())
+}

@@ -86,6 +86,8 @@ relational_nodes! {
     CrossKey [input] => Project {},
     EquijoinKey [input] => Project { keys: Vec<ColumnRef> },
     Join [left, right] => Join {},
+    BandInput [input] => Project { column: ColumnRef },
+    BandJoin [left, right] => Window { offsets: [i64; 2] },
     Union [left, right] => Union {},
     LeftJoinInput [input] => Project { spec: super::left_join::Input },
     SetDistinct [input] => Aggregate { columns: Vec<ColumnRef> },

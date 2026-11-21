@@ -1,8 +1,10 @@
 //! NATURAL and USING keep qualified originals and expose one merged key per common name.
-use super::{Builder, Column, Edge, keys, resolve};
+use super::{Builder, Column, Edge, distinct_qualifiers, keys, resolve};
 use crate::compiler::{
+    expression::IntegralBand,
     left_join::Kind,
     parser::{Name, native_join::JoinClause},
+    relational::Node,
     typed,
 };
 use anyhow::{Result, ensure};
@@ -42,14 +44,42 @@ impl Builder<'_> {
         condition: Option<&Ast>,
     ) -> Result<Edge> {
         let id = format!("tree_join_{}", self.joins);
-        let bound = keys::condition(condition, &left.columns, &right.columns, &id)?;
-        ensure!(
-            kind != Kind::Full
-                || !bound.keys.is_empty()
-                || bound.predicate.as_ref().is_none_or(crate::compiler::Predicate::is_constant),
-            "FULL JOIN requires a supported cross-input equality key or a fully constant ON condition"
-        );
+        let mut bound =
+            keys::condition(condition, &left.columns, &right.columns, &id, kind == Kind::Inner)?;
+        if kind == Kind::Full && bound.keys.is_empty() {
+            fold_full_condition(&mut bound)?;
+        }
+        if kind == Kind::Inner
+            && bound.keys.is_empty()
+            && let Some(band) =
+                bound.predicate.as_ref().and_then(crate::compiler::Predicate::integral_band)
+            && left.columns.iter().any(|column| column.value.name == band.center.name)
+            && right.columns.iter().any(|column| column.value.name == band.probe.name)
+        {
+            return self.band_join(left, right, band);
+        }
         self.join(left, right, bound, kind)
+    }
+
+    fn band_join(
+        &mut self,
+        left: Edge,
+        right: Edge,
+        IntegralBand { center, probe, offsets }: IntegralBand,
+    ) -> Result<Edge> {
+        distinct_qualifiers(&left, &right)?;
+        let id = format!("tree_join_{}", self.joins);
+        self.joins += 1;
+        let left_key = format!("{id}_left");
+        let right_key = format!("{id}_right");
+        self.nodes.extend([
+            Node::BandInput { id: left_key.clone(), input: left.id, column: center },
+            Node::BandInput { id: right_key.clone(), input: right.id, column: probe },
+            Node::BandJoin { id: id.clone(), left: left_key, right: right_key, offsets },
+        ]);
+        let mut columns = left.columns;
+        columns.extend(right.columns);
+        Ok(Edge { id, columns })
     }
 
     fn join_using(
@@ -126,6 +156,22 @@ impl Builder<'_> {
         edge.columns = merged;
         Ok(edge)
     }
+}
+fn fold_full_condition(bound: &mut keys::Bound) -> Result<()> {
+    let Some(predicate) = &bound.predicate else {
+        return Ok(());
+    };
+    if predicate.is_constant() {
+        return Ok(());
+    }
+    // Classify keyless FULL conditions after the same scalar folding used by the planner.
+    let folded = predicate.fold()?;
+    ensure!(
+        folded.is_constant(),
+        "FULL JOIN requires a supported cross-input equality key or a fully constant ON condition"
+    );
+    bound.predicate = Some(folded);
+    Ok(())
 }
 fn natural_names(left: &[Column], right: &[Column]) -> Vec<String> {
     let right = right

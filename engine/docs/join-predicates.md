@@ -17,10 +17,14 @@ bound scalar kernels. Text/varchar keys share byte equality under compatible
 deterministic collations; different varchar lengths do not change equality.
 Mixed integral/numeric comparisons use exact numeric comparison. Conditions that
 cannot become keys remain predicates over candidate pairs; a keyless condition
-uses the existing Cartesian join key and work limits.
+uses one Cartesian navigation key and the existing work limits. This includes
+inequality-only predicates and integral bands such as `r.point BETWEEN l.lo AND
+l.hi` for INNER, LEFT, and RIGHT joins. The bounds can vary per row. A reversed
+band matches no rows, an equal-bound band can match its endpoint, and a NULL
+bound or point prevents a TRUE match. FULL has a separate admission boundary.
 
 Text predicate binding follows source and derived expression collation lineage.
-Conflicting collations reject. Text ordering requires a built-in bytewise collation (C, POSIX, `ucs_basic`, or `pg_c_utf8`); no locale
+Conflicting collations reject. Text ordering requires a built-in bytewise collation (C, POSIX, `ucs_basic`, `pg_c_utf8`, or `pg_unicode_fast`); no locale
 comparison approximation is introduced. Ordinary join comparisons reject explicit
 `COLLATE`. `LIKE` predicates accept the built-in C and POSIX collations.
 Existing strictness, resource budgets and unsupported-overload checks still apply.
@@ -46,9 +50,55 @@ multiply output occurrences; they do not multiply unmatched rows.
 This follows Feldera a2e791e12's separation of equality keys and residual match
 conditions in CalciteToDBSPCompiler.visitJoin. Its matched-join/antijoin construction
 and this engine's affected-key differentiation implement the same bag semantics.
-Residual LEFT evaluation can scan all candidate pairs in an affected key bucket;
-keyless predicates can scan the whole Cartesian product. Existing work/storage
-budgets bound this cost. This slice does not add a range join index.
+For keyless joins, bootstrap can visit the whole Cartesian product. INNER
+processes the two delta/prior terms and the delta cross term. The residual
+outer cursor evaluates pairs involving changed rows and scans retained rows
+as needed to settle transitions between matched and unmatched output. Scans
+can still cost a Cartesian product in the worst case. The candidate work
+budget is `execution.contributions` (10,000,000 by default). Outer match
+tracking is also bounded by `execution.output_bytes` (64 MiB by default).
+An exceeded limit leaves the last durable publication intact.
+
+### Indexed bytea INNER JOIN
+
+A top-level equality conjunct between bytea columns on opposite inputs uses the
+same exact-key arrangements as other native keys. Canonical hex identifies the
+entire byte sequence independent of collation. Empty values participate and NULL
+keys never match. Each probe retains the complete input tuple and its signed
+weight, so duplicate values and simultaneous updates still exercise all three
+delta terms. Direct bytea range conditions, computed bytea key expressions,
+outer joins on bytea keys and bytea USING keys are deferred.
+
+The cold locality test fixes the matched key and deltas while growing unrelated
+rows on both sides. It bounds candidate pair contributions, decoded rows and
+cold reads. Object index depth and the number of overlapping runs can still affect
+metadata reads. The live harness compares the native PostgreSQL materialized view
+and an independent byte-level oracle across CDC, retractions and cold restart.
+
+### Ordered integral band INNER JOIN
+
+For a keyless INNER JOIN with an inclusive band such as
+`r.price BETWEEN l.center::bigint - 2 AND l.center::bigint + 3`, Pgderive
+indexes both inputs by signed integral order. The center must be a smallint
+or integer column explicitly widened to bigint before applying constant
+int32 offsets; the probe may be smallint, integer, or bigint. The widening
+makes both bounds safe over the full admitted center domain. Equivalent
+inclusive comparisons in the same ON clause are recognized. Other predicates
+use the existing join path.
+
+Each delta probes the matching range in the opposite old arrangement. The
+right delta uses the inverse band, and the same-tick cross term seeks in the
+ordered right delta. NULL keys do not match. Full rows remain the weighted
+identities, and all three terms consolidate exactly before narrowing. This
+reuses the seek-and-stop traversal in Feldera's `dynamic/join_range.rs` while
+keeping Pgderive's synchronized old boundaries.
+
+The locality test holds the delta and matched band fixed while adding unrelated
+rows to both sides and disabling the decoded cache. Candidate visits and
+selected data pages stay bounded. Index reads still depend on index depth
+and the number of overlapping runs; narrow bands do not eliminate output
+fan-out or maintenance. Existing registrations that select this plan require
+a rebuild to install the two ordered arrangements.
 
 The LEFT join plan records its ON predicate explicitly, including its absence.
 Existing LEFT join registrations therefore require an explicit rebuild before
@@ -72,3 +122,10 @@ The expanded Nexmark Q8 harness adds native PostgreSQL and independent grouped-p
 histories for OR and non-equality joins between temporal derived scopes. Its eight
 modes cover local/instant timestamps, C/ICU output collations, NULLs, infinities,
 duplicate seller memberships, simultaneous changes and cold restart.
+
+
+Six more outer-join histories qualify bounded integral bands for INNER, LEFT,
+and RIGHT and keyless FULL predicates that fold to TRUE, FALSE, or NULL. The
+same native materialized view, binary representation and metadata comparison,
+and independent nested-loop oracle cover both-input transactions, changed
+bounds and points, duplicates, empty sides, and cold restart.

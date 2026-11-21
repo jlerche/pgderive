@@ -39,7 +39,9 @@ impl Projected {
                             crate::temporal::Timestamp::parse(value, output.column.oid)?
                                 .json(output.column.oid)?,
                         )),
-                        25 | 701 | 1043 | 2950 | 1700 => Ok(Cell::Text(value.into())),
+                        17 | 25 | 701 | 1009 | 1043 | 2950 | 1700 | 3802 => {
+                            Ok(Cell::Text(value.into()))
+                        }
                         1082 | 1186 => {
                             Ok(Cell::Text(super::value::literal_text(output.column.oid, value)?))
                         }

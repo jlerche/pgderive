@@ -7,7 +7,7 @@ import sys
 
 LIVE_COUNTS = {'memtable': 1, 'checkpoint': 1, 'result-table': 2, 'operation-budget': 1,
                'transactions': 7, 'crashes': 5, 'query-lifecycle': 1, 'projection-compiler': 2, 'postgres-support': 1,
-               'quantified-subqueries': 36, 'residual-subqueries': 38, 'grouping-sets': 10, 'string-agg': 3, 'text-ordering': 9}
+               'quantified-subqueries': 36, 'residual-subqueries': 48, 'grouping-sets': 10, 'string-agg': 3, 'text-ordering': 13, 'bytea-projection': 1, 'bytea-ordering': 2, 'bytea-join': 1, 'jsonb-projection': 2, 'jsonb-extraction': 2, 'text-array-projection': 2, 'text-array-operations': 1, 'nexmark-q14': 2, 'nexmark-calendar': 6}
 
 
 def successful(report, fields):
@@ -35,9 +35,18 @@ def qualifications(output):
 def verify(output, counts=LIVE_COUNTS):
     expected = set()
     for name, count in counts.items():
-        results = list((output/name).rglob('result.json'))
+        suite = output / name
+        results = list(suite.rglob('result.json'))
         if len(results) != count:
             raise ValueError(f'{name}: expected {count} results, found {len(results)}')
+        cases = set()
+        for result in results:
+            case = result.parent.relative_to(suite).parts
+            if case and case[0].startswith('shard-'):
+                case = case[1:]
+            if case in cases:
+                raise ValueError(f'{name}: duplicate result for {"/".join(case)}')
+            cases.add(case)
         for result in results:
             if not isinstance(json.loads(result.read_text()), dict):
                 raise ValueError(f'invalid result evidence: {result}')

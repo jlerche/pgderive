@@ -1,7 +1,7 @@
 //! Explicit `pg_catalog` signatures for pure, UTF8, locally evaluated functions.
-use super::{ColumnRef, Name, Typed, Value};
+use super::{ColumnRef, Name, Typed, Value, collation::Derivation};
 use crate::compiler::capabilities as registry;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use pg_query::protobuf as pg;
 use serde::Serialize;
 mod kernels;
@@ -11,6 +11,9 @@ pub(super) struct Call {
     pub(super) operation: crate::compiler::capabilities::Builtin,
     pub(super) input_oid: u32,
     pub(super) arguments: Vec<Typed>,
+    // Case conversion uses the SQL input derivation before expression rewrites.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) result_collation: Option<Derivation>,
 }
 pub(super) fn bind(
     function: &pg::FuncCall,
@@ -21,18 +24,15 @@ pub(super) fn bind(
     crate::compiler::parser::scalar::validate_call(function)?;
     let names = names(&function.funcname)?.0;
     if names == [crate::compiler::subquery::CHECK] {
-        let [value, multiple] = function.args.as_slice() else {
-            anyhow::bail!("missing scalar cardinality operands");
-        };
-        let value = super::bind(value, resolve, depth + 1)?;
-        let multiple = super::bind(multiple, resolve, depth + 1)?;
-        let (Value::Column(value), Value::Column(multiple)) = (value.value, multiple.value) else {
-            anyhow::bail!("scalar cardinality requires bound columns");
-        };
-        ensure!(multiple.oid == 16, "invalid scalar cardinality marker");
-        return Ok(Typed { oid: value.oid, value: Value::Scalar { value, multiple } });
+        return bind_cardinality_check(&function.args, resolve, depth);
     }
     let name = builtin_name(&names).unwrap_or("");
+    if name == "to_char" {
+        return bind_timestamp_format(function, resolve, depth);
+    }
+    if name == "timezone" {
+        return bind_utc_timezone(function, resolve, depth);
+    }
     if name == "mod" {
         let [left, right] = function.args.as_slice() else {
             anyhow::bail!("function mod: unsupported argument count {}", function.args.len());
@@ -56,17 +56,175 @@ pub(super) fn bind(
         let arguments = arguments.into_iter().map(Typed::unknown_text).collect();
         return Ok(Typed {
             oid: 25,
-            value: Value::Call(Call { operation, input_oid: 25, arguments }),
+            value: Value::Call(Call {
+                operation,
+                input_oid: 25,
+                arguments,
+                result_collation: None,
+            }),
         });
     }
     ensure!(registry::contains(name), "function {} is not available in-engine", names.join("."));
     registry::validate_arity(name, function.args.len())?;
-    let arguments = bind_arguments(function, resolve, depth)?;
+    bind_signature(name, bind_arguments(function, resolve, depth)?)
+}
+
+fn bind_timestamp_format(
+    function: &pg::FuncCall,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    let [timestamp, format] = function.args.as_slice() else {
+        anyhow::bail!("to_char requires a timestamp and a literal format");
+    };
+    let timestamp = super::bind(timestamp, resolve, depth + 1)?;
+    ensure!(timestamp.oid == 1114, "to_char requires timestamp without time zone");
+    let format = super::bind(format, resolve, depth + 1)?;
+    ensure!(
+        matches!(&format.value, Value::Text(pattern) if matches!(pattern.as_str(), "YYYY-MM-DD" | "HH24:MI")),
+        "to_char supports only literal YYYY-MM-DD and HH24:MI"
+    );
+    Ok(Typed {
+        oid: 25,
+        value: Value::Call(Call {
+            operation: registry::Builtin::FormatTimestamp,
+            input_oid: 1114,
+            arguments: vec![timestamp, format.unknown_text()],
+            result_collation: None,
+        }),
+    })
+}
+
+fn bind_utc_timezone(
+    function: &pg::FuncCall,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    let [zone, instant] = function.args.as_slice() else {
+        anyhow::bail!("timezone requires a zone and a timestamptz input");
+    };
+    let zone = super::bind(zone, resolve, depth + 1)?;
+    ensure!(
+        matches!(&zone.value, Value::Text(name) if name.eq_ignore_ascii_case("UTC")),
+        "timezone requires a literal UTC zone"
+    );
+    let instant = super::bind(instant, resolve, depth + 1)?;
+    ensure!(instant.oid == 1184, "UTC timezone conversion requires timestamptz");
+    Ok(Typed {
+        oid: 1114,
+        // The worker's UTC cast shares the same range checks and preserves infinities.
+        value: Value::Cast { input: Box::new(instant), typmod: None },
+    })
+}
+
+pub(super) fn jsonb_extraction(document: Typed, mut selector: Typed, text: bool) -> Result<Typed> {
+    ensure!(document.oid == 3802, "JSONB extraction requires a jsonb document");
+    let input_oid = match selector.oid {
+        0 | 25 | 1043 | 705 => {
+            selector = selector.unknown_text();
+            25
+        }
+        21 => {
+            selector =
+                Typed { oid: 23, value: Value::Cast { input: Box::new(selector), typmod: None } };
+            23
+        }
+        23 => 23,
+        _ => anyhow::bail!("JSONB extraction requires a text key or integer index"),
+    };
+    let (oid, operation) = if text {
+        (25, registry::Builtin::JsonbExtractText)
+    } else {
+        (3802, registry::Builtin::JsonbExtract)
+    };
+    Ok(Typed {
+        oid,
+        value: Value::Call(Call {
+            operation,
+            input_oid,
+            arguments: vec![document, selector],
+            result_collation: None,
+        }),
+    })
+}
+
+pub(super) fn bind_subscript(
+    value: &pg::AIndirection,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    use crate::compiler::parser::expressions::{node, optional};
+    let [index] = value.indirection.as_slice() else {
+        anyhow::bail!("only a single text[] subscript is supported");
+    };
+    let pg_query::NodeEnum::AIndices(index) = node(index)? else {
+        anyhow::bail!("only a single text[] subscript is supported");
+    };
+    ensure!(!index.is_slice && index.lidx.is_none(), "text[] slices are unsupported");
+    let array = super::bind(optional(value.arg.as_deref())?, resolve, depth + 1)?;
+    ensure!(array.oid == 1009, "subscripting requires text[]");
+    let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
+    ensure!(matches!(index.oid, 0 | 21 | 23), "text[] subscript requires smallint or integer");
+    let index = if index.oid == 21 {
+        Typed { oid: 23, value: Value::Cast { input: Box::new(index), typmod: None } }
+    } else {
+        index
+    };
+    Ok(Typed {
+        oid: 25,
+        value: Value::Call(Call {
+            operation: registry::Builtin::ArraySubscript,
+            input_oid: 1009,
+            arguments: vec![array, index],
+            result_collation: None,
+        }),
+    })
+}
+
+fn bind_cardinality_check(
+    arguments: &[pg_query::Node],
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    let [value, multiple] = arguments else {
+        anyhow::bail!("missing scalar cardinality operands");
+    };
+    let value = super::bind(value, resolve, depth + 1)?;
+    let multiple = super::bind(multiple, resolve, depth + 1)?;
+    let (Value::Column(value), Value::Column(multiple)) = (value.value, multiple.value) else {
+        anyhow::bail!("scalar cardinality requires bound columns");
+    };
+    ensure!(multiple.oid == 16, "invalid scalar cardinality marker");
+    Ok(Typed { oid: value.oid, value: Value::Scalar { value, multiple } })
+}
+
+fn bind_signature(name: &str, arguments: Vec<Typed>) -> Result<Typed> {
     let types = arguments.iter().map(|value| value.oid).collect::<Vec<_>>();
     let signature = registry::resolve(name, &types)?;
     if matches!(signature.operation, registry::Builtin::Extract | registry::Builtin::DateTrunc) {
         validate_calendar(&arguments, signature)?;
     }
+    if matches!(signature.operation, registry::Builtin::Encode | registry::Builtin::Decode) {
+        let format = arguments.get(1).context("missing bytea encoding format")?;
+        ensure!(format.is_constant(), "function {name} requires a constant hex format");
+        ensure!(
+            format
+                .evaluate(&crate::transaction::Row::new())?
+                .is_none_or(|value| value.eq_ignore_ascii_case("hex")),
+            "function {name} supports only the hex format"
+        );
+    }
+    let result_collation = if signature.operation.is_ascii_case_conversion() {
+        let input = arguments.first().context("missing case conversion input")?;
+        let collation = input.derive_collation(&|column| Ok(column.collation))?;
+        ensure!(
+            matches!(collation.oid()?, 950 | 951),
+            "function {name} requires C/POSIX collation"
+        );
+        Some(collation)
+    } else {
+        None
+    };
     let arguments =
         if matches!(signature.operation, registry::Builtin::Sign | registry::Builtin::Div) {
             arguments.into_iter().map(numeric_argument).collect::<Result<_>>()?
@@ -84,6 +242,7 @@ pub(super) fn bind(
             signature.inputs[0]
         },
         arguments,
+        result_collation,
     });
     Ok(Typed { oid: signature.result, value })
 }
@@ -109,6 +268,7 @@ pub(in crate::compiler) fn like_pattern(
                 operation: registry::Builtin::LikeEscape,
                 input_oid: 25,
                 arguments,
+                result_collation: None,
             }),
         });
     }
@@ -133,16 +293,24 @@ fn numeric_argument(input: Typed) -> Result<Typed> {
 
 impl Call {
     pub(super) fn is_constant(&self) -> bool {
-        // PostgreSQL treats these text joins as STABLE during planning.
-        !matches!(self.operation, registry::Builtin::Concat | registry::Builtin::ConcatWs)
-            && self.arguments.iter().all(Typed::is_constant)
+        // PostgreSQL treats these functions as STABLE during planning.
+        !matches!(
+            self.operation,
+            registry::Builtin::Concat
+                | registry::Builtin::ConcatWs
+                | registry::Builtin::FormatTimestamp
+        ) && self.arguments.iter().all(Typed::is_constant)
     }
 
     pub(super) fn nullable(&self) -> bool {
         match self.operation {
             registry::Builtin::Concat => false,
             registry::Builtin::ConcatWs => self.arguments.first().is_none_or(Typed::nullable),
-            registry::Builtin::Extract => true,
+            registry::Builtin::Extract
+            | registry::Builtin::ArraySubscript
+            | registry::Builtin::JsonbExtract
+            | registry::Builtin::JsonbExtractText
+            | registry::Builtin::FormatTimestamp => true,
             _ => self.arguments.iter().any(Typed::nullable),
         }
     }
@@ -151,6 +319,16 @@ impl Call {
         &self,
         rows: (&crate::transaction::Row, &crate::transaction::Row),
     ) -> Result<Option<String>> {
+        if self.operation == registry::Builtin::ArraySubscript {
+            let [array, index] = self.arguments.as_slice() else {
+                anyhow::bail!("missing text[] subscript operands");
+            };
+            // PostgreSQL's fetch skips the index when the container is NULL.
+            let Some(array) = array.text_pair(rows)? else { return Ok(None) };
+            return index
+                .text_pair(rows)?
+                .map_or(Ok(None), |index| kernels::array_subscript(&array, index.parse()?));
+        }
         // Evaluate every argument before strict NULL propagation, as PostgreSQL does.
         let values =
             self.arguments.iter().map(|value| value.text_pair(rows)).collect::<Result<Vec<_>>>()?;
@@ -165,7 +343,6 @@ impl Call {
 }
 
 fn validate_calendar(arguments: &[Typed], signature: &registry::Signature) -> Result<()> {
-    use anyhow::Context;
     let field = arguments.first().context("missing calendar field")?;
     ensure!(field.is_constant(), "calendar field must be constant");
     if let Some(field) = field.evaluate(&crate::transaction::Row::new())? {

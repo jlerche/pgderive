@@ -78,6 +78,22 @@ impl Typed {
             _ => None,
         }
     }
+    pub(in crate::compiler) fn integral_band_offset(&self) -> Option<(&ColumnRef, i64)> {
+        use crate::compiler::capabilities::Arithmetic;
+        let Value::Binary { operation, left, right } = &self.value else { return None };
+        let Value::Cast { input, typmod: None } = &left.value else { return None };
+        let column = input.as_column()?;
+        if self.oid != 20 || left.oid != 20 || !matches!(column.oid, 21 | 23) {
+            return None;
+        }
+        let offset = i64::from(i32::try_from(right.as_integer_literal()?).ok()?);
+        match operation {
+            Arithmetic::Add => Some((column, offset)),
+            Arithmetic::Subtract => Some((column, -offset)),
+            _ => None,
+        }
+    }
+
     pub(in crate::compiler) fn bound_modifier(&self) -> i32 {
         self.modifier(&|column| column.modifier)
     }

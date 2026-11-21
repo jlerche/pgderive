@@ -137,6 +137,9 @@ pub(super) struct PrimaryKey {
 
 impl PrimaryKey {
     pub(super) fn from_relation(source: usize, relation: &crate::source::Relation) -> Option<Self> {
+        if relation.primary_key_deferrable {
+            return None;
+        }
         let fields = relation
             .columns
             .iter()
@@ -184,6 +187,7 @@ fn build_direct(
         resolve,
         &mut computed,
         TargetContext {
+            default_bytewise: context.contract.environment.default_bytewise(),
             groups: &group_keys,
             occurrence_keys: context.occurrence_keys,
             scalar_scope: context.scalar_scope,
@@ -281,7 +285,10 @@ fn source_predicate(
             crate::compiler::expression::bind_quals(&expr, &|name| {
                 let column = resolve(name)?;
                 ensure!(
-                    column.name != crate::compiler::expansion::FIELD,
+                    !matches!(
+                        column.name.as_str(),
+                        crate::compiler::expansion::FIELD | crate::compiler::expansion::ORDINAL
+                    ),
                     "WHERE on generated series columns requires post-expansion filtering"
                 );
                 Ok(column)
@@ -292,6 +299,7 @@ fn source_predicate(
 }
 #[derive(Clone, Copy)]
 struct TargetContext<'a> {
+    default_bytewise: bool,
     groups: &'a [ColumnRef],
     occurrence_keys: &'a crate::compiler::properties::Properties,
     scalar_scope: Option<usize>,
@@ -338,9 +346,7 @@ fn attach_expansion(
             for value in computed {
                 if let Some((_, duration)) = value.expression.shift() {
                     ensure!(
-                        duration
-                            .checked_mul(i64::from(series.end))
-                            .is_some_and(|micros| micros <= 9_007_199_254_740_992),
+                        series.spec.exact_interval_offsets(*duration),
                         "hopping offset exceeds exact PostgreSQL interval multiplication range"
                     );
                 }
@@ -385,6 +391,14 @@ fn aggregate(
     state: &mut Targets,
     computed: &mut Vec<crate::compiler::scalar::Computed>,
 ) -> Result<ColumnRef> {
+    let string_agg = value
+        .string_agg
+        .as_ref()
+        .map(|parsed| {
+            string_agg::bind(parsed, resolve, value.window.is_none().then_some(context.groups))
+        })
+        .transpose()?
+        .map(Box::new);
     let window = value
         .window
         .map(|window| {
@@ -395,9 +409,8 @@ fn aggregate(
             bind_window(
                 window,
                 resolve,
-                (context.occurrence_keys, value.function.occurrence_order()),
+                (context, &value.function, string_agg.as_deref()),
                 computed,
-                context.scalar_scope,
             )
         })
         .transpose()?;
@@ -410,6 +423,7 @@ fn aggregate(
             scope: context.scalar_scope,
             function: &value.function,
             framed: window.is_some(),
+            default_bytewise: context.default_bytewise,
         },
     )?;
     let navigation = value
@@ -428,12 +442,6 @@ fn aggregate(
         .as_deref()
         .map(|ast| argument::integer_window_argument(ast, resolve))
         .transpose()?;
-    let string_agg = value
-        .string_agg
-        .as_ref()
-        .map(|parsed| string_agg::bind(parsed, resolve))
-        .transpose()?
-        .map(Box::new);
     let mut aggregate = Aggregate {
         function: value.function,
         expression,
@@ -488,16 +496,19 @@ fn validate_order(
 fn bind_window(
     window: syntax::Window,
     resolve: &impl Fn(&crate::compiler::parser::Name) -> Result<ColumnRef>,
-    context: (&crate::compiler::properties::Properties, bool),
+    context: (TargetContext<'_>, &Function, Option<&crate::compiler::partition::StringAgg>),
     computed: &mut Vec<crate::compiler::scalar::Computed>,
-    scope: Option<usize>,
 ) -> Result<(Mode, Vec<ColumnRef>)> {
-    let window_keys = keys(window.keys, resolve, computed, scope)?;
+    let window_keys = keys(window.keys, resolve, computed, context.0.scalar_scope)?;
     let order = window
         .order
         .into_iter()
         .map(|(name, descending, nulls_first)| {
-            Ok(Order { column: bind_key(name, resolve, computed, scope)?, descending, nulls_first })
+            Ok(Order {
+                column: bind_key(name, resolve, computed, context.0.scalar_scope)?,
+                descending,
+                nulls_first,
+            })
         })
         .collect::<Result<Vec<_>>>()?;
     for item in &order {
@@ -507,20 +518,17 @@ fn bind_window(
             "unsupported window ordering type"
         );
         if matches!(column.oid, 25 | 1043) {
-            crate::compiler::partition::require_bytewise(column.collation)?;
+            crate::compiler::partition::require_bytewise_ordering(
+                column.collation,
+                context.0.default_bytewise,
+            )?;
         }
     }
     let mode = match window.frame {
         syntax::WindowFrame::Range { start, end, exclusion } => {
-            if context.1 {
-                validate_order(&order, context.0, &window_keys)?;
-            }
             range::bind(start, end, order, (window.ranking, exclusion))?
         }
         syntax::WindowFrame::Position(frame) => {
-            if context.1 || (!window.ranking && window.peers.is_none()) {
-                validate_order(&order, context.0, &window_keys)?;
-            }
             if window.ranking {
                 Mode::Ranking { order }
             } else if let Some(groups) = window.peers {
@@ -530,6 +538,9 @@ fn bind_window(
             }
         }
     };
+    if mode.requires_occurrence_order(context.1, context.2) {
+        validate_order(mode.order(), context.0.occurrence_keys, &window_keys)?;
+    }
     Ok((mode, window_keys))
 }
 

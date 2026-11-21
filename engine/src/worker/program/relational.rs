@@ -7,6 +7,7 @@ use crate::{
     engine::{
         Batch,
         dataflow::{Project, TimedBatch},
+        execution::EvaluationFailed,
         plan::{
             self, Plan, Settings,
             relational::{Operator, Operators, Relational as Circuit},
@@ -102,6 +103,8 @@ fn bind(
         Node::CrossKey { .. } => Operator::Project(super::bindings::cross_key()),
         Node::EquijoinKey { keys, .. } => Operator::Project(super::bindings::key_by(keys)),
         Node::Join { .. } => Operator::Join(join_map()),
+        Node::BandInput { column, .. } => Operator::Project(super::band_join::input(column)),
+        Node::BandJoin { offsets, .. } => Operator::Window(super::band_join::operator(*offsets)),
         Node::Partition { spec, .. } => Operator::Partition(partition_operator(spec, settings)),
         Node::Output { .. } => Operator::Project(output(projected)),
         Node::SetDistinct { columns, .. } => {
@@ -210,19 +213,21 @@ fn filter(predicate: &crate::compiler::Predicate) -> Project<Key, Row, Key, Row>
 fn expand(
     series: &crate::compiler::expansion::Series,
 ) -> crate::engine::dataflow::Expand<Key, Row, Key, Row> {
+    use crate::compiler::expansion::{FIELD, ORDINAL};
     let series = series.clone();
     crate::engine::dataflow::Expand::new(move |key: &Key, row: &Row, emit| {
-        if series.start > series.end {
-            return Ok(());
-        }
-        for ordinal in series.start..=series.end {
+        for (value, ordinal) in series.values() {
             let mut expanded = row.clone();
             ensure!(
-                expanded
-                    .insert(crate::compiler::expansion::FIELD.into(), Some(ordinal.to_string()))
-                    .is_none(),
-                "duplicate generated ordinal"
+                expanded.insert(FIELD.into(), Some(value.to_string())).is_none(),
+                "duplicate generated series field"
             );
+            if series.ordinality {
+                ensure!(
+                    expanded.insert(ORDINAL.into(), Some(ordinal.to_string())).is_none(),
+                    "duplicate generated ordinality"
+                );
+            }
             emit((key.clone(), expanded))?;
         }
         Ok(())
@@ -231,27 +236,100 @@ fn expand(
 
 fn join_map() -> Project<Key, (Row, Row), Key, Row> {
     Project::new(|key: &Key, pair: &(Row, Row)| {
-        let mut row = pair.0.clone();
-        for (name, value) in &pair.1 {
-            ensure!(row.insert(name.clone(), value.clone()).is_none(), "duplicate joined field");
-        }
-        Ok(Some((key.clone(), row)))
+        Ok(Some((key.clone(), joined_row(&pair.0, &pair.1)?)))
     })
 }
 
-fn map(computed: &[crate::compiler::scalar::Computed]) -> Project<Key, Row, Key, Row> {
-    let computed = computed.to_vec();
+pub(super) fn joined_row(left: &Row, right: &Row) -> Result<Row> {
+    let mut row = left.clone();
+    for (name, value) in right {
+        ensure!(row.insert(name.clone(), value.clone()).is_none(), "duplicate joined field");
+    }
+    Ok(row)
+}
+
+pub(in crate::worker) fn map(
+    computed: &[crate::compiler::scalar::Computed],
+) -> Project<Key, Row, Key, Row> {
+    let groups = computed_groups(computed);
     Project::new(move |key: &Key, row: &Row| {
         let mut mapped = row.clone();
-        for value in &computed {
-            ensure!(
-                mapped.insert(value.column.name.clone(), value.expression.evaluate(row)?).is_none(),
-                "duplicate computed field"
-            );
+        for group in &groups {
+            group.evaluate(row, &mut mapped)?;
         }
         Ok(Some((key.clone(), mapped)))
     })
 }
+
+enum ComputedGroup {
+    Single(crate::compiler::scalar::Computed),
+    Shared { argument: crate::compiler::Typed, fields: Vec<(String, crate::compiler::Predicate)> },
+}
+
+fn computed_groups(computed: &[crate::compiler::scalar::Computed]) -> Vec<ComputedGroup> {
+    let mut groups = Vec::new();
+    let mut values = computed.iter().peekable();
+    while let Some(first) = values.next() {
+        let Some((guard, argument)) = first.expression.guarded_argument() else {
+            groups.push(ComputedGroup::Single(first.clone()));
+            continue;
+        };
+        let mut fields = Vec::new();
+        while let Some(next) = values.peek() {
+            let Some((guard, input)) = next.expression.guarded_argument() else { break };
+            if input != argument {
+                break;
+            }
+            fields.push((next.column.name.clone(), guard));
+            values.next();
+        }
+        if fields.is_empty() {
+            groups.push(ComputedGroup::Single(first.clone()));
+        } else {
+            fields.insert(0, (first.column.name.clone(), guard));
+            groups.push(ComputedGroup::Shared { argument: argument.clone(), fields });
+        }
+    }
+    groups
+}
+
+impl ComputedGroup {
+    fn evaluate(&self, row: &Row, mapped: &mut Row) -> Result<()> {
+        match self {
+            Self::Single(value) => {
+                insert_computed(mapped, &value.column.name, value.expression.evaluate(row)?)
+            }
+            Self::Shared { argument, fields } => evaluate_shared(argument, fields, row, mapped),
+        }
+    }
+}
+
+fn evaluate_shared(
+    argument: &crate::compiler::Typed,
+    fields: &[(String, crate::compiler::Predicate)],
+    row: &Row,
+    mapped: &mut Row,
+) -> Result<()> {
+    let mut cached = None;
+    for (name, guard) in fields {
+        let value = if guard.qualifies(row).map_err(EvaluationFailed::classify)? {
+            if cached.is_none() {
+                cached = Some(argument.evaluate(row)?);
+            }
+            cached.clone().flatten()
+        } else {
+            None
+        };
+        insert_computed(mapped, name, value)?;
+    }
+    Ok(())
+}
+
+fn insert_computed(mapped: &mut Row, name: &str, value: Option<String>) -> Result<()> {
+    ensure!(mapped.insert(name.into(), value).is_none(), "duplicate computed field");
+    Ok(())
+}
+
 #[cfg(test)]
 pub(in crate::worker) fn plan(
     contract: &Contract,

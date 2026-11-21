@@ -94,6 +94,14 @@ pub struct StringAgg {
     pub(crate) collation: u32,
 }
 
+impl StringAgg {
+    pub(super) fn inputs_fixed_by(&self, contains: impl Fn(&ColumnRef) -> bool) -> bool {
+        [&self.value, &self.delimiter]
+            .into_iter()
+            .all(|value| value.is_constant() || value.string_agg_column().is_some_and(&contains))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct AggregateOrder {
     pub(crate) expression: super::typed::Typed,
@@ -209,6 +217,37 @@ pub enum Mode {
     TemporalRange { order: Vec<Order>, frame: TemporalRangeFrame },
 }
 impl Mode {
+    pub(crate) fn order(&self) -> &[Order] {
+        match self {
+            Self::Grouped { .. } => &[],
+            Self::Rows { order, .. }
+            | Self::Ranking { order }
+            | Self::Peers { order, .. }
+            | Self::Range { order, .. }
+            | Self::NumericRange { order, .. }
+            | Self::TemporalRange { order, .. } => order,
+        }
+    }
+
+    pub(crate) fn requires_occurrence_order(
+        &self,
+        function: &Function,
+        string_agg: Option<&StringAgg>,
+    ) -> bool {
+        match self {
+            Self::Grouped { .. } => false,
+            Self::Rows { .. } => true,
+            _ => {
+                function.occurrence_order()
+                    && !string_agg.is_some_and(|aggregate| {
+                        aggregate.inputs_fixed_by(|column| {
+                            self.order().iter().any(|key| &key.column == column)
+                        })
+                    })
+            }
+        }
+    }
+
     pub(crate) const fn exclusion(&self) -> Exclusion {
         match self {
             Self::Rows { frame, .. } | Self::Peers { frame, .. } | Self::Range { frame, .. } => {
@@ -310,9 +349,17 @@ pub(super) const fn orderable(oid: u32) -> bool {
     matches!(oid, 16 | 20 | 21 | 23 | 25 | 1043 | 1082 | 1114 | 1184 | 1186 | 1700 | 2950)
 }
 
+pub(super) fn bytewise_ordering(collation: u32, default_bytewise: bool) -> bool {
+    (collation == 100 && default_bytewise) || crate::compiler::typed::collation::bytewise(collation)
+}
+
 pub(super) fn require_bytewise(collation: u32) -> Result<()> {
+    require_bytewise_ordering(collation, false)
+}
+
+pub(super) fn require_bytewise_ordering(collation: u32, default_bytewise: bool) -> Result<()> {
     ensure!(
-        crate::compiler::typed::collation::bytewise(collation),
+        bytewise_ordering(collation, default_bytewise),
         "text ordering requires a built-in bytewise collation"
     );
     Ok(())

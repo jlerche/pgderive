@@ -20,14 +20,31 @@ pub(super) enum Expr {
     Value(Scalar),
     Null(Scalar, bool),
     Compare(Compare, Scalar, Scalar),
-    Like { input: Scalar, pattern: Scalar, negated: bool },
+    Like {
+        input: Scalar,
+        pattern: Scalar,
+        negated: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        case_insensitive: bool,
+    },
     And(Vec<Self>),
     Or(Vec<Self>),
-    Array { and: bool, values: Vec<Self> },
+    Array {
+        and: bool,
+        values: Vec<Self>,
+    },
     Quals(Vec<Self>),
     Not(Box<Self>),
-    BooleanTest { input: Box<Self>, expected: Option<bool>, negated: bool },
-    Distinct { left: Scalar, right: Scalar, negated: bool },
+    BooleanTest {
+        input: Box<Self>,
+        expected: Option<bool>,
+        negated: bool,
+    },
+    Distinct {
+        left: Scalar,
+        right: Scalar,
+        negated: bool,
+    },
 }
 type Resolve<'a> = dyn Fn(&Name) -> Result<ColumnRef> + 'a;
 pub fn native_key(column: &ColumnRef, row: &Row) -> Result<Option<String>> {
@@ -229,7 +246,7 @@ fn comparison_oid(left: Option<u32>, right: Option<u32>, literals: [u32; 2]) -> 
         left.or(right).unwrap_or_else(|| literals.into_iter().find(|oid| *oid != 0).unwrap_or(25))
     };
     ensure!(
-        matches!(oid, 16 | 20 | 21 | 23 | 1700 | 25 | 1043 | 2950 | 1082 | 1114 | 1184 | 1186),
+        matches!(oid, 16 | 17 | 20 | 21 | 23 | 1700 | 25 | 1043 | 2950 | 1082 | 1114 | 1184 | 1186),
         "SQL type: unsupported comparison type"
     );
     Ok(oid)
@@ -241,6 +258,7 @@ pub(super) fn check_comparison(
     text: TextCollation<'_>,
 ) -> Result<()> {
     let oid = left.oid();
+    ensure!(oid != 17 || text.is_none(), "bytea comparisons in JOIN ON are unsupported");
     if matches!(oid, 25 | 1043) && text.is_none() {
         ensure!(
             matches!(op, Compare::Eq | Compare::Ne) && (left.is_constant() || right.is_constant()),
@@ -382,8 +400,8 @@ impl Expr {
                 };
                 Ok(Some(distinct != *negated))
             }
-            Self::Like { input, pattern, negated } => {
-                like::evaluate(input, pattern, *negated, rows)
+            Self::Like { input, pattern, negated, case_insensitive } => {
+                like::evaluate(input, pattern, *negated, *case_insensitive, rows)
             }
             Self::Not(value) => Ok(value.evaluate(rows)?.map(|value| !value)),
             Self::BooleanTest { input, expected, negated } => {
@@ -467,7 +485,7 @@ impl Predicate {
     pub(super) fn is_total_comparison_expression(&self) -> bool {
         fn total_comparisons(expr: &Expr) -> bool {
             match expr {
-                Expr::Compare(_, left, right) => {
+                Expr::Compare(_, left, right) | Expr::Distinct { left, right, .. } => {
                     left.total_scalar_input() && right.total_scalar_input()
                 }
                 Expr::Not(term) => total_comparisons(term),
@@ -518,6 +536,24 @@ impl Predicate {
         collect(&self.0, &mut out);
         out
     }
+    pub(super) fn integral_band(&self) -> Option<IntegralBand> {
+        let (Expr::And(terms) | Expr::Quals(terms)) = &self.0 else { return None };
+        let [first, second] = terms.as_slice() else { return None };
+        let a = integral_band_bound(first)?;
+        let b = integral_band_bound(second)?;
+        let (lower, upper) = if a.lower { (a, b) } else { (b, a) };
+        (lower.lower
+            && !upper.lower
+            && lower.center == upper.center
+            && lower.probe == upper.probe
+            && lower.offset <= upper.offset)
+            .then(|| IntegralBand {
+                center: lower.center.clone(),
+                probe: lower.probe.clone(),
+                offsets: [lower.offset, upper.offset],
+            })
+    }
+
     pub(super) fn row_number_cutoff(&self, field: &str) -> Option<usize> {
         let Expr::Compare(compare, left, right) = &self.0 else {
             return None;
@@ -603,4 +639,31 @@ impl Expr {
             Self::Not(value) | Self::BooleanTest { input: value, .. } => value.cost(),
         }
     }
+}
+
+pub(super) struct IntegralBand {
+    pub(super) center: ColumnRef,
+    pub(super) probe: ColumnRef,
+    pub(super) offsets: [i64; 2],
+}
+
+struct BandBound<'a> {
+    lower: bool,
+    center: &'a ColumnRef,
+    probe: &'a ColumnRef,
+    offset: i64,
+}
+
+fn integral_band_bound(expr: &Expr) -> Option<BandBound<'_>> {
+    let Expr::Compare(compare, a, b) = expr else { return None };
+    let (probe, bound, lower) = match compare {
+        Compare::Ge if a.as_column().is_some() => (a, b, true),
+        Compare::Le if a.as_column().is_some() => (a, b, false),
+        Compare::Le => (b, a, true),
+        Compare::Ge => (b, a, false),
+        _ => return None,
+    };
+    let probe = probe.as_column()?;
+    let (center, offset) = bound.integral_band_offset()?;
+    matches!(probe.oid, 20 | 21 | 23).then_some(BandBound { lower, center, probe, offset })
 }

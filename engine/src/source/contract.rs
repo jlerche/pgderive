@@ -33,6 +33,8 @@ pub struct Relation {
     pub schema: String,
     /// Case-sensitive relation name.
     pub table: String,
+    /// Whether the declared primary key can be deferred.
+    pub primary_key_deferrable: bool,
     /// Full visible source row layout in physical attribute order.
     pub columns: Vec<Column>,
 }
@@ -222,7 +224,8 @@ async fn inspect_layout(
 pub(super) fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
-const SOURCE_TYPE_OIDS: &[u32] = &[16, 20, 21, 23, 25, 1043, 1082, 2950, 1114, 1184, 1186, 1700];
+const SOURCE_TYPE_OIDS: &[u32] =
+    &[16, 17, 20, 21, 23, 25, 1009, 1043, 1082, 2950, 1114, 1184, 1186, 1700, 3802];
 
 pub(super) fn validate_columns(columns: &[Column]) -> Result<()> {
     ensure!(
@@ -240,6 +243,10 @@ pub(super) fn validate_columns(columns: &[Column]) -> Result<()> {
             "invalid source column layout"
         );
         previous = column.position;
+        ensure!(
+            !(column.primary && matches!(column.oid, 1009 | 3802)),
+            "text[] and JSONB source primary keys are unsupported"
+        );
         ensure!(
             SOURCE_TYPE_OIDS.contains(&column.oid) && !(column.primary && column.nullable),
             "unsupported source column contract"

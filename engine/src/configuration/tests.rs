@@ -55,9 +55,10 @@ fn reject_unsafe_sql_identifiers() {
 async fn public_entry_points_validate_before_connecting() -> Result<()> {
     let mut config = fixture()?;
     config.replication.publication = "pgderive_pub; DROP TABLE source".into();
-    for result in
-        [crate::listen(config.clone()).await, Box::pin(crate::run_harness(config.clone())).await]
-    {
+    for result in [
+        crate::listen(config.clone()).await,
+        Box::pin(crate::run_harness(config.clone(), crate::ReplicationScenario::Stream)).await,
+    ] {
         let error = result.err().ok_or_else(|| anyhow::anyhow!("expected validation error"))?;
         assert_eq!(error.to_string(), "invalid replication.publication identifier");
     }
@@ -71,7 +72,7 @@ fn replication_pins_canonical_native_text_settings() -> Result<()> {
     assert_eq!(settings.max_message_size, crate::replication::MAX_PAYLOAD);
     assert_eq!(
         settings.options.as_deref(),
-        Some("-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601")
+        Some("-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601 -c bytea_output=hex")
     );
     Ok(())
 }

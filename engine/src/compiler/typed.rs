@@ -89,6 +89,17 @@ impl Typed {
         }
     }
 
+    // FILTER lowering uses one same-type CASE arm and a typed NULL fallback.
+    // Evaluating that arm on its own produces the same native and text value.
+    pub(crate) fn guarded_argument(&self) -> Option<(super::Predicate, &Self)> {
+        let Value::Case { branches, otherwise } = &self.value else { return None };
+        let [(condition, argument)] = branches.as_slice() else { return None };
+        (argument.oid == self.oid
+            && otherwise.oid == self.oid
+            && matches!(otherwise.value, Value::Literal(None)))
+        .then(|| (super::Predicate::new(condition.clone()), argument))
+    }
+
     pub(crate) fn evaluate(&self, row: &crate::transaction::Row) -> Result<Option<String>> {
         self.text_pair((row, row))
     }
@@ -122,7 +133,20 @@ pub(super) fn bind(
             ensure!(
                 matches!(
                     column.oid,
-                    16 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
+                    16 | 17
+                        | 20
+                        | 21
+                        | 23
+                        | 25
+                        | 1009
+                        | 1043
+                        | 1700
+                        | 2950
+                        | 1082
+                        | 1114
+                        | 1184
+                        | 1186
+                        | 3802
                 ),
                 "column type is not available in-engine typed expressions"
             );
@@ -168,6 +192,7 @@ pub(super) fn bind(
             Ok(Typed { oid, value: Value::Coalesce(arguments) })
         }
         NodeEnum::FuncCall(function) => functions::bind(function, resolve, depth),
+        NodeEnum::AIndirection(value) => functions::bind_subscript(value, resolve, depth),
         _ => anyhow::bail!("expression is not available in-engine"),
     }
 }
@@ -192,6 +217,11 @@ fn operator(
         let left = bind(optional(expression.lexpr.as_deref())?, resolve, depth + 1)?;
         let right = bind(optional(expression.rexpr.as_deref())?, resolve, depth + 1)?;
         return concat(left, right);
+    }
+    if matches!(operation.as_str(), "->" | "->>") {
+        let document = bind(optional(expression.lexpr.as_deref())?, resolve, depth + 1)?;
+        let selector = bind(optional(expression.rexpr.as_deref())?, resolve, depth + 1)?;
+        return functions::jsonb_extraction(document, selector, operation == "->>");
     }
     let complement = operation == "~";
     let operation = Arithmetic::resolve(operation)?;
@@ -266,6 +296,16 @@ fn remainder(left: Typed, right: Typed) -> Result<Typed> {
 }
 
 fn concat(left: Typed, right: Typed) -> Result<Typed> {
+    if left.oid == 17 || right.oid == 17 {
+        ensure!(
+            matches!(left.oid, 0 | 17) && matches!(right.oid, 0 | 17),
+            "bytea concatenation requires two bytea operands or an untyped NULL"
+        );
+        return Ok(Typed {
+            oid: 17,
+            value: Value::Concat { left: Box::new(left), right: Box::new(right) },
+        });
+    }
     ensure!(
         matches!(left.oid, 0 | 25 | 705) && matches!(right.oid, 0 | 25 | 705),
         "concatenation requires text operands"
@@ -295,10 +335,11 @@ pub(super) fn computed(
         typed.oid = 25;
     }
     ensure!(
-        matches!(
-            typed.oid,
-            16 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
-        ),
+        (typed.oid == 1009 && typed.as_column().is_some())
+            || matches!(
+                typed.oid,
+                16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186 | 3802
+            ),
         "computed scalar requires supported native type"
     );
     typed.projected_column(computed, &format!("@typed_{scope:?}_"))
@@ -496,6 +537,15 @@ impl Typed {
             return collation::explicit(clause, input);
         }
         bind(value, resolve, depth)
+    }
+
+    pub(super) const fn string_agg_column(&self) -> Option<&ColumnRef> {
+        match &self.value {
+            Value::Cast { input, typmod: None } if self.oid == 25 && input.oid == 1043 => {
+                input.as_column()
+            }
+            _ => self.as_column(),
+        }
     }
 
     pub(super) fn string_agg_text(self) -> Result<Self> {
