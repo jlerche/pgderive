@@ -26,7 +26,7 @@ PostgreSQL computation fallback, or placement report.
 | --- | --- |
 | Native scalar source codecs | Boolean, integral, text/varchar, UUID, date, timestamps, full interval and bounded exact numeric; source modifiers and environment captured |
 | Native bytea projection and expressions | Direct column output with exact bytes, NULLs and duplicates through snapshot, CDC, retractions and restart. Snapshot and replication use canonical hex transport. Local encode/decode support constant hex format. Scalar comparison and concatenation operate on native bytea. Ordered selection uses unsigned lexicographic byte order. INNER JOIN on opposite-side bytea columns uses exact-key probes. See `scripts/bytea_projection_harness.py` and `scripts/bytea_ordering_harness.py`. |
-| Native text[] projection | Canonical array text preserves rank, lower bounds, NULL elements and exact send bytes through retractions and restart. See `scripts/text_array_projection_harness.py`. |
+| Native text[] projection | Canonical array text preserves rank, lower bounds, NULL elements and exact send bytes through retractions and restart. Cardinality and single-element subscripting are evaluated locally. See `scripts/text_array_projection_harness.py` and `scripts/text_array_operations_harness.py`. |
 | Native JSONB projection | Direct opaque columns preserve canonical text and exact binary output through snapshot, CDC, retractions and restart. JSONB payloads also survive ordered cutoffs on supported non-JSONB keys. See `scripts/jsonb_projection_harness.py`. |
 | Integral casts and +, -, * | Checked native widths in Rust; unavailable casts reject |
 | CASE/COALESCE and predicates | Local lazy branches and SQL NULL behavior in supported typed domains |

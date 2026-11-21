@@ -12,6 +12,7 @@ impl Typed {
                 call.arguments = call.arguments.iter().map(Self::fold).collect::<Result<_>>()?;
                 // Keep the input derivation on collated case-conversion results, even for NULL.
                 if call.operation.is_strict()
+                    && call.operation != crate::compiler::capabilities::Builtin::ArraySubscript
                     && call.result_collation.is_none()
                     && call.arguments.iter().any(Self::constant_null)
                 {

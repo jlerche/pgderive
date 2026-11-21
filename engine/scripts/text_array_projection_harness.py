@@ -61,7 +61,7 @@ def qualify(output, command, mode):
         source = fixture.source
         with fixture.managed():
             for label, sql, diagnostic in (
-                ('cardinality', f'SELECT cardinality(items) FROM {source}', 'function cardinality is not available'),
+                ('slice', f'SELECT items[1:2] FROM {source}', 'text[] slices are unsupported'),
                 ('ordering', f'SELECT items FROM {source} ORDER BY items LIMIT 1', 'unsupported ORDER BY native type'),
             ):
                 fixture.sql('EXPLAIN ' + sql)

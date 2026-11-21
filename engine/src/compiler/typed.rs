@@ -192,6 +192,7 @@ pub(super) fn bind(
             Ok(Typed { oid, value: Value::Coalesce(arguments) })
         }
         NodeEnum::FuncCall(function) => functions::bind(function, resolve, depth),
+        NodeEnum::AIndirection(value) => functions::bind_subscript(value, resolve, depth),
         _ => anyhow::bail!("expression is not available in-engine"),
     }
 }

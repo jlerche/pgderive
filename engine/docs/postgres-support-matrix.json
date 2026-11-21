@@ -30,6 +30,13 @@
   ],
   "scalar_functions": [
     {
+      "name": "cardinality",
+      "input_oids": [1009],
+      "result_oid": 23,
+      "expression": "cardinality(a.items)",
+      "arguments": [{"column": "items"}]
+    },
+    {
       "name": "encode",
       "input_oids": [17, 25],
       "result_oid": 25,
@@ -1106,7 +1113,7 @@
     {
       "id": "array-function",
       "expression": "cardinality(ARRAY[1,2])",
-      "error_contains": "function cardinality is not available in-engine"
+      "error_contains": "expression is not available in-engine"
     },
     {
       "id": "ambiguous-null-substring",
@@ -1168,7 +1175,7 @@
     {
       "id": "text-array-projection",
       "status": "bounded",
-      "domain": "Native text[] columns preserve dimensions, lower bounds, NULL elements, collation and exact send identity. Direct and star projections may pass through a cutoff ordered by a supported non-array key. Array primary keys, comparison, casts, constructors and element operations are deferred.",
+      "domain": "Native text[] columns preserve dimensions, lower bounds, NULL elements, collation and exact send identity. Direct and star projections may pass through a cutoff ordered by a supported non-array key. Cardinality counts elements of text[] across ranks. A single smallint or integer subscript returns a text element using PostgreSQL bounds and NULL semantics. Array primary keys, comparisons, casts, constructors and slices are deferred.",
       "implementation": [
         "src/source/contract.rs",
         "src/compiler/projection.rs",
@@ -1176,7 +1183,8 @@
         "src/semantics.rs"
       ],
       "qualification": [
-        "scripts/text_array_projection_harness.py"
+        "scripts/text_array_projection_harness.py",
+        "scripts/text_array_operations_harness.py"
       ]
     },
     {

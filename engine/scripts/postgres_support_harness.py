@@ -85,6 +85,8 @@ def evaluate(case, row):
         return None
     name = case['name']
     text, *rest = args
+    if name == 'cardinality':
+        return len(text)
     if name == 'encode':
         return bytes.fromhex(text.removeprefix('\\x')).hex()
     if name == 'decode':
@@ -177,6 +179,7 @@ class SupportFixture(SqlFixture):
             vartext=CASE WHEN id=4 THEN NULL ELSE '界🙂' END,
             event_time='2024-03-10 01:30:00-05',local_time='2024-03-10 01:30:00',amount=3.14,
             on_date=CASE WHEN id=4 THEN NULL ELSE '2024-02-29'::date END,
+            items=CASE WHEN id IN (1,2) THEN ARRAY['x',NULL,'NULL'] WHEN id=3 THEN '{{}}'::text[] END,
             payload=CASE WHEN id IN (1,2) THEN pg_catalog.decode('00ff80','hex') WHEN id=3 THEN ''::bytea END,
             hex_input=CASE WHEN id IN (1,2) THEN ' aF 01 ' WHEN id=3 THEN '' END,
             span=CASE WHEN id=4 THEN NULL ELSE 'P1Y1M1DT2H3M4.123456S'::interval END''')

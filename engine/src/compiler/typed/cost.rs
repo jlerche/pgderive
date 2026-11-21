@@ -1,5 +1,6 @@
 //! `PostgreSQL` per-tuple qual cost, in half operators, for ordering top-level quals.
 use super::{Arithmetic, Typed, Value};
+use crate::compiler::capabilities::Builtin;
 
 pub const OPERATOR_COST: u64 = 2;
 
@@ -18,6 +19,9 @@ impl Typed {
             | Value::Interval(_) => 0,
             Value::Boolean(value) => value.cost(),
             Value::Temporal(_) | Value::Scalar { .. } => OPERATOR_COST,
+            Value::Call(call) if call.operation == Builtin::ArraySubscript => {
+                call.arguments.iter().map(Self::cost).sum()
+            }
             Value::Call(call) => call.arguments.iter().fold(OPERATOR_COST, |total, argument| {
                 total
                     .saturating_add(argument.cost())

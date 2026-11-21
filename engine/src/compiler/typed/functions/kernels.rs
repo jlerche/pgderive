@@ -3,7 +3,9 @@ use super::super::TEXT_OUTPUT_LIMIT;
 use crate::compiler::capabilities::Builtin;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
+mod array;
 mod binary;
+pub(super) use array::subscript as array_subscript;
 
 pub(super) fn evaluate(
     operation: Builtin,
@@ -45,6 +47,8 @@ pub(super) fn evaluate(
         Builtin::Hex => hexadecimal(first, input_oid),
         Builtin::Encode => binary::encode_hex(first),
         Builtin::Decode => binary::decode_hex(first),
+        Builtin::Cardinality => array::cardinality(first),
+        Builtin::ArraySubscript => anyhow::bail!("unexpected subscript in strict function kernel"),
         Builtin::Length => count(first.chars().count()),
         Builtin::OctetLength => count(first.len()),
         Builtin::BitLength => count(first.len().checked_mul(8).context("bit length overflow")?),

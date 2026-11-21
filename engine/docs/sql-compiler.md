@@ -219,8 +219,12 @@ Direct text[] projections preserve array dimensions, lower bounds, element
 order, NULL elements and collation through snapshot, CDC and restart. Star
 projection and cutoffs ordered by supported non-array keys can carry text[].
 The sink reads canonical array text with array_nulls enabled. Diagnostic SQL
-replay must enable array_nulls on its PostgreSQL session. Array primary keys,
-comparisons, casts, constructors, subscripting and cardinality remain deferred.
+replay must enable array_nulls on its PostgreSQL session. Cardinality counts
+all elements of a text[] across ranks, including NULL elements. A single
+smallint or integer subscript uses the stored lower bound and returns NULL for
+a missing element, a multidimensional array, NULL index or NULL array. The index is not evaluated when
+the array is NULL. Array primary keys, comparisons, casts, constructors, slices
+and multiple subscripts remain deferred.
 Unique output labels are required. Destinations use FULL replica identity and must
 be excluded from source capture. Application writes and destination triggers,
 rules or RLS are unsupported; initialization verifies the owned table layout.

@@ -63,6 +63,39 @@ pub(super) fn bind(
     bind_signature(name, bind_arguments(function, resolve, depth)?)
 }
 
+pub(super) fn bind_subscript(
+    value: &pg::AIndirection,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    use crate::compiler::parser::expressions::{node, optional};
+    let [index] = value.indirection.as_slice() else {
+        anyhow::bail!("only a single text[] subscript is supported");
+    };
+    let pg_query::NodeEnum::AIndices(index) = node(index)? else {
+        anyhow::bail!("only a single text[] subscript is supported");
+    };
+    ensure!(!index.is_slice && index.lidx.is_none(), "text[] slices are unsupported");
+    let array = super::bind(optional(value.arg.as_deref())?, resolve, depth + 1)?;
+    ensure!(array.oid == 1009, "subscripting requires text[]");
+    let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
+    ensure!(matches!(index.oid, 0 | 21 | 23), "text[] subscript requires smallint or integer");
+    let index = if index.oid == 21 {
+        Typed { oid: 23, value: Value::Cast { input: Box::new(index), typmod: None } }
+    } else {
+        index
+    };
+    Ok(Typed {
+        oid: 25,
+        value: Value::Call(Call {
+            operation: registry::Builtin::ArraySubscript,
+            input_oid: 1009,
+            arguments: vec![array, index],
+            result_collation: None,
+        }),
+    })
+}
+
 fn bind_cardinality_check(
     arguments: &[pg_query::Node],
     resolve: &impl Fn(&Name) -> Result<ColumnRef>,
@@ -184,7 +217,7 @@ impl Call {
         match self.operation {
             registry::Builtin::Concat => false,
             registry::Builtin::ConcatWs => self.arguments.first().is_none_or(Typed::nullable),
-            registry::Builtin::Extract => true,
+            registry::Builtin::Extract | registry::Builtin::ArraySubscript => true,
             _ => self.arguments.iter().any(Typed::nullable),
         }
     }
@@ -193,6 +226,16 @@ impl Call {
         &self,
         rows: (&crate::transaction::Row, &crate::transaction::Row),
     ) -> Result<Option<String>> {
+        if self.operation == registry::Builtin::ArraySubscript {
+            let [array, index] = self.arguments.as_slice() else {
+                anyhow::bail!("missing text[] subscript operands");
+            };
+            // PostgreSQL's fetch skips the index when the container is NULL.
+            let Some(array) = array.text_pair(rows)? else { return Ok(None) };
+            return index
+                .text_pair(rows)?
+                .map_or(Ok(None), |index| kernels::array_subscript(&array, index.parse()?));
+        }
         // Evaluate every argument before strict NULL propagation, as PostgreSQL does.
         let values =
             self.arguments.iter().map(|value| value.text_pair(rows)).collect::<Result<Vec<_>>>()?;

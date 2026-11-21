@@ -166,7 +166,10 @@ impl Typed {
                 out.insert(value.input.name.clone());
             }
             Value::Boolean(value) => out.extend(value.strict_columns(false)),
-            Value::Call(call) if call.operation.is_strict() => {
+            Value::Call(call)
+                if call.operation.is_strict()
+                    && call.operation != crate::compiler::capabilities::Builtin::ArraySubscript =>
+            {
                 for value in &call.arguments {
                     value.strict_columns(out);
                 }
