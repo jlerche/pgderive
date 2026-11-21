@@ -63,6 +63,37 @@ pub(super) fn bind(
     bind_signature(name, bind_arguments(function, resolve, depth)?)
 }
 
+pub(super) fn jsonb_extraction(document: Typed, mut selector: Typed, text: bool) -> Result<Typed> {
+    ensure!(document.oid == 3802, "JSONB extraction requires a jsonb document");
+    let input_oid = match selector.oid {
+        0 | 25 | 1043 | 705 => {
+            selector = selector.unknown_text();
+            25
+        }
+        21 => {
+            selector =
+                Typed { oid: 23, value: Value::Cast { input: Box::new(selector), typmod: None } };
+            23
+        }
+        23 => 23,
+        _ => anyhow::bail!("JSONB extraction requires a text key or integer index"),
+    };
+    let (oid, operation) = if text {
+        (25, registry::Builtin::JsonbExtractText)
+    } else {
+        (3802, registry::Builtin::JsonbExtract)
+    };
+    Ok(Typed {
+        oid,
+        value: Value::Call(Call {
+            operation,
+            input_oid,
+            arguments: vec![document, selector],
+            result_collation: None,
+        }),
+    })
+}
+
 pub(super) fn bind_subscript(
     value: &pg::AIndirection,
     resolve: &impl Fn(&Name) -> Result<ColumnRef>,
@@ -217,7 +248,10 @@ impl Call {
         match self.operation {
             registry::Builtin::Concat => false,
             registry::Builtin::ConcatWs => self.arguments.first().is_none_or(Typed::nullable),
-            registry::Builtin::Extract | registry::Builtin::ArraySubscript => true,
+            registry::Builtin::Extract
+            | registry::Builtin::ArraySubscript
+            | registry::Builtin::JsonbExtract
+            | registry::Builtin::JsonbExtractText => true,
             _ => self.arguments.iter().any(Typed::nullable),
         }
     }

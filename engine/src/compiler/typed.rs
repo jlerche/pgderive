@@ -218,6 +218,11 @@ fn operator(
         let right = bind(optional(expression.rexpr.as_deref())?, resolve, depth + 1)?;
         return concat(left, right);
     }
+    if matches!(operation.as_str(), "->" | "->>") {
+        let document = bind(optional(expression.lexpr.as_deref())?, resolve, depth + 1)?;
+        let selector = bind(optional(expression.rexpr.as_deref())?, resolve, depth + 1)?;
+        return functions::jsonb_extraction(document, selector, operation == "->>");
+    }
     let complement = operation == "~";
     let operation = Arithmetic::resolve(operation)?;
     let left =
@@ -330,10 +335,10 @@ pub(super) fn computed(
         typed.oid = 25;
     }
     ensure!(
-        (matches!(typed.oid, 1009 | 3802) && typed.as_column().is_some())
+        (typed.oid == 1009 && typed.as_column().is_some())
             || matches!(
                 typed.oid,
-                16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186
+                16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186 | 3802
             ),
         "computed scalar requires supported native type"
     );

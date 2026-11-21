@@ -56,7 +56,7 @@ def qualify(output, command, mode):
     source = fixture.source
     with fixture.managed():
         for label, query, diagnostic in (
-            ('extraction', f"SELECT payload -> 'n' FROM {source}", 'operator ->'),
+            ('path', f"SELECT payload #> ARRAY['n'] FROM {source}", 'operator #>'),
             ('ordering', f'SELECT payload FROM {source} ORDER BY payload LIMIT 1', 'unsupported ORDER BY native type'),
         ):
             fixture.sql('EXPLAIN ' + query)

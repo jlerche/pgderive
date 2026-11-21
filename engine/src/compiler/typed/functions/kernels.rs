@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 mod array;
 mod binary;
+mod jsonb;
 pub(super) use array::subscript as array_subscript;
 
 pub(super) fn evaluate(
@@ -48,6 +49,14 @@ pub(super) fn evaluate(
         Builtin::Encode => binary::encode_hex(first),
         Builtin::Decode => binary::decode_hex(first),
         Builtin::Cardinality => array::cardinality(first),
+        Builtin::JsonbExtract | Builtin::JsonbExtractText => {
+            return jsonb::extract(
+                first,
+                second()?,
+                input_oid,
+                operation == Builtin::JsonbExtractText,
+            );
+        }
         Builtin::ArraySubscript => anyhow::bail!("unexpected subscript in strict function kernel"),
         Builtin::Length => count(first.chars().count()),
         Builtin::OctetLength => count(first.len()),

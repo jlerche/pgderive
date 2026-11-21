@@ -43,6 +43,7 @@ bytea-projection bytea_projection
 bytea-ordering bytea_ordering
 bytea-join bytea_join
 jsonb-projection jsonb_projection
+jsonb-extraction jsonb_extraction
 text-array-projection text_array_projection
 text-array-operations text_array_operations
 environment environment
@@ -147,7 +148,7 @@ OPERATION_SHARDS = {'query-rebuild-fault': 12, 'query-removal': 11,
                     'query-binding': 18, 'keyed-sink': 6}
 COMPOSITION_SHARDS = 80
 ERROR_ORDER_SHARDS = 8
-FULL_RESULT_COUNT = 938
+FULL_RESULT_COUNT = 940
 
 
 def suites():

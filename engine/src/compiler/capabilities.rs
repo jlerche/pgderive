@@ -28,6 +28,8 @@ pub(in crate::compiler) enum Builtin {
     Decode,
     Cardinality,
     ArraySubscript,
+    JsonbExtract,
+    JsonbExtractText,
     Abs,
     Round,
     Trunc,

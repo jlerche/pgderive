@@ -26,7 +26,7 @@ from verify_worker_core import main as verify_worker
 # each lane owns one isolated PostgreSQL instance.
 SUITES = (
     ('tenant-storage', 1), *((name, 1) for name in full_live_gate.REPLICATION), ('postgres-support', 1),
-    ('bytea-projection', 1), ('bytea-ordering', 2), ('bytea-join', 1), ('jsonb-projection', 2), ('text-array-projection', 2), ('text-array-operations', 1),
+    ('bytea-projection', 1), ('bytea-ordering', 2), ('bytea-join', 1), ('jsonb-projection', 2), ('jsonb-extraction', 2), ('text-array-projection', 2), ('text-array-operations', 1),
     ('transactions', 1), ('crashes', 1), ('residual-subqueries', 48),
     ('quantified-subqueries', 36), ('text-ordering', 13), ('grouping-sets', 10),
     ('query-rebuild', 1), ('projection-compiler', 1), ('memtable', 1),

@@ -213,8 +213,14 @@ bytea window sort keys, and bytea DISTINCT ON keys remain outside this subset.
 Direct JSONB projections preserve PostgreSQL's canonical document text and
 exact send representation, including distinct numeric scales and SQL NULL
 versus JSON null. JSONB can be carried through a row cutoff ordered by a
-supported key of another type. JSONB operators, casts, primary keys and SQL
-comparison keys are deferred.
+supported key of another type. The -> and ->> operators extract a field by
+text key or an element by smallint or integer index. Negative indexes count
+from the end of an array. A missing field, out-of-range index or SQL NULL input
+returns SQL NULL. The JSONB result of -> preserves JSON null and exact numeric
+scales. The text result of ->> returns SQL NULL for JSON null, unquotes strings,
+and uses canonical PostgreSQL text for other values. Extracted text can feed
+filters and grouping under the existing collation rules. JSONB casts, primary
+keys, comparison keys and other operators remain deferred.
 Direct text[] projections preserve array dimensions, lower bounds, element
 order, NULL elements and collation through snapshot, CDC and restart. Star
 projection and cutoffs ordered by supported non-array keys can carry text[].

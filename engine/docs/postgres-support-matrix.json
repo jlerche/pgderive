@@ -1190,7 +1190,7 @@
     {
       "id": "jsonb-projection",
       "status": "bounded",
-      "domain": "Direct JSONB projection through canonical PostgreSQL text, including when selecting rows by a supported non-JSONB sort key. Preserves SQL NULL, JSON null, duplicate occurrences and exact native send identity. JSONB primary keys and JSONB operators, casts and SQL comparison keys are deferred.",
+      "domain": "Direct JSONB projection through canonical PostgreSQL text, including when selecting rows by a supported non-JSONB sort key. Preserves SQL NULL, JSON null, duplicate occurrences and exact native send identity. Operators -> and ->> extract object fields by text key and array elements by integral index, with negative indexes and strict SQL NULL inputs. Extracted text may feed supported filters and grouping. JSONB primary keys, other JSONB operators, casts and SQL comparison keys are deferred.",
       "implementation": [
         "src/compiler/projection.rs",
         "src/compiler/value.rs",
@@ -1198,7 +1198,8 @@
         "src/catalog/sink/rows.rs"
       ],
       "qualification": [
-        "scripts/jsonb_projection_harness.py"
+        "scripts/jsonb_projection_harness.py",
+        "scripts/jsonb_extraction_harness.py"
       ]
     },
     {
