@@ -26,6 +26,28 @@ services:
     build:
       context: .
       dockerfile: services/api/Dockerfile
+    environment:
+      PGDERIVE_DATABASE_URL: postgresql://pgderive_control:local_control@control-db:5432/pgderive_control
+      PGDERIVE_ORIGIN: http://localhost:${PGDERIVE_HTTP_PORT:-8080}
+    depends_on:
+      control-db:
+        condition: service_healthy
+
+  control-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: pgderive_control
+      POSTGRES_PASSWORD: local_control
+      POSTGRES_DB: pgderive_control
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./deploy/local/connection-fixture.sql:/docker-entrypoint-initdb.d/connection-fixture.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pgderive_control -d pgderive_control"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
   auth:
     <<: *auth

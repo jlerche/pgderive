@@ -3,7 +3,7 @@ import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { auth } from "./auth.mjs";
 
 const authHandler = toNodeHandler(auth);
-const organizationCheck = /^\/internal\/check\/api\/v1\/organizations\/([a-zA-Z0-9_-]+)$/;
+const organizationCheck = /^\/internal\/check\/api\/v1\/organizations\/([a-zA-Z0-9_-]+)(?:\/connections(?:\/[0-9]+\/test)?)?$/;
 
 async function checkOrganization(request, response, organizationId) {
   const headers = fromNodeHeaders(request.headers);
@@ -33,7 +33,7 @@ async function handle(request, response) {
   }
 
   const match = path?.match(organizationCheck);
-  if (request.method === "GET" && match) {
+  if (match && (request.method === "GET" || request.method === "POST")) {
     await checkOrganization(request, response, match[1]);
     return;
   }

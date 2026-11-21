@@ -1,22 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { Organizations } from "./organizations.jsx";
+import { request } from "./request.js";
 
-async function auth(path, body) {
-  const response = await fetch(`/api/auth/${path}`, {
-    cache: "no-store",
-    ...(body && {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  });
-  if (!response.ok) {
-    const result = await response.json().catch(() => null);
-    throw new Error(result?.message || "Could not complete the request. Try again.");
-  }
-  return response.json();
-}
+const auth = (path, body) => request(`/api/auth/${path}`, body);
 
 function App() {
   const [user, setUser] = useState(undefined);
@@ -72,6 +60,7 @@ function App() {
           <>
             <h1>Welcome, {user.name}</h1>
             <p>Signed in as {user.email}</p>
+            <Organizations key={user.id} />
             <button type="button" disabled={pending} onClick={signOut}>Sign out</button>
           </>
         ) : (
