@@ -85,9 +85,12 @@ pub(in crate::compiler) fn validate_call(call: &pg::FuncCall) -> Result<()> {
             && call.over.is_none()
             && (call.funcformat == i32::from(pg::CoercionForm::CoerceExplicitCall)
                 || (call.funcformat == i32::from(pg::CoercionForm::CoerceSqlSyntax)
-                    && super::expressions::builtin_name(
-                        &super::expressions::names(&call.funcname)?.0
-                    ) == Some("extract"))),
+                    && matches!(
+                        super::expressions::builtin_name(
+                            &super::expressions::names(&call.funcname)?.0
+                        ),
+                        Some("extract" | "timezone")
+                    ))),
         "scalar/series modifiers unsupported"
     );
     Ok(())

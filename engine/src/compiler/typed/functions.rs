@@ -27,6 +27,9 @@ pub(super) fn bind(
         return bind_cardinality_check(&function.args, resolve, depth);
     }
     let name = builtin_name(&names).unwrap_or("");
+    if name == "timezone" {
+        return bind_utc_timezone(function, resolve, depth);
+    }
     if name == "mod" {
         let [left, right] = function.args.as_slice() else {
             anyhow::bail!("function mod: unsupported argument count {}", function.args.len());
@@ -61,6 +64,28 @@ pub(super) fn bind(
     ensure!(registry::contains(name), "function {} is not available in-engine", names.join("."));
     registry::validate_arity(name, function.args.len())?;
     bind_signature(name, bind_arguments(function, resolve, depth)?)
+}
+
+fn bind_utc_timezone(
+    function: &pg::FuncCall,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    let [zone, instant] = function.args.as_slice() else {
+        anyhow::bail!("timezone requires a zone and a timestamptz input");
+    };
+    let zone = super::bind(zone, resolve, depth + 1)?;
+    ensure!(
+        matches!(&zone.value, Value::Text(name) if name.eq_ignore_ascii_case("UTC")),
+        "timezone requires a literal UTC zone"
+    );
+    let instant = super::bind(instant, resolve, depth + 1)?;
+    ensure!(instant.oid == 1184, "UTC timezone conversion requires timestamptz");
+    Ok(Typed {
+        oid: 1114,
+        // The worker's UTC cast shares the same range checks and preserves infinities.
+        value: Value::Cast { input: Box::new(instant), typmod: None },
+    })
 }
 
 pub(super) fn jsonb_extraction(document: Typed, mut selector: Typed, text: bool) -> Result<Typed> {

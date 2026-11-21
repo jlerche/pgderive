@@ -691,3 +691,27 @@ fn temporal_common_results_coerce_unknowns_and_widen_in_utc() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn literal_utc_conversion_preserves_instant_fields_and_rejects_other_zones() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        (
+            "TIMESTAMPTZ '2024-03-10 01:00:00.123456+02' AT TIME ZONE 'UTC'",
+            Some("2024-03-09 23:00:00.123456"),
+        ),
+        ("pg_catalog.timezone('utc', TIMESTAMPTZ 'infinity')", Some("infinity")),
+        ("NULL::timestamptz AT TIME ZONE 'UTC'", None),
+    ] {
+        let value = expression(sql)?;
+        assert_eq!(value.oid, 1114, "{sql}");
+        assert_eq!(value.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    for sql in [
+        "TIMESTAMPTZ '2024-03-10 01:00:00+00' AT TIME ZONE 'America/New_York'",
+        "TIMESTAMP '2024-03-10 01:00:00' AT TIME ZONE 'UTC'",
+    ] {
+        assert!(expression(sql).is_err(), "{sql}");
+    }
+    Ok(())
+}

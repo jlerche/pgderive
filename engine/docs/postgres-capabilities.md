@@ -33,6 +33,7 @@ PostgreSQL computation fallback, or placement report.
 | Numeric arithmetic | Exact bounded coefficient/scale +, -, *, /, numeric AVG, rounding and checked numeric/integral/typmod casts; [contract](numeric-arithmetic.md) |
 | Integer AVG | Local arbitrary-precision sum/count finalization with PostgreSQL scale selection and rounding; no SQL numeric_div call |
 | Fixed timestamp bins/offsets and integral MOD | Local qualified bounded implementations |
+| Literal UTC conversion | timestamptz AT TIME ZONE UTC produces a native timestamp with UTC wall-clock fields and runs through the original Nexmark q14 query. |
 | Calendar arithmetic, EXTRACT and date_trunc | [Native date/interval values, exact numeric fields and UTC calendar operations](temporal-arithmetic.md); type/coercion and relational restrictions remain explicit |
 | Pure integer/text functions | Checked integral ABS/to_hex; UTF8 length, trim, slice, replace, translate, reverse, split, repeat, lpad/rpad, code points and prefix checks; exact signatures in `src/compiler/capabilities.rs`; expansion budgets and right/MIN boundary in the roadmap |
 | lower, upper, regexp, array extraction, calendar formatting and named zones | Not available in-engine; compile-time errors, no fallback |

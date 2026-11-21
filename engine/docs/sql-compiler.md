@@ -1313,8 +1313,9 @@ representation.
 [EXTRACT and date_trunc](temporal-arithmetic.md) now operate in the typed engine
 over date, timestamps and interval. EXTRACT emits exact numeric fields; timestamptz
 uses the fixed UTC context. Date and interval arithmetic preserve calendar fields
-and native bounds. Named-zone/AT TIME ZONE expansion, volatile functions, user
-functions and arbitrary casts remain rejected. Source LSN and logical time remain
+and native bounds. AT TIME ZONE with a literal UTC converts timestamptz to
+timestamp with UTC wall-clock fields. Other zones, the reverse AT TIME ZONE
+conversion, volatile functions, user functions and arbitrary casts remain rejected. Source LSN and logical time remain
 distinct from temporal SQL values.
 
 ## Native and mixed derived join trees

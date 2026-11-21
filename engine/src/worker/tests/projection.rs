@@ -5,7 +5,7 @@ use crate::{
     engine::Batch,
     transaction::Row,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 const SQL: &str = "SELECT a.category AS c, a.other AS o, a.category AS again FROM source.auction a WHERE a.id >= 1 AND (a.other IS NOT NULL OR a.category IS NULL)";
 fn oracle(rows: &BTreeMap<Row, i64>) -> Result<super::ProjectedBag> {
@@ -290,7 +290,7 @@ fn named_hot_auction_and_highest_bid_queries_lower() -> Result<()> {
 }
 
 #[test]
-fn calendar_extract_rejects_named_zone_and_date_part() -> Result<()> {
+fn calendar_extract_accepts_literal_utc_and_rejects_named_zones_and_date_part() -> Result<()> {
     let mut native = contract();
     let column = &mut native.relations[1].columns[2];
     column.name = "date_time".into();
@@ -304,24 +304,25 @@ fn calendar_extract_rejects_named_zone_and_date_part() -> Result<()> {
         .map(|field| format!("extract({field} FROM date_time AT TIME ZONE 'UTC') AS {field}"))
         .collect::<Vec<_>>()
         .join(",");
-    for query in [
-        format!("SELECT {calendar} FROM source.bid"),
-        "SELECT date_part('year',date_time AT TIME ZONE 'UTC') FROM source.bid".into(),
-        "SELECT extract(year FROM date_time AT TIME ZONE 'America/Los_Angeles') FROM source.bid"
-            .into(),
-    ]
-    .into_iter()
-    .chain(fields.iter().map(|field| {
-        format!("SELECT extract({field} FROM date_time AT TIME ZONE 'UTC') FROM source.bid")
-    })) {
-        let error = match compile(&query, &native) {
-            Ok(_) => anyhow::bail!("calendar extraction must remain outside the engine allowlist"),
-            Err(error) => format!("{error:#}"),
-        };
-        assert!(
-            error.contains("not available in-engine") || error.contains("unsupported"),
-            "{query}: {error}"
-        );
+    compile(&format!("SELECT {calendar} FROM source.bid"), &native)?;
+    for field in fields {
+        compile(
+            &format!("SELECT extract({field} FROM date_time AT TIME ZONE 'UTC') FROM source.bid"),
+            &native,
+        )?;
+    }
+    for (query, diagnostic) in [
+        (
+            "SELECT date_part('year',date_time AT TIME ZONE 'UTC') FROM source.bid",
+            "function date_part is not available in-engine",
+        ),
+        (
+            "SELECT extract(year FROM date_time AT TIME ZONE 'America/Los_Angeles') FROM source.bid",
+            "timezone requires a literal UTC zone",
+        ),
+    ] {
+        let error = compile(query, &native).err().context("unsupported calendar form compiled")?;
+        assert!(format!("{error:#}").contains(diagnostic), "{query}: {error:#}");
     }
     Ok(())
 }

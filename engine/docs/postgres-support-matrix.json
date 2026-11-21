@@ -1073,7 +1073,7 @@
     {
       "id": "named-timezone",
       "expression": "timezone('America/New_York',a.event_time)",
-      "error_contains": "function timezone is not available in-engine"
+      "error_contains": "timezone requires a literal UTC zone"
     },
     {
       "id": "named-calendar-zone",
@@ -1200,6 +1200,19 @@
       "qualification": [
         "scripts/jsonb_projection_harness.py",
         "scripts/jsonb_extraction_harness.py"
+      ]
+    },
+    {
+      "id": "utc-instant-conversion",
+      "status": "bounded",
+      "domain": "AT TIME ZONE 'UTC' and equivalent timezone call on a timestamptz value produce a timestamp with UTC wall-clock fields. The zone must be the literal UTC (case insensitive). NULL and infinities are preserved; other zones and the reverse conversion remain deferred.",
+      "implementation": [
+        "src/compiler/typed/functions.rs",
+        "src/compiler/typed/calendar.rs",
+        "src/temporal.rs"
+      ],
+      "qualification": [
+        "scripts/nexmark_q14_harness.py"
       ]
     },
     {

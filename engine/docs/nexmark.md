@@ -382,9 +382,10 @@ The local timestamp fixture compares its query with an original-SQL native
 materialized view, send representations, output metadata and an independent
 Decimal/Unicode/hour bag through updates, deletions, predicate crossings and cold
 restart. The [calendar arithmetic](temporal-arithmetic.md) slice executes these
-expressions in the engine. The instant variant still requires unsupported
-AT TIME ZONE syntax and rejects before activation; no terminal/deferred evaluator
-or implicit replay clock supplies its values.
+expressions in the engine. The original instant query runs locally with
+literal UTC conversion. The live fixture qualifies both variants through
+updates, retractions and cold restart, including signed input offsets on the
+instant path.
 
 ## Explicit text context and hidden operands (q21)
 
