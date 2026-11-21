@@ -307,8 +307,8 @@ simultaneous-input deltas. Text collation ordering and nondeterministic equality
 remain unsupported.
 
 
-Named q10 and q16 use closed PostgreSQL date/minute formatting at final
-publication. q16 retains the q15 `day_start` ABI, groups native channel strings
+Named q10 and q16 compute date and minute labels with the local typed
+formatter before publication. q16 retains the q15 `day_start` ABI, groups native channel strings
 under deterministic equality, and formats its retractable MAX event timestamp.
 The calendar harness compares native MVs and independent raw-source bags for
 timestamp/local and timestamptz/UTC fixtures, with additional C varchar and

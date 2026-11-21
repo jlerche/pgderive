@@ -1083,7 +1083,7 @@
     {
       "id": "formatting",
       "expression": "to_char(a.event_time,'YYYY-MM-DD')",
-      "error_contains": "function to_char is not available in-engine"
+      "error_contains": "to_char requires timestamp without time zone"
     },
     {
       "id": "regex",
@@ -1200,6 +1200,18 @@
       "qualification": [
         "scripts/jsonb_projection_harness.py",
         "scripts/jsonb_extraction_harness.py"
+      ]
+    },
+    {
+      "id": "timestamp-formatting",
+      "status": "bounded",
+      "domain": "to_char(timestamp, text) supports only literal YYYY-MM-DD or HH24:MI. The input is a timestamp without time zone. NULL and infinities return SQL NULL.",
+      "implementation": [
+        "src/compiler/typed/functions.rs",
+        "src/temporal.rs"
+      ],
+      "qualification": [
+        "scripts/nexmark_calendar_harness.py"
       ]
     },
     {

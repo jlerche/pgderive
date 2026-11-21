@@ -210,6 +210,20 @@ impl Timestamp {
         ensure!((MIN..END).contains(&result), "timestamp interval arithmetic out of range");
         Ok(Self(result))
     }
+    pub(crate) fn format_literal(self, format: &str) -> Result<Option<String>> {
+        if matches!(self.0, i64::MIN | i64::MAX) {
+            return Ok(None);
+        }
+        Ok(Some(match format {
+            "YYYY-MM-DD" => calendar::format(self.0.div_euclid(DAY)).0,
+            "HH24:MI" => {
+                let minutes = self.0.rem_euclid(DAY) / 60_000_000;
+                format!("{:02}:{:02}", minutes / 60, minutes % 60)
+            }
+            _ => anyhow::bail!("unsupported literal timestamp format"),
+        }))
+    }
+
     pub(crate) fn text(self, oid: u32) -> Result<String> {
         Ok(self.json(oid)?.replacen('T', " ", 1).replace("+00:00", "+00"))
     }

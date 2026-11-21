@@ -715,3 +715,19 @@ fn literal_utc_conversion_preserves_instant_fields_and_rejects_other_zones() -> 
     }
     Ok(())
 }
+
+#[test]
+fn timestamp_format_literals_keep_postgresql_null_and_calendar_semantics() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        ("to_char(TIMESTAMP '0002-03-04 05:06:07 BC','YYYY-MM-DD')", Some("0002-03-04")),
+        ("to_char(TIMESTAMP '1999-12-31 23:59:59.999999','HH24:MI')", Some("23:59")),
+        ("to_char(TIMESTAMP '294276-12-31 00:00:00','YYYY-MM-DD')", Some("294276-12-31")),
+        ("to_char(TIMESTAMP 'infinity','HH24:MI')", None),
+        ("to_char(NULL::timestamp,'YYYY-MM-DD')", None),
+    ] {
+        assert_eq!(expression(sql)?.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    assert!(expression("to_char(TIMESTAMP '2000-01-01','Month')").is_err());
+    Ok(())
+}

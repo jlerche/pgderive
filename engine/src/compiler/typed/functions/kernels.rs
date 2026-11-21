@@ -49,13 +49,12 @@ pub(super) fn evaluate(
         Builtin::Encode => binary::encode_hex(first),
         Builtin::Decode => binary::decode_hex(first),
         Builtin::Cardinality => array::cardinality(first),
+        Builtin::FormatTimestamp => {
+            return crate::temporal::Timestamp::parse(first, input_oid)?.format_literal(second()?);
+        }
         Builtin::JsonbExtract | Builtin::JsonbExtractText => {
-            return jsonb::extract(
-                first,
-                second()?,
-                input_oid,
-                operation == Builtin::JsonbExtractText,
-            );
+            let text = operation == Builtin::JsonbExtractText;
+            return jsonb::extract(first, second()?, input_oid, text);
         }
         Builtin::ArraySubscript => anyhow::bail!("unexpected subscript in strict function kernel"),
         Builtin::Length => count(first.chars().count()),

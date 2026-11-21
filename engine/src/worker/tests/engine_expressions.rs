@@ -4,11 +4,15 @@ use crate::compiler::compile;
 use anyhow::{Context, Result};
 #[test]
 fn unsupported_functions_fail_before_registration_with_engine_reason() {
-    for function in ["regexp_replace(category,'x','y')", "random()", "to_char(id,'999')"] {
+    for (function, diagnostic) in [
+        ("regexp_replace(category,'x','y')", "not available in-engine"),
+        ("random()", "not available in-engine"),
+        ("to_char(id,'999')", "to_char requires timestamp without time zone"),
+    ] {
         let error =
             compile(&format!("SELECT {function} AS value FROM source.auction"), &contract()).err();
         assert!(error.is_some(), "{function}");
-        assert!(format!("{error:?}").contains("not available in-engine"), "{error:?}");
+        assert!(format!("{error:?}").contains(diagnostic), "{error:?}");
     }
 }
 #[test]

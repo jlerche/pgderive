@@ -242,8 +242,9 @@ finalization execute inside the engine. The PostgreSQL sink accepts fully comput
 rows; it performs native type decoding and ordinary result-table DML, not query
 expression evaluation. There is no connected PostgreSQL computation fallback.
 Unimplemented operations reject validation with the function/feature reason.
-Formatting, collation-sensitive functions, regex and text-array extraction are
-currently unavailable. The typed runtime supports integral `abs`/`to_hex` and
+General formatting, locale-sensitive functions and regex remain outside the
+qualified scalar subset. Literal to_char patterns YYYY-MM-DD and HH24:MI
+are supported on timestamp without time zone. The typed runtime supports integral `abs`/`to_hex` and
 UTF8 text/varchar lengths, code points, reverse, trim, slicing, replacement,
 translation, position/prefix checks, repetition and split fields. The
 `text || text` operator accepts text operands and resolves string and NULL

@@ -27,6 +27,9 @@ pub(super) fn bind(
         return bind_cardinality_check(&function.args, resolve, depth);
     }
     let name = builtin_name(&names).unwrap_or("");
+    if name == "to_char" {
+        return bind_timestamp_format(function, resolve, depth);
+    }
     if name == "timezone" {
         return bind_utc_timezone(function, resolve, depth);
     }
@@ -64,6 +67,32 @@ pub(super) fn bind(
     ensure!(registry::contains(name), "function {} is not available in-engine", names.join("."));
     registry::validate_arity(name, function.args.len())?;
     bind_signature(name, bind_arguments(function, resolve, depth)?)
+}
+
+fn bind_timestamp_format(
+    function: &pg::FuncCall,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    let [timestamp, format] = function.args.as_slice() else {
+        anyhow::bail!("to_char requires a timestamp and a literal format");
+    };
+    let timestamp = super::bind(timestamp, resolve, depth + 1)?;
+    ensure!(timestamp.oid == 1114, "to_char requires timestamp without time zone");
+    let format = super::bind(format, resolve, depth + 1)?;
+    ensure!(
+        matches!(&format.value, Value::Text(pattern) if matches!(pattern.as_str(), "YYYY-MM-DD" | "HH24:MI")),
+        "to_char supports only literal YYYY-MM-DD and HH24:MI"
+    );
+    Ok(Typed {
+        oid: 25,
+        value: Value::Call(Call {
+            operation: registry::Builtin::FormatTimestamp,
+            input_oid: 1114,
+            arguments: vec![timestamp, format.unknown_text()],
+            result_collation: None,
+        }),
+    })
 }
 
 fn bind_utc_timezone(
@@ -264,9 +293,13 @@ fn numeric_argument(input: Typed) -> Result<Typed> {
 
 impl Call {
     pub(super) fn is_constant(&self) -> bool {
-        // PostgreSQL treats these text joins as STABLE during planning.
-        !matches!(self.operation, registry::Builtin::Concat | registry::Builtin::ConcatWs)
-            && self.arguments.iter().all(Typed::is_constant)
+        // PostgreSQL treats these functions as STABLE during planning.
+        !matches!(
+            self.operation,
+            registry::Builtin::Concat
+                | registry::Builtin::ConcatWs
+                | registry::Builtin::FormatTimestamp
+        ) && self.arguments.iter().all(Typed::is_constant)
     }
 
     pub(super) fn nullable(&self) -> bool {
@@ -276,7 +309,8 @@ impl Call {
             registry::Builtin::Extract
             | registry::Builtin::ArraySubscript
             | registry::Builtin::JsonbExtract
-            | registry::Builtin::JsonbExtractText => true,
+            | registry::Builtin::JsonbExtractText
+            | registry::Builtin::FormatTimestamp => true,
             _ => self.arguments.iter().any(Typed::nullable),
         }
     }

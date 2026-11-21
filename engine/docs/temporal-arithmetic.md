@@ -79,10 +79,15 @@ arguments follow the native routines.
 
 Literal UTC conversion with AT TIME ZONE takes timestamptz to timestamp and
 preserves UTC wall-clock fields, NULL and infinities. Named zones, the reverse
-AT TIME ZONE conversion, date_part's float8 result, formatting,
+AT TIME ZONE conversion, date_part's float8 result, general formatting,
 interval scaling, interval field-range casts and arbitrary literal grammars are
 not added. The registered environment still freezes UTC, ISO dates and ISO
 interval output; there is no ambient-session or timezone-database fallback.
+
+The literal YYYY-MM-DD and HH24:MI patterns of to_char on timestamp without
+time zone use numeric calendar fields. Nullable and infinite inputs produce
+SQL NULL. This supports both the event labels in Nexmark q10 and the labels
+computed from the latest event in q16.
 
 ## State and qualification
 

@@ -30,6 +30,7 @@ pub(in crate::compiler) enum Builtin {
     ArraySubscript,
     JsonbExtract,
     JsonbExtractText,
+    FormatTimestamp,
     Abs,
     Round,
     Trunc,
