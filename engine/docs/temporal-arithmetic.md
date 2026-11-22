@@ -84,6 +84,12 @@ interval scaling, interval field-range casts and arbitrary literal grammars are
 not added. The registered environment still freezes UTC, ISO dates and ISO
 interval output; there is no ambient-session or timezone-database fallback.
 
+The UTC calendar report composes this conversion with twelve EXTRACT fields,
+including exact seconds and epoch and ISO week/year. The common gate compares
+the complete output against a PostgreSQL materialized view and an independent
+source model through duplicate retractions, timestamp and NULL updates, and
+cold restart. The PostgreSQL comparison checks output metadata and send bytes.
+
 The literal YYYY-MM-DD and HH24:MI patterns of to_char on timestamp without
 time zone use numeric calendar fields. Nullable and infinite inputs produce
 SQL NULL. This supports both the event labels in Nexmark q10 and the labels

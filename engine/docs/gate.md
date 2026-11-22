@@ -46,7 +46,7 @@ or supplying a report with missing histories or oracle checks.
 
 ## Focused live boundaries
 
-The default worker suite retains 157 result cases plus rebuild and tenant reports:
+The default worker suite retains 158 result cases plus rebuild and tenant reports:
 
 - A memtable/checkpoint case and publication while a checkpoint upload is held.
 - Real result-table pgoutput decoding, PostgreSQL codec/support checks and
@@ -62,6 +62,7 @@ The default worker suite retains 157 result cases plus rebuild and tenant report
   and text ordering against live PostgreSQL.
 - Nexmark q10, q14 and q16 with local timestamps and instants converted to UTC.
 - Nexmark q21 with explicit C matching and q22 with bounded URL splitting.
+- UTC calendar report with exact numeric output through retractions and cold restart.
 
 The tenant-storage scenario uses a small three-database, two-tenant fixture.
 It queues source mutations before waiting on their WAL fences, then stops
