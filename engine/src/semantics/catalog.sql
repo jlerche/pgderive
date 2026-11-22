@@ -58,6 +58,7 @@ WITH RECURSIVE native AS (
         'pg_catalog.encode(bytea,text)'::regprocedure,
         'pg_catalog.timezone(text,timestamptz)'::regprocedure,
         'pg_catalog.to_char(timestamp,text)'::regprocedure,
+        'pg_catalog.regexp_match(text,text)'::regprocedure,
         'pg_catalog.generate_series(integer,integer)'::regprocedure,
         'pg_catalog.generate_series(integer,integer,integer)'::regprocedure,
         'pg_catalog.generate_series(bigint,bigint,bigint)'::regprocedure,

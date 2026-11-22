@@ -34,6 +34,7 @@ PostgreSQL computation fallback, or placement report.
 | Integer AVG | Local arbitrary-precision sum/count finalization with PostgreSQL scale selection and rounding; no SQL numeric_div call |
 | Fixed timestamp bins/offsets and integral MOD | Local qualified bounded implementations |
 | Literal UTC conversion | timestamptz AT TIME ZONE UTC produces a native timestamp with UTC wall-clock fields and runs through the original Nexmark q14 query. |
+| Nexmark q21 capture | Local evaluation of the literal channel_id pattern, explicit C input and second capture. Arbitrary regex patterns remain deferred. |
 | Literal timestamp formatting | to_char supports YYYY-MM-DD and HH24:MI on timestamp without time zone, including instants explicitly converted to UTC. Qualified by Nexmark q10 and q16. |
 | Calendar arithmetic, EXTRACT and date_trunc | [Native date/interval values, exact numeric fields and UTC calendar operations](temporal-arithmetic.md); type/coercion and relational restrictions remain explicit |
 | Pure integer/text functions | Checked integral ABS/to_hex; UTF8 length, trim, slice, replace, translate, reverse, split, repeat, lpad/rpad, code points and prefix checks; exact signatures in `src/compiler/capabilities.rs`; expansion budgets and right/MIN boundary in the roadmap |

@@ -731,3 +731,27 @@ fn timestamp_format_literals_keep_postgresql_null_and_calendar_semantics() -> Re
     assert!(expression("to_char(TIMESTAMP '2000-01-01','Month')").is_err());
     Ok(())
 }
+
+#[test]
+fn q21_capture_preserves_empty_and_first_match_and_rejects_other_forms() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (input, expected) in [
+        ("channel_id=&channel_id=last", Some("")),
+        ("xchannel_id=no&channel_id=字=1&channel_id=last", Some("字=1")),
+        ("?channel_id=no&xchannel_id=no", None),
+    ] {
+        let sql = format!(
+            r#"(regexp_match('{input}' COLLATE pg_catalog."C",'(&|^)channel_id=([^&]*)'))[2]"#
+        );
+        assert_eq!(expression(&sql)?.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    for sql in [
+        r#"(regexp_match('x' COLLATE "C",'(&|^)channel_id=([^&]*)'))[1]"#,
+        r#"(regexp_match('x' COLLATE "C",'(x)'))[2]"#,
+        "(regexp_match('x','(&|^)channel_id=([^&]*)'))[2]",
+        r#"(regexp_match('x' COLLATE "C",'(&|^)channel_id=([^&]*)','i'))[2]"#,
+    ] {
+        assert!(expression(sql).is_err(), "{sql}");
+    }
+    Ok(())
+}

@@ -168,7 +168,11 @@ impl Typed {
             Value::Boolean(value) => out.extend(value.strict_columns(false)),
             Value::Call(call)
                 if call.operation.is_strict()
-                    && call.operation != crate::compiler::capabilities::Builtin::ArraySubscript =>
+                    && !matches!(
+                        call.operation,
+                        crate::compiler::capabilities::Builtin::ArraySubscript
+                            | crate::compiler::capabilities::Builtin::ChannelIdCapture
+                    ) =>
             {
                 for value in &call.arguments {
                     value.strict_columns(out);

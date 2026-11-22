@@ -161,7 +161,16 @@ pub(super) fn bind_subscript(
         anyhow::bail!("only a single text[] subscript is supported");
     };
     ensure!(!index.is_slice && index.lidx.is_none(), "text[] slices are unsupported");
-    let array = super::bind(optional(value.arg.as_deref())?, resolve, depth + 1)?;
+    let input = optional(value.arg.as_deref())?;
+    if let pg_query::NodeEnum::FuncCall(call) = node(input)?
+        && crate::compiler::parser::expressions::builtin_name(
+            &crate::compiler::parser::expressions::names(&call.funcname)?.0,
+        ) == Some("regexp_match")
+    {
+        let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
+        return bind_channel_capture(call, &index, resolve, depth);
+    }
+    let array = super::bind(input, resolve, depth + 1)?;
     ensure!(array.oid == 1009, "subscripting requires text[]");
     let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
     ensure!(matches!(index.oid, 0 | 21 | 23), "text[] subscript requires smallint or integer");
@@ -177,6 +186,42 @@ pub(super) fn bind_subscript(
             input_oid: 1009,
             arguments: vec![array, index],
             result_collation: None,
+        }),
+    })
+}
+
+fn bind_channel_capture(
+    call: &pg::FuncCall,
+    index: &Typed,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    crate::compiler::parser::scalar::validate_call(call)?;
+    ensure!(
+        matches!(index.value, Value::Literal(Some(2))),
+        "regexp_match requires literal capture 2"
+    );
+    let [input, pattern] = call.args.as_slice() else {
+        anyhow::bail!("regexp_match requires text and the literal channel_id pattern");
+    };
+    let input = super::bind(input, resolve, depth + 1)?;
+    let pattern = super::bind(pattern, resolve, depth + 1)?;
+    ensure!(
+        matches!(&pattern.value, Value::Text(pattern) if pattern == "(&|^)channel_id=([^&]*)"),
+        "regexp_match requires the literal channel_id pattern"
+    );
+    let collation = input.derive_collation(&|column| Ok(column.collation))?;
+    ensure!(
+        matches!(input.oid, 25 | 1043) && collation == Derivation::Explicit(950),
+        "regexp_match capture requires text with explicit pg_catalog C collation"
+    );
+    Ok(Typed {
+        oid: 25,
+        value: Value::Call(Call {
+            operation: registry::Builtin::ChannelIdCapture,
+            input_oid: 25,
+            arguments: vec![input],
+            result_collation: Some(collation),
         }),
     })
 }
@@ -310,7 +355,8 @@ impl Call {
             | registry::Builtin::ArraySubscript
             | registry::Builtin::JsonbExtract
             | registry::Builtin::JsonbExtractText
-            | registry::Builtin::FormatTimestamp => true,
+            | registry::Builtin::FormatTimestamp
+            | registry::Builtin::ChannelIdCapture => true,
             _ => self.arguments.iter().any(Typed::nullable),
         }
     }
@@ -319,6 +365,10 @@ impl Call {
         &self,
         rows: (&crate::transaction::Row, &crate::transaction::Row),
     ) -> Result<Option<String>> {
+        if self.operation == registry::Builtin::ChannelIdCapture {
+            let input = self.arguments.first().context("missing channel capture input")?;
+            return Ok(input.text_pair(rows)?.as_deref().and_then(channel_id));
+        }
         if self.operation == registry::Builtin::ArraySubscript {
             let [array, index] = self.arguments.as_slice() else {
                 anyhow::bail!("missing text[] subscript operands");
@@ -340,6 +390,10 @@ impl Call {
         };
         kernels::evaluate(self.operation, &arguments, self.input_oid)
     }
+}
+
+fn channel_id(input: &str) -> Option<String> {
+    input.split('&').find_map(|field| field.strip_prefix("channel_id=")).map(str::to_owned)
 }
 
 fn validate_calendar(arguments: &[Typed], signature: &registry::Signature) -> Result<()> {
