@@ -1203,6 +1203,17 @@
       ]
     },
     {
+      "id": "q21-channel-capture",
+      "status": "bounded",
+      "domain": "The exact q21 regexp_match literal pattern, explicit C input collation and second capture. It returns the first channel_id field including an empty capture. Other patterns, flags and capture indices remain unsupported.",
+      "implementation": [
+        "src/compiler/typed/functions.rs"
+      ],
+      "qualification": [
+        "scripts/nexmark_q21_harness.py"
+      ]
+    },
+    {
       "id": "timestamp-formatting",
       "status": "bounded",
       "domain": "to_char(timestamp, text) supports only literal YYYY-MM-DD or HH24:MI. The input is a timestamp without time zone. NULL and infinities return SQL NULL.",

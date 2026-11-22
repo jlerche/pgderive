@@ -56,7 +56,7 @@ pub(super) fn evaluate(
             let text = operation == Builtin::JsonbExtractText;
             return jsonb::extract(first, second()?, input_oid, text);
         }
-        Builtin::ArraySubscript => anyhow::bail!("unexpected subscript in strict function kernel"),
+        Builtin::ArraySubscript | Builtin::ChannelIdCapture => anyhow::bail!("invalid kernel"),
         Builtin::Length => count(first.chars().count()),
         Builtin::OctetLength => count(first.len()),
         Builtin::BitLength => count(first.len().checked_mul(8).context("bit length overflow")?),

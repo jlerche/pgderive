@@ -394,6 +394,7 @@ uses PostgreSQL regexp_match's second capture for other channels. It deliberatel
 declares pg_catalog."C" for lower-case matching and regex input. This gives ASCII
 case conversion with exact remaining bytes; it does not silently adopt the
 source's default or ICU collation. Unicode captures remain PostgreSQL text.
+The engine recognizes the exact capture expression and scans ampersand-delimited fields.
 The closed regex is `(&|^)channel_id=([^&]*)`: the first matching component wins,
 including an empty capture. NULL or no match is excluded unless a named brand
 qualifies. URL is absent from the visible output.
@@ -401,10 +402,10 @@ qualifies. URL is absent from the visible output.
 Three owned source-collation fixtures compare the exact SQL with native
 materialized views and an independent ASCII mapping/delimiter scanner. Distinct
 hidden URLs collapse to the same visible tuple, retaining bag multiplicity;
-partial deletions and URL changes retract the correct counts. NULLs, brand
-precedence, whitespace, prefixes, duplicate/empty captures, Unicode/newlines,
-simultaneous changes, PK moves, rollback, empty input ticks and cold restart are
-covered. Changed CASE labels or capture index reject durable state reuse.
+partial deletions and URL changes retract the correct counts. The histories
+cover NULLs, brand precedence, whitespace, prefixes, duplicate and empty
+captures, Unicode, newlines, simultaneous changes and cold restart. The
+compiler rejects other patterns, flags, capture indices and matching collations.
 
 ## Recorded closure and latest-ten selling prices (q6)
 
