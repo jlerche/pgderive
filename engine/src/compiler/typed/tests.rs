@@ -755,3 +755,29 @@ fn q21_capture_preserves_empty_and_first_match_and_rejects_other_forms() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn q22_field_selection_distinguishes_empty_fields_from_absent_fields() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (input, delimiter, position, expected) in [
+        ("", "/", 1, None),
+        ("a/", "/", 2, Some("")),
+        ("a", "/", 2, None),
+        ("a🙂🙂字", "🙂", 2, Some("")),
+        ("a🙂🙂字", "🙂", 3, Some("字")),
+    ] {
+        let sql = format!(
+            r#"(pg_catalog.string_to_array('{input}' COLLATE pg_catalog."C",'{delimiter}'))[{position}]"#
+        );
+        assert_eq!(expression(&sql)?.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    for sql in [
+        r#"(string_to_array('a' COLLATE "C",''))[1]"#,
+        r#"(string_to_array('a' COLLATE "C",'/'))[0]"#,
+        r#"(string_to_array('a' COLLATE "C",'/','x'))[1]"#,
+        "(string_to_array('a','/'))[1]",
+    ] {
+        assert!(expression(sql).is_err(), "{sql}");
+    }
+    Ok(())
+}

@@ -280,26 +280,6 @@ closed-auction formulation must add an explicit persisted clock relation and be
 qualified as that different PostgreSQL query. These files do not establish all
 q0–q22 portfolio support or a throughput claim.
 
-## Executable q22 formulation
-
-[queries/nexmark/q22.sql](../queries/nexmark/q22.sql) adapts zero-based Nexmark
-SPLIT_INDEX ordinals 3,4,5 to PostgreSQL array ordinals 4,5,6 after
-`string_to_array(url COLLATE pg_catalog."C", '/')`. Absent components are NULL;
-empty directory components are preserved. Native bid input supplies auction,
-bidder, bigint price, channel text and text/varchar URL plus a stable source PK.
-The transform is final and tuple-local, so PostgreSQL executes it during durable
-publication. Intermediate split results are still rejected.
-
-The actual SQL file is exercised with owned text/varchar sources and independent
-component recomputation through inserts, updates, deletes, NULL/empty URLs,
-repeated/trailing separators, Unicode and quoted/backslash contents, output
-collisions, a witnessed lost COMMIT response and cold restart. Additional fixtures verify parameterized non-ASCII
-quote/backslash delimiters and extraction after a two-input join, including
-simultaneous source changes. Function/collation metadata, ordinal, delimiter,
-codecs and compiler revision bind durable identity. This qualifies q22's declared
-extraction semantics; it does not establish arbitrary PostgreSQL text functions.
-
-
 Named q3 local item suggestions now use native text/varchar equality under the
 frozen deterministic source collation contract. The query preserves PostgreSQL
 case, trailing-space and NULL behavior; its person/auction join retains complete
@@ -314,6 +294,21 @@ The calendar harness compares native MVs and independent raw-source bags for
 timestamp/local and timestamptz/UTC fixtures, with additional C varchar and
 deterministic ICU text q16 groups. Format/context and text-group revisions bind
 identity; changed formats and thresholds reject state reuse.
+
+## Executable q22 formulation
+
+[queries/nexmark/q22.sql](../queries/nexmark/q22.sql) adapts zero-based Nexmark
+SPLIT_INDEX ordinals 3, 4 and 5 to PostgreSQL array ordinals 4, 5 and 6.
+The engine evaluates a direct positive literal subscript of two-argument
+string_to_array over explicit C-collated text. It scans the nonempty literal
+delimiter and selects the field without materializing the array. SQL NULL,
+empty input and absent components return NULL. Present empty components are
+preserved, including a trailing empty field.
+
+The four live layouts cover native text, varchar, a multibyte delimiter with
+quotes and backslash, and extraction after a two-input join. They compare
+PostgreSQL send bytes and metadata with an independent source model through
+duplicate retractions, transactional updates and cold restart.
 
 ## Executable q5/q7 formulations
 
