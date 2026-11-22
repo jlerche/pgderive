@@ -14,8 +14,10 @@ impl ObjectRef {
     /// # Errors
     /// Rejects missing/corrupt roots, incompatible indexes or invalid child addresses.
     pub async fn dependencies(&self, store: &Arc<dyn ObjectStore>) -> Result<Vec<String>> {
-        let bytes = self.index_bytes(store).await?;
-        let root: Root<serde_json::Value> = serde_json::from_slice(&bytes)?;
+        let root: Root<serde_json::Value> = {
+            let bytes = self.index_bytes(store).await?;
+            serde_json::from_slice(&bytes)?
+        };
         ensure!(root.schema == self.schema(), "invalid reachability root schema");
         if let Some(inline) = root.inline {
             ensure!(root.pack.is_none(), "inline index retains external pack");

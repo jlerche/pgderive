@@ -327,10 +327,10 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             .context("streaming index size overflow")
     }
     fn data_pack_path(&self, digest: &str) -> String {
-        let relative = format!("pgderive/pack/{digest}");
-        self.namespace
-            .as_ref()
-            .map_or_else(|| relative.clone(), |namespace| format!("{namespace}/{relative}"))
+        self.namespace.as_ref().map_or_else(
+            || format!("pgderive/pack/{digest}"),
+            |namespace| format!("{namespace}/pgderive/pack/{digest}"),
+        )
     }
     async fn flush_pack(&mut self) -> Result<()> {
         if self.payload.is_empty() {
@@ -402,11 +402,12 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         Ok(())
     }
     async fn flush_root(&mut self) -> Result<()> {
-        if self.blocks.is_empty() && !self.references.is_empty() {
+        let roots = self.references.len() + self.resident.len();
+        if self.blocks.is_empty() && roots != 0 {
             return Ok(());
         }
         ensure!(
-            self.references.len() < self.limits.output_roots,
+            roots < self.limits.output_roots,
             crate::engine::execution::CapacityExceeded("streaming output root limit exceeded")
         );
         self.flush_pack().await?;
@@ -430,7 +431,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             self.cache.as_deref(),
         )
         .await?;
-        self.references.push(reference.clone());
         if let Some((cache, rows, max_weight)) = resident {
             if index.pack.is_some()
                 && let (Some(address), Some(head)) = (&index.node, &head)
@@ -454,6 +454,8 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                 cache: cache.clone(),
                 span: None,
             });
+        } else {
+            self.references.push(reference);
         }
         self.fence_bytes = 0;
         Ok(())

@@ -2,7 +2,7 @@ use super::WriteLimits;
 use crate::engine::{
     Batch,
     dataflow::Arrangement,
-    reader::{BatchReader, ObjectBatch},
+    reader::{BatchReader, BlockCache, ObjectBatch},
     trace::{Manifest, TraceSnapshot},
 };
 use anyhow::{Context as _, Result};
@@ -12,6 +12,7 @@ use std::sync::Arc;
 #[tokio::test]
 async fn streamed_roots_preserve_full_identity_and_enforce_each_budget() -> Result<()> {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let schema = "i64-pair-v1";
     let batch = Batch::from_updates(
         (0..40).map(|value| ((value / 10, value), if value % 2 == 0 { 2 } else { -3 })),
     )?;
@@ -23,14 +24,13 @@ async fn streamed_roots_preserve_full_identity_and_enforce_each_budget() -> Resu
         output_roots: 32,
     };
     let roots =
-        ObjectBatch::write_stream(store.clone(), &mut batch.cursor().await?, "i64-pair-v1", limits)
+        ObjectBatch::write_stream(store.clone(), &mut batch.cursor().await?, schema, limits)
             .await?;
     assert!(roots.len() > 1);
     let mut actual = Vec::new();
     for root in &roots {
         assert!(store.head(&Path::from(root.path())).await?.size <= 1024);
-        let object =
-            ObjectBatch::<i64, i64>::open(store.clone(), root.clone(), "i64-pair-v1").await?;
+        let object = ObjectBatch::<i64, i64>::open(store.clone(), root.clone(), schema).await?;
         assert_eq!(object.block_count(), 1);
         for block in &object.test_blocks().await? {
             assert!(block.length <= 128);
@@ -44,30 +44,40 @@ async fn streamed_roots_preserve_full_identity_and_enforce_each_budget() -> Resu
     }
     assert_eq!(Batch::from_updates(actual)?, batch);
     let too_few = WriteLimits { output_roots: 1, ..limits };
+    let resident = ObjectBatch::write_stream_resident(
+        store.clone(),
+        &mut batch.cursor().await?,
+        schema,
+        (None, limits),
+        Arc::new(BlockCache::new(0, 0)),
+    )
+    .await?;
+    assert!(resident.iter().map(ObjectBatch::reference).eq(&roots));
+    let limited = ObjectBatch::write_stream_resident(
+        store.clone(),
+        &mut batch.cursor().await?,
+        schema,
+        (None, too_few),
+        Arc::new(BlockCache::new(0, 0)),
+    )
+    .await;
     assert!(
-        ObjectBatch::write_stream(
-            store.clone(),
-            &mut batch.cursor().await?,
-            "i64-pair-v1",
-            too_few
-        )
-        .await
-        .is_err()
+        matches!(limited, Err(error) if error.is::<crate::engine::execution::CapacityExceeded>())
+    );
+    assert!(
+        ObjectBatch::write_stream(store.clone(), &mut batch.cursor().await?, schema, too_few)
+            .await
+            .is_err()
     );
     let too_small = WriteLimits { block_bytes: 3, ..limits };
     assert!(
-        ObjectBatch::write_stream(
-            store.clone(),
-            &mut batch.cursor().await?,
-            "i64-pair-v1",
-            too_small
-        )
-        .await
-        .is_err()
+        ObjectBatch::write_stream(store.clone(), &mut batch.cursor().await?, schema, too_small)
+            .await
+            .is_err()
     );
     let no_fence = WriteLimits { index_bytes: 32, ..limits };
     assert!(
-        ObjectBatch::write_stream(store, &mut batch.cursor().await?, "i64-pair-v1", no_fence)
+        ObjectBatch::write_stream(store, &mut batch.cursor().await?, schema, no_fence)
             .await
             .is_err()
     );

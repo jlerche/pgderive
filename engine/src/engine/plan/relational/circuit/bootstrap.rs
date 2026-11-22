@@ -93,49 +93,41 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
             sources.len() == self.execution.plan.definition().sources.len(),
             "snapshot source count mismatch"
         );
-        let nodes = self
-            .execution
-            .plan
-            .definition()
-            .nodes
-            .iter()
-            .filter(|n| n.kind == Kind::Source)
-            .map(|n| n.id.clone())
-            .collect::<Vec<_>>();
-        for (id, batch) in nodes.into_iter().zip(sources) {
+        let execution = Arc::clone(&self.execution);
+        let source_nodes =
+            execution.plan.definition().nodes.iter().filter(|n| n.kind == Kind::Source);
+        for (node, batch) in source_nodes.zip(sources) {
             ensure!(batch.iter().all(|(_, w)| *w > 0), "snapshot requires positive source rows");
-            self.feed(id, batch.into()).await?;
+            self.feed(&node.id, batch.into()).await?;
         }
         self.failed = false;
         Ok(())
     }
-    fn feed(&mut self, id: String, batch: Sealed<K, V>) -> BoxFuture<'_, Result<()>> {
+    fn feed<'a>(&'a mut self, id: &'a str, batch: Sealed<K, V>) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let count = self.observed.entry(id.clone()).or_default();
+            let count = self.observed.entry(id.to_owned()).or_default();
             *count =
                 count.checked_add(batch.len()).context("snapshot contribution count overflow")?;
             ensure!(
                 *count <= self.execution.limits.contributions,
                 crate::engine::execution::CapacityExceeded("snapshot contribution limit exceeded")
             );
-            if let Some(buffer) = self.buffers.get_mut(&id) {
+            if let Some(buffer) = self.buffers.get_mut(id) {
                 let mut cursor = batch.cursor().await?;
                 while let Some((key, value, weight)) = cursor.current() {
                     buffer.add((key.clone(), value.clone()), weight)?;
                     cursor.advance().await?;
                 }
             }
-            let children = self
-                .execution
+            let execution = Arc::clone(&self.execution);
+            let children = execution
                 .plan
                 .definition()
                 .nodes
                 .iter()
-                .filter(|n| n.inputs.contains(&id))
-                .cloned()
-                .collect::<Vec<_>>();
+                .filter(|node| node.inputs.iter().any(|input| input == id));
             for node in children {
-                self.deliver(&node, &id, &batch).await?;
+                self.deliver(node, id, &batch).await?;
             }
             Ok(())
         })
@@ -147,7 +139,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
         }
         if node.kind == Kind::Union {
             for _ in node.inputs.iter().filter(|input| **input == *parent) {
-                self.feed(node.id.clone(), batch.clone()).await?;
+                self.feed(&node.id, batch.clone()).await?;
             }
             return Ok(());
         }
@@ -162,7 +154,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
             _ => None,
         };
         if let Some(output) = output {
-            self.feed(node.id.clone(), output).await?;
+            self.feed(&node.id, output).await?;
         }
         Ok(())
     }
@@ -180,9 +172,10 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
     ) -> Result<(RelationalState<K, V>, Batch<K, V>)> {
         let workspace = self.execution.workspaces.acquire().await?;
         ensure!(!self.failed, "failed snapshot workspace cannot finish");
-        let nodes = self.execution.plan.definition().nodes.clone();
-        self.seed_constants(&nodes).await?;
-        for node in nodes.iter().filter(|n| {
+        let execution = Arc::clone(&self.execution);
+        let plan = execution.plan.definition();
+        self.seed_constants(&plan.nodes).await?;
+        for node in plan.nodes.iter().filter(|n| {
             !matches!(n.kind, Kind::Source | Kind::Project | Kind::Expand | Kind::Union)
         }) {
             let output = if let Some(fold) = self.folds.remove(&node.id) {
@@ -199,18 +192,10 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
                     self.execution.unary_sealed(node, &self.prior, input, 1).await?
                 }
             };
-            self.feed(node.id.clone(), output).await?;
+            self.feed(&node.id, output).await?;
         }
-        let required = self
-            .execution
-            .plan
-            .definition()
-            .arrangements
-            .iter()
-            .map(|a| a.node.clone())
-            .collect::<Vec<_>>();
-        for id in required {
-            self.seal(&id)?;
+        for arrangement in &plan.arrangements {
+            self.seal(&arrangement.node)?;
         }
         let values = ValidatedValues {
             batches: self.completed,
@@ -235,7 +220,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
             if let Some(Operator::Constant(batch)) = self.execution.operators.get(&node.id) {
                 self.limits.check_batch(batch)?;
                 let batch = batch.clone();
-                self.feed(node.id.clone(), batch.into()).await?;
+                self.feed(&node.id, batch.into()).await?;
             }
         }
         Ok(())
