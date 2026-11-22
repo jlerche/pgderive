@@ -131,56 +131,53 @@ async fn merge<K: BatchData, V: BatchData>(
         else {
             return Ok(());
         };
-        let other = inputs
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| *index != ordinal)
-            .filter_map(|(_, input)| input.first())
-            .min()
-            .map(|(key, value)| (key.clone(), value.clone()));
-        if inputs[ordinal].reusable
-            && inputs[ordinal].cursor.is_none()
+        let (earlier, selected_and_later) = inputs.split_at_mut(ordinal);
+        let (selected, later) =
+            selected_and_later.split_first_mut().context("missing selected compaction input")?;
+        let others = earlier.iter().chain(later.iter());
+        let other = others.clone().filter_map(Input::first).min();
+        if selected.reusable
+            && selected.cursor.is_none()
             && writer.limits.block_bytes == crate::engine::reader::bounded::MAX_BYTES
-            && inputs[ordinal].leaf.as_ref().is_some_and(|leaf| {
+            && selected.leaf.as_ref().is_some_and(|leaf| {
                 leaf.block.rows <= writer.limits.block_rows
                     // Repack tiny fragments instead of accumulating one leaf per
                     // short delta. Large payloads remain worth retaining even
                     // when a wide row forces a short block.
                     && (leaf.block.rows >= writer.limits.block_rows.min(crate::engine::reader::index::FANOUT)
                         || leaf.block.length >= reuse_bytes)
-                    && other.as_ref().is_none_or(|other| leaf.block.last < *other)
+                    && other.is_none_or(|other| (&leaf.block.last.0, &leaf.block.last.1) < other)
             })
         {
-            writer.reuse(inputs[ordinal].retain().await?).await?;
+            writer.reuse(selected.retain().await?).await?;
             continue;
         }
-        let read_ahead = coalesces(inputs, ordinal);
-        inputs[ordinal].load(read_ahead).await?;
-        let span = inputs[ordinal].cursor.as_ref().context("missing loaded cursor")?.current_span();
-        let length =
-            other.as_ref().map_or(span.len(), |other| span.partition_point(|row| row.0 < *other));
+        let read_ahead = coalesces(selected, others);
+        selected.load(read_ahead).await?;
+        let span = selected.cursor.as_ref().context("missing loaded cursor")?.current_span();
+        let length = other
+            .map_or(span.len(), |other| span.partition_point(|row| (&row.0.0, &row.0.1) < other));
         if length > 0 {
             for row in &span[..length] {
                 writer.push(row.clone()).await?;
             }
-            inputs[ordinal].consume(length).await?;
+            selected.consume(length).await?;
         } else {
             consolidate(inputs, ordinal, writer).await?;
         }
     }
 }
 
-fn coalesces<K: BatchData, V: BatchData>(inputs: &[Input<K, V>], ordinal: usize) -> bool {
-    let input = &inputs[ordinal];
+fn coalesces<'a, K: BatchData, V: BatchData>(
+    input: &Input<K, V>,
+    mut others: impl Iterator<Item = &'a Input<K, V>>,
+) -> bool {
     if input.cursor.is_some() {
         return false;
     }
     input.leaf.as_ref().is_some_and(|leaf| {
-        inputs.iter().enumerate().any(|(index, input)| {
-            index != ordinal
-                && input
-                    .first()
-                    .is_some_and(|first| first <= (&leaf.block.last.0, &leaf.block.last.1))
+        others.any(|input| {
+            input.first().is_some_and(|first| first <= (&leaf.block.last.0, &leaf.block.last.1))
                 && input.last().is_some_and(|last| last > (&leaf.block.last.0, &leaf.block.last.1))
         })
     })
@@ -198,7 +195,8 @@ async fn consolidate<K: BatchData, V: BatchData>(
         if inputs[index].cursor.is_none() && inputs[index].first() == Some((&tuple.0, &tuple.1)) {
             // Loading preserves authenticated first/last fences, so later
             // coalescing decisions see the same boundaries without a plan Vec.
-            let read_ahead = coalesces(inputs, index);
+            let others = inputs[..index].iter().chain(&inputs[index + 1..]);
+            let read_ahead = coalesces(&inputs[index], others);
             inputs[index].load(read_ahead).await?;
         }
     }

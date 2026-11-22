@@ -315,10 +315,13 @@ async fn concurrent_fetches_deduplicate_storage_without_deduplicating_run_weight
     assert_eq!(rows(trace.key_cursor(&1).await?).await?, Batch::from_updates([((1, 2), 40)])?);
     assert_eq!(store.reads.load(Ordering::SeqCst) - before, 1);
     let isolated = object(store.clone(), Arc::new(BlockCache::new(0, 0)), &batch, 1).await?;
-    let trace =
-        TraceSnapshot::from_runs(vec![Run::Object(data.clone()), Run::Object(isolated)], 1, 1)?;
+    let trace = TraceSnapshot::from_runs(
+        vec![Run::Object(data.clone()), Run::Object(isolated.clone()), Run::Object(isolated)],
+        1,
+        1,
+    )?;
     let before = store.reads.load(Ordering::SeqCst);
-    assert_eq!(rows(trace.key_cursor(&1).await?).await?, Batch::from_updates([((1, 2), 4)])?);
+    assert_eq!(rows(trace.key_cursor(&1).await?).await?, Batch::from_updates([((1, 2), 6)])?);
     assert_eq!(store.reads.load(Ordering::SeqCst) - before, 2);
     let other: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let damaged = object(other.clone(), cache, &batch, 1).await?;
