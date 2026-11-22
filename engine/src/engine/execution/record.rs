@@ -159,7 +159,11 @@ pub(super) fn read<T: BatchData>(
     reader.read_exact(bytes)?;
     ensure!(Sha256::digest(bytes.as_slice()).as_slice() == expected, "scratch checksum mismatch");
     let Decoded(tuple, weight): Decoded<'_, T> = serde_json::from_slice(bytes)?;
-    Ok(Some((tuple, weight.parse()?)))
+    let weight = match weight.parse::<i128>() {
+        Ok(weight) => BigInt::from(weight),
+        Err(_) => weight.parse()?,
+    };
+    Ok(Some((tuple, weight)))
 }
 
 // Borrow decimal strings directly; JSON escapes use the deserializer scratch buffer.

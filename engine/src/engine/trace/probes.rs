@@ -64,13 +64,15 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
     pub(super) fn new(snapshot: &TraceSnapshot<K, V>) -> Self {
         let cache = snapshot.logical_cache.clone();
         let mut runs = Vec::new();
-        let mut paths = BTreeMap::<&str, Vec<usize>>::new();
+        let mut paths = BTreeMap::<&str, (usize, Vec<usize>)>::new();
         let mut slots = Vec::with_capacity(snapshot.runs.len());
         for run in &snapshot.runs {
             let matching = if let Run::Object(batch) = run {
-                paths.get(batch.reference().path()).into_iter().flatten().copied().find(
-                    |index| matches!(&runs[*index], ProbeRun::Object(prior) if batch.same_reader(prior)),
-                )
+                paths.get(batch.reference().path()).and_then(|(first, rest)| {
+                    std::iter::once(*first).chain(rest.iter().copied()).find(
+                        |index| matches!(&runs[*index], ProbeRun::Object(prior) if batch.same_reader(prior)),
+                    )
+                })
             } else {
                 None
             };
@@ -79,7 +81,11 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
                 runs.push(match run {
                     Run::Memory(batch) => ProbeRun::Memory(batch.clone()),
                     Run::Object(batch) => {
-                        paths.entry(batch.reference().path()).or_default().push(index);
+                        // Allocate overflow storage only when one path has multiple readers.
+                        paths
+                            .entry(batch.reference().path())
+                            .and_modify(|(_, rest)| rest.push(index))
+                            .or_insert_with(|| (index, Vec::new()));
                         ProbeRun::Object(Arc::new(batch.clone()))
                     }
                 });

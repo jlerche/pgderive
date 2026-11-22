@@ -439,6 +439,10 @@ fn decimal_scratch_weights_preserve_exact_wire_and_json_escapes() -> Result<()> 
     for (wire, expected) in [
         (r#"["tuple","\u002d\u0031"]"#, Some(-1)),
         (r#"["tuple","+1"]"#, Some(1)),
+        (r#"["tuple","-0"]"#, Some(0)),
+        (r#"["tuple","+0"]"#, Some(0)),
+        (r#"["tuple","1_000"]"#, Some(1000)),
+        (r#"["tuple","-+1"]"#, None),
         (r#"["tuple","invalid"]"#, None),
         (r#"["tuple",1]"#, None),
     ] {
