@@ -29,7 +29,7 @@ def request(client, path, status=200, body=None, headers=None):
         payload = result.read()
         if result.code != status:
             raise RuntimeError(f"{path}: expected HTTP {status}, got {result.code}: {payload!r}")
-        return json.loads(payload) if status == 200 else None
+        return json.loads(payload) if 200 <= status < 300 else None
 
 
 def register(client, suffix):
@@ -40,6 +40,32 @@ def register(client, suffix):
     request(client, "/api/auth/sign-up/email", body={"name": suffix, **credentials})
     request(client, "/api/auth/sign-out", body={})
     return request(client, "/api/auth/sign-in/email", body=credentials)["user"]["id"]
+
+
+def check_connections(owner, outsider, path, suffix, owner_headers):
+    own = path + "/connections"
+    other_org = request(
+        outsider, "/api/auth/organization/create",
+        body={"name": "Other organization", "slug": f"other-{suffix}"},
+    )
+    other = f"/api/v1/organizations/{other_org['id']}/connections"
+    fixture = "postgresql://pgderive_fixture:local_fixture@control-db:5432/pgderive_fixture"
+    item = {"name": "Local fixture", "dsn": fixture}
+    request(owner, own, status=400, body={**item, "dsn": "file:///invalid"})
+    request(owner, own, status=403, body=item, headers={"Origin": "https://example.com"})
+    saved = request(owner, own, status=201, body=item)
+    assert saved == {"id": saved["id"], "name": item["name"]}
+    assert request(owner, own) == [saved]
+    assert request(owner, f"{own}/{saved['id']}/test", body={}) == {"reachable": True}
+    bad = request(
+        owner, own, status=201, body={**item, "dsn": fixture.replace("local_fixture", "wrong")}
+    )
+    assert request(owner, f"{own}/{bad['id']}/test", body={}) == {"reachable": False}
+
+    request(outsider, own, status=403, headers=owner_headers)
+    request(outsider, f"{own}/{saved['id']}/test", status=403, body={}, headers=owner_headers)
+    assert request(outsider, other) == []
+    request(outsider, f"{other}/{saved['id']}/test", status=404, body={})
 
 
 def main():
@@ -62,9 +88,10 @@ def main():
     if result != expected:
         raise RuntimeError(f"Envoy returned unexpected identity: {result!r}")
 
+    check_connections(owner, outsider, path, suffix, owner_headers)
     request(owner, "/api/auth/sign-out", body={})
     request(owner, path, status=401)
-    print("Verified signed-in member, nonmember, forged headers and signed-out session.")
+    print("Verified authentication, PostgreSQL connection testing, and organization isolation.")
 
 
 if __name__ == "__main__":

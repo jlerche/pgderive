@@ -6,8 +6,9 @@ evidence=$(mktemp -d "$PWD/artifacts/control-plane/run-XXXXXXXX")
 printf 'Control plane evidence: %s\n' "$evidence"
 
 export CARGO_TARGET_DIR="$PWD/target/control-plane-coverage"
-cargo llvm-cov clean --profraw-only
 source <(cargo llvm-cov show-env --sh)
+# Discard stale API binaries so coverage only counts the current source.
+cargo llvm-cov clean --workspace
 cargo build --locked -p pgderive-api
 
 cat > "$evidence/compose.yaml" <<YAML
