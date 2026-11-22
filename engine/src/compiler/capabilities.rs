@@ -32,6 +32,7 @@ pub(in crate::compiler) enum Builtin {
     JsonbExtractText,
     FormatTimestamp,
     ChannelIdCapture,
+    DelimitedField,
     Abs,
     Round,
     Trunc,
@@ -55,7 +56,7 @@ impl Builtin {
     }
 
     pub(in crate::compiler) const fn is_strict(self) -> bool {
-        !matches!(self, Self::Concat | Self::ConcatWs)
+        !matches!(self, Self::Concat | Self::ConcatWs | Self::DelimitedField)
     }
 }
 pub(in crate::compiler) struct Signature {

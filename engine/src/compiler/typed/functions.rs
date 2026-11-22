@@ -162,13 +162,20 @@ pub(super) fn bind_subscript(
     };
     ensure!(!index.is_slice && index.lidx.is_none(), "text[] slices are unsupported");
     let input = optional(value.arg.as_deref())?;
-    if let pg_query::NodeEnum::FuncCall(call) = node(input)?
-        && crate::compiler::parser::expressions::builtin_name(
-            &crate::compiler::parser::expressions::names(&call.funcname)?.0,
-        ) == Some("regexp_match")
-    {
-        let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
-        return bind_channel_capture(call, &index, resolve, depth);
+    if let pg_query::NodeEnum::FuncCall(call) = node(input)? {
+        use crate::compiler::parser::expressions::{builtin_name, names};
+        let name = names(&call.funcname)?.0;
+        match builtin_name(&name) {
+            Some("regexp_match") => {
+                let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
+                return bind_channel_capture(call, &index, resolve, depth);
+            }
+            Some("string_to_array") => {
+                let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
+                return bind_delimited_field(call, index, resolve, depth);
+            }
+            _ => {}
+        }
     }
     let array = super::bind(input, resolve, depth + 1)?;
     ensure!(array.oid == 1009, "subscripting requires text[]");
@@ -186,6 +193,42 @@ pub(super) fn bind_subscript(
             input_oid: 1009,
             arguments: vec![array, index],
             result_collation: None,
+        }),
+    })
+}
+
+fn bind_delimited_field(
+    call: &pg::FuncCall,
+    index: Typed,
+    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
+    depth: usize,
+) -> Result<Typed> {
+    crate::compiler::parser::scalar::validate_call(call)?;
+    ensure!(
+        index.oid == 23 && matches!(index.value, Value::Literal(Some(position)) if position > 0),
+        "string_to_array requires a positive integer literal subscript"
+    );
+    let [input, delimiter] = call.args.as_slice() else {
+        anyhow::bail!("string_to_array requires text and a delimiter");
+    };
+    let input = super::bind(input, resolve, depth + 1)?;
+    let delimiter = super::bind(delimiter, resolve, depth + 1)?;
+    ensure!(
+        matches!(&delimiter.value, Value::Text(value) if !value.is_empty()),
+        "string_to_array requires a nonempty literal delimiter"
+    );
+    let collation = input.derive_collation(&|column| Ok(column.collation))?;
+    ensure!(
+        matches!(input.oid, 25 | 1043) && collation == Derivation::Explicit(950),
+        "string_to_array subscript requires text with explicit pg_catalog C collation"
+    );
+    Ok(Typed {
+        oid: 25,
+        value: Value::Call(Call {
+            operation: registry::Builtin::DelimitedField,
+            input_oid: 25,
+            arguments: vec![input, delimiter.unknown_text(), index],
+            result_collation: Some(collation),
         }),
     })
 }
@@ -356,7 +399,8 @@ impl Call {
             | registry::Builtin::JsonbExtract
             | registry::Builtin::JsonbExtractText
             | registry::Builtin::FormatTimestamp
-            | registry::Builtin::ChannelIdCapture => true,
+            | registry::Builtin::ChannelIdCapture
+            | registry::Builtin::DelimitedField => true,
             _ => self.arguments.iter().any(Typed::nullable),
         }
     }
@@ -365,6 +409,9 @@ impl Call {
         &self,
         rows: (&crate::transaction::Row, &crate::transaction::Row),
     ) -> Result<Option<String>> {
+        if self.operation == registry::Builtin::DelimitedField {
+            return self.delimited_field(rows);
+        }
         if self.operation == registry::Builtin::ChannelIdCapture {
             let input = self.arguments.first().context("missing channel capture input")?;
             return Ok(input.text_pair(rows)?.as_deref().and_then(channel_id));
@@ -389,6 +436,22 @@ impl Call {
             return Ok(None);
         };
         kernels::evaluate(self.operation, &arguments, self.input_oid)
+    }
+
+    fn delimited_field(
+        &self,
+        rows: (&crate::transaction::Row, &crate::transaction::Row),
+    ) -> Result<Option<String>> {
+        let [input, delimiter, index] = self.arguments.as_slice() else {
+            anyhow::bail!("missing delimited field operands");
+        };
+        let Some(input) = input.text_pair(rows)?.filter(|input| !input.is_empty()) else {
+            return Ok(None);
+        };
+        let delimiter = delimiter.text_pair(rows)?.context("missing field delimiter")?;
+        let index = index.text_pair(rows)?.context("missing field index")?.parse::<usize>()?;
+        let offset = index.checked_sub(1).context("invalid field index")?;
+        Ok(input.split(&delimiter).nth(offset).map(str::to_owned))
     }
 }
 

@@ -1203,6 +1203,17 @@
       ]
     },
     {
+      "id": "q22-delimited-field",
+      "status": "bounded",
+      "domain": "Direct subscript of two-argument string_to_array over explicit C-collated text with a nonempty literal delimiter and positive integer literal index. Missing fields and empty input return SQL NULL. Fields that are present but empty return empty text. Standalone string_to_array, slices and other overloads remain deferred.",
+      "implementation": [
+        "src/compiler/typed/functions.rs"
+      ],
+      "qualification": [
+        "scripts/nexmark_q22_harness.py"
+      ]
+    },
+    {
       "id": "q21-channel-capture",
       "status": "bounded",
       "domain": "The exact q21 regexp_match literal pattern, explicit C input collation and second capture. It returns the first channel_id field including an empty capture. Other patterns, flags and capture indices remain unsupported.",

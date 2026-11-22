@@ -17,7 +17,7 @@ pub(super) fn evaluate(
     let second = || arguments.get(1).context("second function input absent");
     let third = || arguments.get(2).context("third function input absent");
     let result = match operation {
-        Builtin::Concat | Builtin::ConcatWs => {
+        Builtin::Concat | Builtin::ConcatWs | Builtin::DelimitedField => {
             anyhow::bail!("unexpected non-strict function in strict kernel")
         }
         Builtin::Extract => return crate::temporal::extract(first, second()?, input_oid),
