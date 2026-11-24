@@ -6,9 +6,11 @@ import subprocess
 
 from native_mv_oracle import binary_difference, expected
 from sql_compiler_harness import SqlFixture
+from worker_case_shard import select_cases
 from worker_harness import History, blocked_recovery, run_modes
 
 CARDINALITY_ERROR = 'more than one row returned by a subquery used as an expression'
+MODES = ('uncorrelated', 'correlated', 'correlated-distinct')
 
 
 class ScalarFixture(SqlFixture):
@@ -23,8 +25,11 @@ class ScalarFixture(SqlFixture):
             INSERT INTO {self.outer}(id,group_id) VALUES(1,1),(2,2),(3,3),(4,NULL);
             INSERT INTO {self.inner} VALUES(1,1,7),(2,2,NULL),(3,NULL,11),
                 (4,99,5),(5,99,5);''')
-        predicate = 'b.auction=a.group_id' if mode == 'correlated' else 'b.auction=1'
-        self.query = f'''SELECT a.id,(SELECT b.price FROM {self.inner} b WHERE {predicate}) AS value
+        predicate = 'b.auction=1' if mode == 'uncorrelated' else 'b.auction=a.group_id'
+        distinct = 'DISTINCT ' if mode == 'correlated-distinct' else ''
+        if distinct:
+            self.sql(f'INSERT INTO {self.inner} VALUES(6,1,7),(7,2,NULL)')
+        self.query = f'''SELECT a.id,(SELECT {distinct}b.price FROM {self.inner} b WHERE {predicate}) AS value
             FROM {self.outer} a WHERE a.id<90'''
 
     def verify(self):
@@ -34,8 +39,10 @@ class ScalarFixture(SqlFixture):
         inner = json.loads(self.sql(f"SELECT COALESCE(json_agg(b),'[]') FROM {self.inner} b"))
         memory = Counter()
         for row in outer:
-            key = row['group_id'] if self.mode == 'correlated' else 1
+            key = 1 if self.mode == 'uncorrelated' else row['group_id']
             values = [item['price'] for item in inner if key is not None and item['auction'] == key]
+            if self.mode == 'correlated-distinct':
+                values = list(set(values))
             assert len(values) <= 1
             memory[(row['id'], values[0] if values else None)] += 1
         self.verify_memory(memory)
@@ -49,30 +56,36 @@ class ScalarFixture(SqlFixture):
 def qualify(output, command, mode):
     fixture = ScalarFixture(output, mode)
     a, b = fixture.outer, fixture.inner
+    distinct = mode == 'correlated-distinct'
+    changes = [
+        f'DELETE FROM {b} WHERE id=1',
+        f'INSERT INTO {b} VALUES(10,1,NULL); UPDATE {a} SET group_id=1 WHERE id=3',
+        f'UPDATE {b} SET price=9 WHERE id=10; UPDATE {a} SET group_id=2 WHERE id=2',
+        f'DELETE FROM {b} WHERE id=10; INSERT INTO {b} VALUES(11,1,9)',
+    ]
+    if distinct:
+        changes[1] = f'DELETE FROM {b} WHERE id=6; ' + changes[1]
+        changes.append(f'INSERT INTO {b} VALUES(12,1,9)')
     with fixture.managed():
         fixture.run_history(command, History(
-            changes=[
-                f'DELETE FROM {b} WHERE id=1',
-                f'INSERT INTO {b} VALUES(10,1,NULL); UPDATE {a} SET group_id=1 WHERE id=3',
-                f'UPDATE {b} SET price=9 WHERE id=10; UPDATE {a} SET group_id=2 WHERE id=2',
-                f'DELETE FROM {b} WHERE id=10; INSERT INTO {b} VALUES(11,1,9)',
-            ],
+            changes=changes,
             final=f'UPDATE {a} SET group_id=NULL WHERE id=3',
             normalized=fixture.query.replace('SELECT', 'select'),
             rejected=[],
         ))
         worker = fixture.start(command, 'cardinality-error')
         worker.event('ready')
-        fixture.sql(f'INSERT INTO {b} VALUES(99,1,9)')
+        conflicting = 'NULL' if distinct else '9'
+        fixture.sql(f'INSERT INTO {b} VALUES(99,1,{conflicting})')
         fixture.native_error()
         assert CARDINALITY_ERROR in blocked_recovery(fixture, worker, f'DELETE FROM {b} WHERE id=99')
         fixture.verify()
         assert fixture.acknowledgement_ahead().strip() == '0'
         (output/'result.json').write_text(json.dumps({
             'mode': mode, 'cold_restart': True, 'native_bag_and_binary': True,
-            'independent_oracle': True, 'duplicate_error_and_recovery': True,
+            'independent_oracle': True, 'cardinality_error_and_recovery': True,
         })+'\n')
 
 
 if __name__ == '__main__':
-    run_modes(('uncorrelated', 'correlated'), qualify)
+    run_modes(select_cases(MODES), qualify)
