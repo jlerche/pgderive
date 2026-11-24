@@ -77,16 +77,16 @@ three-argument timestamptz overload accepts constant UTC only. BC century/decade
 boundaries, infinity results, cyclic-field NULL extraction and strict NULL
 arguments follow the native routines.
 
-Literal UTC conversion with AT TIME ZONE takes timestamptz to timestamp and
-preserves UTC wall-clock fields, NULL and infinities. Named zones, the reverse
-AT TIME ZONE conversion, date_part's float8 result, general formatting,
+Literal UTC conversion with AT TIME ZONE works in both directions between
+timestamp and timestamptz. It preserves UTC wall-clock fields, NULL and
+infinities. Named zones, date_part's float8 result, general formatting,
 interval scaling, interval field-range casts and arbitrary literal grammars are
 not added. The registered environment still freezes UTC, ISO dates and ISO
 interval output; there is no ambient-session or timezone-database fallback.
 
-The UTC calendar report composes this conversion with twelve EXTRACT fields,
+The UTC calendar reports compose both conversions with twelve EXTRACT fields,
 including exact seconds and epoch and ISO week/year. The common gate compares
-the complete output against a PostgreSQL materialized view and an independent
+each complete output against a PostgreSQL materialized view and an independent
 source model through duplicate retractions, timestamp and NULL updates, and
 cold restart. The PostgreSQL comparison checks output metadata and send bytes.
 

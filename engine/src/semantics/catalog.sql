@@ -57,6 +57,7 @@ WITH RECURSIVE native AS (
         'pg_catalog.convert_to(text,name)'::regprocedure,
         'pg_catalog.encode(bytea,text)'::regprocedure,
         'pg_catalog.timezone(text,timestamptz)'::regprocedure,
+        'pg_catalog.timezone(text,timestamp)'::regprocedure,
         'pg_catalog.to_char(timestamp,text)'::regprocedure,
         'pg_catalog.regexp_match(text,text)'::regprocedure,
         'pg_catalog.string_to_array(text,text)'::regprocedure,

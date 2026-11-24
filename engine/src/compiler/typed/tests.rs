@@ -709,9 +709,23 @@ fn literal_utc_conversion_preserves_instant_fields_and_rejects_other_zones() -> 
     }
     for sql in [
         "TIMESTAMPTZ '2024-03-10 01:00:00+00' AT TIME ZONE 'America/New_York'",
-        "TIMESTAMP '2024-03-10 01:00:00' AT TIME ZONE 'UTC'",
+        "TIMESTAMP '2024-03-10 01:00:00' AT TIME ZONE 'America/New_York'",
+        "TIMESTAMP '2024-03-10 01:00:00' AT TIME ZONE NULL",
+        "DATE '2024-03-10' AT TIME ZONE 'UTC'",
     ] {
         assert!(expression(sql).is_err(), "{sql}");
+    }
+    for (sql, expected) in [
+        (
+            "TIMESTAMP '1969-12-31 23:59:59.999999' AT TIME ZONE 'UTC'",
+            Some("1969-12-31 23:59:59.999999+00"),
+        ),
+        ("pg_catalog.timezone('utc', TIMESTAMP '-infinity')", Some("-infinity")),
+        ("NULL::timestamp AT TIME ZONE 'UTC'", None),
+    ] {
+        let value = expression(sql)?;
+        assert_eq!(value.oid, 1184, "{sql}");
+        assert_eq!(value.evaluate(&row)?.as_deref(), expected, "{sql}");
     }
     Ok(())
 }
