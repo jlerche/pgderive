@@ -2,15 +2,18 @@
 use super::{Rewrite, ast, correlation};
 use crate::compiler::parser::{Parsed, native_join::Tree, query, target};
 use anyhow::{Result, ensure};
-use pg_query::{Node, protobuf as pg};
+use pg_query::{Node, NodeEnum, protobuf as pg};
 pub(super) struct Scalar {
     pub value: Node,
     pub present: Node,
 }
 impl Rewrite<'_> {
     pub(super) fn scalar(&mut self, mut select: pg::SelectStmt) -> Result<Scalar> {
+        if !select.group_clause.is_empty() {
+            return self.scalar_rows(select, true);
+        }
         if !global_aggregate(&select)? {
-            return self.nonaggregate(select);
+            return self.scalar_rows(select, false);
         }
         let correlation = correlation::extract(&mut select, false)?;
         self.validation.push(query(&select)?);
@@ -117,17 +120,18 @@ pub(super) fn global_aggregate(select: &pg::SelectStmt) -> Result<bool> {
 }
 
 impl Rewrite<'_> {
-    fn nonaggregate(&mut self, mut select: pg::SelectStmt) -> Result<Scalar> {
-        ensure!(
-            select.group_clause.is_empty() && select.having_clause.is_none(),
-            "nonaggregate scalar subquery does not support GROUP BY/HAVING"
-        );
+    fn scalar_rows(&mut self, mut select: pg::SelectStmt, grouped: bool) -> Result<Scalar> {
         let correlation = correlation::extract(&mut select, false)?;
-        super::scalar_input::validate(&select, super::scalar_input::Input::Scalar)?;
+        let ordered = if grouped {
+            validate_grouped_scalar(&select, &correlation)?;
+            false
+        } else {
+            super::scalar_input::validate(&select, super::scalar_input::Input::Scalar)?;
+            !correlation.pairs.is_empty() && correlated_cutoff(&select, &correlation)?
+        };
         let alias = self.alias()?;
         let mut labels = vec![ast::VALUE.into()];
         let mut conditions = Vec::new();
-        let ordered = !correlation.pairs.is_empty() && correlated_cutoff(&select, &correlation)?;
         for (index, (outer, inner)) in correlation.pairs.into_iter().enumerate() {
             let label = format!("\0key_{index}");
             select.target_list.push(ast::target(inner, &label));
@@ -158,6 +162,50 @@ impl Rewrite<'_> {
             present: ast::null(),
         })
     }
+}
+
+fn validate_grouped_scalar(
+    select: &pg::SelectStmt,
+    correlation: &correlation::Correlation,
+) -> Result<()> {
+    use super::super::expressions::column;
+    ensure!(
+        !correlation.pairs.is_empty()
+            && select.distinct_clause.is_empty()
+            && !super::membership_ordered(select)
+            && !select.group_distinct,
+        "grouped scalar requires equality correlation without DISTINCT, ORDER BY or cutoff"
+    );
+    super::validate_keyed_grouping(select, correlation)?;
+    ensure!(
+        select
+            .target_list
+            .iter()
+            .chain(select.having_clause.iter().map(Box::as_ref))
+            .all(count_only),
+        "grouped scalar projection and HAVING support only COUNT aggregates"
+    );
+    let inner_keys =
+        correlation.pairs.iter().map(|(_, inner)| column(inner)).collect::<Result<Vec<_>>>()?;
+    let groups = select.group_clause.iter().map(column).collect::<Result<Vec<_>>>()?;
+    ensure!(
+        groups.iter().all(|group| inner_keys.iter().any(|key| key.0.last() == group.0.last()))
+            && inner_keys
+                .iter()
+                .all(|key| groups.iter().any(|group| key.0.last() == group.0.last())),
+        "grouped scalar GROUP BY must match the inner correlation columns"
+    );
+    Ok(())
+}
+
+fn count_only(value: &Node) -> bool {
+    use super::super::expressions::{builtin_name, names};
+    if let Some(NodeEnum::FuncCall(call)) = &value.node
+        && !names(&call.funcname).is_ok_and(|name| builtin_name(&name.0) == Some("count"))
+    {
+        return false;
+    }
+    correlation::children(value).into_iter().all(count_only)
 }
 
 fn correlated_cutoff(
