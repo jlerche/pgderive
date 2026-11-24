@@ -25,10 +25,17 @@ Outer references must occur in top-level AND equality terms connecting side-loca
 operands. Computed/composite keys use the shared join binder; at most eight
 correlation pairs are admitted. Other RHS filters remain local. Outer references
 in aggregate arguments/HAVING, inequality or OR correlation, deeper outer scopes,
-explicit grouped scalar queries and nested lifted subqueries remain unsupported.
+and nested lifted subqueries remain unsupported in this path.
 Correlated ordering/LIMIT is bounded to supported suppressed-global-result cases;
 LIMIT 0 and positive OFFSET produce scalar NULL. Inner aliases retain normal
 lexical shadowing, and unqualified inner names are local; qualify outer references.
+
+An explicitly grouped scalar query can group by exactly the inner columns of
+indexable equality correlations to one native table. This path supports COUNT
+and bounded HAVING predicates over COUNT, with no DISTINCT at query level,
+ORDER BY, or cutoff. No matching group, including a group removed by HAVING,
+produces scalar NULL. An existing group with COUNT equal to zero returns zero.
+The live report checks these distinctions through changes and cold restart.
 
 ## Nonaggregate scalar cardinality
 
