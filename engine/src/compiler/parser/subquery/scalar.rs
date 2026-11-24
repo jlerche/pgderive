@@ -165,25 +165,32 @@ fn correlated_cutoff(
     correlation: &correlation::Correlation,
 ) -> Result<bool> {
     ensure!(
-        select.distinct_clause.is_empty()
-            && correlation.pairs.iter().all(|(outer, inner)| {
-                super::scalar_input::column(outer) && super::scalar_input::column(inner)
-            }),
-        "correlated nonaggregate scalar subquery requires column equalities without DISTINCT"
+        correlation.pairs.iter().all(|(outer, inner)| {
+            super::scalar_input::column(outer) && super::scalar_input::column(inner)
+        }),
+        "correlated nonaggregate scalar subquery requires column equalities"
     );
     if select.sort_clause.is_empty()
         && select.limit_count.is_none()
         && select.limit_offset.is_none()
     {
+        ensure!(
+            select.distinct_clause.is_empty()
+                || matches!(select.distinct_clause.as_slice(), [key] if key.node.is_none()),
+            "correlated scalar DISTINCT ON is unsupported"
+        );
+        // The caller appends the correlation keys to the projection. Ordinary
+        // DISTINCT then deduplicates values within each key before the scalar check.
         return Ok(false);
     }
     let bounds = crate::compiler::parser::ordering::bounds(select)?;
     ensure!(
-        !select.sort_clause.is_empty()
+        select.distinct_clause.is_empty()
+            && !select.sort_clause.is_empty()
             && bounds.limit == Some(1)
             && select.limit_offset.is_none()
             && !bounds.with_ties,
-        "correlated scalar cutoff requires ORDER BY and LIMIT 1 without OFFSET or WITH TIES"
+        "correlated scalar cutoff requires ORDER BY and LIMIT 1 without DISTINCT, OFFSET or WITH TIES"
     );
     for sort in &select.sort_clause {
         let (expression, _, _) = super::super::partition::sort_expression(sort)?;

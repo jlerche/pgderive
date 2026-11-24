@@ -42,8 +42,12 @@ equalities. A correlated ORDER BY with LIMIT 1 selects one occurrence per
 correlation key using the shared partitioned TopK. ORDER BY uses columns and
 must cover a proven occurrence key together with the equality keys. This
 requires a deterministic tie-breaker for a latest-status lookup, even when
-tied rows currently have the same payload. Correlated DISTINCT, OFFSET,
-WITH TIES, and other limit shapes remain deferred. The RHS is maintained
+tied rows currently have the same payload. A plain correlated SELECT DISTINCT
+without ordering or a cutoff deduplicates the value within each correlation
+key before checking scalar cardinality. It uses the existing native DISTINCT
+type and equality limits. NULL participates as one distinct value. DISTINCT ON,
+DISTINCT combined with an ordered cutoff, OFFSET, WITH TIES, and other limit
+shapes remain deferred. The RHS is maintained
 independently, so admission excludes fallible
 row-dependent expressions that would otherwise run without outer demand.
 
@@ -58,6 +62,9 @@ The latest-status report is checked against the original PostgreSQL query
 and an independent source model through null and missing matches, duplicate
 outputs, winner retractions, key changes, simultaneous source mutations,
 and same-slot cold restart.
+The distinct-value lookup also verifies that removing one duplicate preserves
+the scalar value and that a second distinct value blocks publication until the
+source is repaired.
 
 ## Membership and NULLs
 
