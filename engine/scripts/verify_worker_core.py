@@ -7,7 +7,7 @@ import sys
 
 LIVE_COUNTS = {'memtable': 1, 'checkpoint': 1, 'result-table': 2, 'operation-budget': 1,
                'transactions': 7, 'crashes': 5, 'query-lifecycle': 1, 'projection-compiler': 2, 'postgres-support': 1,
-               'quantified-subqueries': 36, 'residual-subqueries': 48, 'grouping-sets': 10, 'string-agg': 3, 'text-ordering': 13, 'bytea-projection': 1, 'bytea-ordering': 2, 'bytea-join': 1, 'jsonb-projection': 2, 'jsonb-extraction': 2, 'text-array-projection': 2, 'text-array-operations': 1, 'nexmark-q14': 2, 'nexmark-calendar': 6, 'nexmark-q21': 3, 'nexmark-q22': 4}
+               'quantified-subqueries': 36, 'residual-subqueries': 48, 'grouping-sets': 10, 'string-agg': 3, 'text-ordering': 13, 'bytea-projection': 1, 'bytea-ordering': 2, 'bytea-join': 1, 'jsonb-projection': 2, 'jsonb-extraction': 2, 'text-array-projection': 2, 'text-array-operations': 1, 'nexmark-q14': 2, 'nexmark-calendar': 6, 'nexmark-q21': 3, 'nexmark-q22': 4, 'query-expression-calendar': 1}
 
 
 def successful(report, fields):
