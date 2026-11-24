@@ -125,12 +125,13 @@ pub(super) fn bind(parsed: SetOperation, contract: &Contract) -> Result<Compiled
     let order = ordering(parsed.order, &ir)?;
     super::ordering::apply(
         Compiled { relational: ir, result_columns: Vec::new() },
-        super::ordering::Clause {
+        &super::ordering::Clause {
             order,
             visible: width,
             distinct: false,
             distinct_on: Vec::new(),
             correlation_keys: Vec::new(),
+            require_unique_cutoff: false,
             bounds: parsed.bounds,
         },
         contract,

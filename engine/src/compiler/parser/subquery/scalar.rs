@@ -127,25 +127,22 @@ impl Rewrite<'_> {
         let alias = self.alias()?;
         let mut labels = vec![ast::VALUE.into()];
         let mut conditions = Vec::new();
-        if !correlation.pairs.is_empty() {
-            ensure!(
-                select.distinct_clause.is_empty()
-                    && select.sort_clause.is_empty()
-                    && select.limit_count.is_none()
-                    && select.limit_offset.is_none()
-                    && correlation.pairs.iter().all(|(outer, inner)| {
-                        super::scalar_input::column(outer) && super::scalar_input::column(inner)
-                    }),
-                "correlated nonaggregate scalar subquery requires column equalities without DISTINCT/ordering/LIMIT"
-            );
-        }
+        let ordered = !correlation.pairs.is_empty() && correlated_cutoff(&select, &correlation)?;
         for (index, (outer, inner)) in correlation.pairs.into_iter().enumerate() {
             let label = format!("\0key_{index}");
             select.target_list.push(ast::target(inner, &label));
             conditions.push(ast::comparison(outer, ast::column(&alias, &label), "="));
             labels.push(label);
         }
-        let right = Parsed::Renamed { inner: Box::new(query(&select)?), labels };
+        let mut inner = query(&select)?;
+        if ordered {
+            let Parsed::Ordered(ordering) = &mut inner else {
+                anyhow::bail!("correlated scalar cutoff requires an ordinary ordered SELECT");
+            };
+            ordering.correlation_keys = (1..labels.len()).collect();
+            ordering.require_unique_cutoff = true;
+        }
+        let right = Parsed::Renamed { inner: Box::new(inner), labels };
         self.tree = Some(Tree::Scalar {
             left: Box::new(self.take_tree()?),
             right: Box::new(right),
@@ -161,6 +158,41 @@ impl Rewrite<'_> {
             present: ast::null(),
         })
     }
+}
+
+fn correlated_cutoff(
+    select: &pg::SelectStmt,
+    correlation: &correlation::Correlation,
+) -> Result<bool> {
+    ensure!(
+        select.distinct_clause.is_empty()
+            && correlation.pairs.iter().all(|(outer, inner)| {
+                super::scalar_input::column(outer) && super::scalar_input::column(inner)
+            }),
+        "correlated nonaggregate scalar subquery requires column equalities without DISTINCT"
+    );
+    if select.sort_clause.is_empty()
+        && select.limit_count.is_none()
+        && select.limit_offset.is_none()
+    {
+        return Ok(false);
+    }
+    let bounds = crate::compiler::parser::ordering::bounds(select)?;
+    ensure!(
+        !select.sort_clause.is_empty()
+            && bounds.limit == Some(1)
+            && select.limit_offset.is_none()
+            && !bounds.with_ties,
+        "correlated scalar cutoff requires ORDER BY and LIMIT 1 without OFFSET or WITH TIES"
+    );
+    for sort in &select.sort_clause {
+        let (expression, _, _) = super::super::partition::sort_expression(sort)?;
+        ensure!(
+            super::scalar_input::column(expression),
+            "correlated scalar ORDER BY requires columns"
+        );
+    }
+    Ok(true)
 }
 
 // Internal labels are assigned only after ordinary SQL alias/ordinal resolution.

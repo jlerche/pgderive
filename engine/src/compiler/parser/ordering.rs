@@ -10,6 +10,7 @@ pub(in crate::compiler) struct Parsed {
     pub distinct: bool,
     pub distinct_on: Vec<usize>,
     pub correlation_keys: Vec<usize>,
+    pub require_unique_cutoff: bool,
     pub bounds: Bounds,
 }
 pub(in crate::compiler) struct Order {
@@ -63,6 +64,7 @@ pub(super) fn parse(select: &pg::SelectStmt) -> Result<Option<Parsed>> {
         distinct: !plain.distinct_clause.is_empty(),
         distinct_on: keys,
         correlation_keys: Vec::new(),
+        require_unique_cutoff: false,
         order,
         bounds,
     }))

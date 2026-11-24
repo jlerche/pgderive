@@ -100,20 +100,24 @@ fn bind_utc_timezone(
     resolve: &impl Fn(&Name) -> Result<ColumnRef>,
     depth: usize,
 ) -> Result<Typed> {
-    let [zone, instant] = function.args.as_slice() else {
-        anyhow::bail!("timezone requires a zone and a timestamptz input");
+    let [zone, timestamp] = function.args.as_slice() else {
+        anyhow::bail!("timezone requires a zone and a timestamp input");
     };
     let zone = super::bind(zone, resolve, depth + 1)?;
     ensure!(
         matches!(&zone.value, Value::Text(name) if name.eq_ignore_ascii_case("UTC")),
         "timezone requires a literal UTC zone"
     );
-    let instant = super::bind(instant, resolve, depth + 1)?;
-    ensure!(instant.oid == 1184, "UTC timezone conversion requires timestamptz");
+    let timestamp = super::bind(timestamp, resolve, depth + 1)?;
+    let oid = match timestamp.oid {
+        1114 => 1184,
+        1184 => 1114,
+        _ => anyhow::bail!("UTC timezone conversion requires timestamp or timestamptz"),
+    };
     Ok(Typed {
-        oid: 1114,
+        oid,
         // The worker's UTC cast shares the same range checks and preserves infinities.
-        value: Value::Cast { input: Box::new(instant), typmod: None },
+        value: Value::Cast { input: Box::new(timestamp), typmod: None },
     })
 }
 
