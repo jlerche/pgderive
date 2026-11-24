@@ -21,7 +21,7 @@ pub(in crate::compiler) enum Tree {
         checked: bool,
         condition: Option<Box<Node>>,
     },
-    LateralTopOne {
+    LateralTop {
         left: Table,
         right: Box<super::Parsed>,
         alias: String,

@@ -103,7 +103,7 @@ impl Builder<'_> {
                 }
                 self.scalar(left, right, (alias, checked, condition.as_deref()))
             }
-            Tree::LateralTopOne { left, right, alias, condition } => {
+            Tree::LateralTop { left, right, alias, condition } => {
                 let left = self.source(left)?;
                 let start = self.nodes.len();
                 let right = self.derived(right, alias)?;

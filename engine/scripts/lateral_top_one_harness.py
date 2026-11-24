@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Qualify multi-column latest-row LEFT JOIN LATERAL through CDC and restart."""
+"""Qualify multi-column latest rows per key through CDC and restart."""
 from collections import Counter
 import json
 
 from native_mv_oracle import binary_difference, expected
 from sql_compiler_harness import SqlFixture
-from worker_harness import History, harness_arguments
+from worker_case_shard import select_cases
+from worker_harness import History, run_modes
+
+MODES = ('one', 'two')
 
 
 class LatestStatus(SqlFixture):
-    def __init__(self, output):
+    def __init__(self, output, mode):
         super().__init__(output, False, index='lateral_latest_status')
         self.orders, self.statuses = self.name + '.auction', self.name + '.bid'
+        self.limit = 1 if mode == 'one' else 2
         self.sql(f"""ALTER TABLE {self.statuses} ADD COLUMN status text COLLATE "C",
                 ADD COLUMN seen timestamp(3), ADD COLUMN eligible boolean;
             DELETE FROM {self.orders}; DELETE FROM {self.statuses};
@@ -24,12 +28,15 @@ class LatestStatus(SqlFixture):
                 (4,NULL,40,'unmatched','2024-01-03',true),
                 (5,1,50,'ineligible','2024-01-03',false),
                 (6,3,NULL,NULL,'2024-01-04',true)""")
+        if self.limit == 2:
+            self.sql(f"""INSERT INTO {self.statuses}(id,auction,price,status,seen,eligible)
+                VALUES(8,1,20,'shipped','2024-01-01 02:00:00.123',true)""")
         self.query = f"""SELECT a.category AS customer, p.status, p.seen, p.amount
             FROM {self.orders} a
             LEFT JOIN LATERAL (
                 SELECT s.status, s.seen, s.price AS amount FROM {self.statuses} s
                 WHERE s.auction=a.group_id AND s.eligible=true
-                ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT 1
+                ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT {self.limit}
             ) p ON true"""
 
     def verify(self):
@@ -48,20 +55,26 @@ class LatestStatus(SqlFixture):
             key = order['group_id']
             candidates = [s for s in statuses
                           if key is not None and s['auction'] == key and s['eligible'] is True]
-            winner = max(candidates, key=lambda s: (s['seen'] is not None, s['seen'], s['id']),
-                         default=None)
-            values = (winner['status'], winner['seen'], winner['price']) if winner else (None,) * 3
-            bag[(order['category'], *values)] += 1
+            winners = sorted(candidates, key=lambda s: (s['seen'] is not None, s['seen'], s['id']),
+                             reverse=True)[:self.limit]
+            if not winners:
+                bag[order['category'], None, None, None] += 1
+            for winner in winners:
+                bag[order['category'], winner['status'], winner['seen'], winner['price']] += 1
         self.verify_memory(bag)
 
 
-def qualify(output, command):
-    fixture = LatestStatus(output)
+def qualify(output, command, mode):
+    fixture = LatestStatus(output, mode)
     a, b = fixture.orders, fixture.statuses
     with fixture.managed():
         fixture.rejected(command, 'ambiguous-cutoff', fixture.query.replace(', s.id DESC', ''))
         error = (output / 'ambiguous-cutoff' / 'stderr.log').read_text()
         assert 'correlated row cutoff requires ORDER BY' in error, error
+        if mode == 'two':
+            fixture.rejected(command, 'excessive-cutoff', fixture.query.replace('LIMIT 2', 'LIMIT 1025'))
+            error = (output / 'excessive-cutoff' / 'stderr.log').read_text()
+            assert 'LIMIT 1..=1024' in error, error
         fixture.run_history(command, History(
             changes=[
                 f'DELETE FROM {b} WHERE id=2',
@@ -72,15 +85,15 @@ def qualify(output, command):
                 f"UPDATE {b} SET seen='2024-01-05',status='packed' WHERE id=3; "
                 f"UPDATE {a} SET group_id=1 WHERE id=3",
             ],
-            final=f'DELETE FROM {b} WHERE id IN (3,5); UPDATE {a} SET category=\'moved\' WHERE id=2',
+            final=f'DELETE FROM {b} WHERE id IN (3,5,8); UPDATE {a} SET category=\'moved\' WHERE id=2',
             normalized=fixture.query.replace('SELECT', 'select'),
             rejected=[],
         ))
         (output / 'result.json').write_text(json.dumps({
             'native_binary_and_metadata': True, 'independent_oracle': True,
-            'cold_restart': True, 'ambiguous_order_rejected': True,
+            'cold_restart': True, 'ambiguous_order_rejected': True, 'limit': fixture.limit,
         }) + '\n')
 
 
 if __name__ == '__main__':
-    qualify(*harness_arguments())
+    run_modes(select_cases(MODES), qualify)

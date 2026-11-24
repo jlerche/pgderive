@@ -39,10 +39,7 @@ fn lower(
     let alias = rhs.alias.as_ref().context("lateral cutoff requires an alias")?;
     ensure!(alias.colnames.is_empty(), "lateral cutoff column alias list unsupported");
     scalar_input::validate(&inner, scalar_input::Input::Scalar)?;
-    ensure!(
-        super::scalar::correlated_cutoff(&inner, &correlation)? && inner.distinct_clause.is_empty(),
-        "lateral cutoff requires ORDER BY and LIMIT 1 without DISTINCT"
-    );
+    validate_cutoff(&inner, &correlation)?;
     let start = inner.target_list.len();
     ensure!(start > 0, "lateral cutoff requires explicit projected columns");
     let mut equalities = Vec::new();
@@ -57,10 +54,24 @@ fn lower(
     };
     ordered.correlation_keys = (start..end).collect();
     ordered.require_unique_cutoff = true;
-    Ok(Tree::LateralTopOne {
+    Ok(Tree::LateralTop {
         left: table(optional(join.larg.as_deref())?)?,
         right: Box::new(Parsed::Ordered(ordered)),
         alias: alias.aliasname.clone(),
         condition: ast::logical(equalities, true).context("missing lateral correlation key")?,
     })
+}
+
+fn validate_cutoff(inner: &pg::SelectStmt, correlation: &correlation::Correlation) -> Result<()> {
+    super::scalar::validate_column_equalities(correlation)?;
+    let bounds = super::super::ordering::bounds(inner)?;
+    ensure!(
+        !inner.sort_clause.is_empty()
+            && matches!(bounds.limit, Some(1..=1024))
+            && inner.distinct_clause.is_empty()
+            && inner.limit_offset.is_none()
+            && !bounds.with_ties,
+        "lateral cutoff requires ORDER BY and LIMIT 1..=1024 without DISTINCT, OFFSET or WITH TIES"
+    );
+    super::scalar::validate_order_columns(inner)
 }
