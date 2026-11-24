@@ -38,8 +38,13 @@ raise a cardinality error, including identical values with weight greater than
 one. The initial slice supports column and literal projections, simple local
 predicates, constant VALUES, and supported set operations over these inputs.
 Equality-correlated RHS queries use a native table and indexable column
-equalities. Correlated DISTINCT, ordering, and LIMIT/OFFSET are outside this
-slice. The RHS is maintained independently, so admission excludes fallible
+equalities. A correlated ORDER BY with LIMIT 1 selects one occurrence per
+correlation key using the shared partitioned TopK. ORDER BY uses columns and
+must cover a proven occurrence key together with the equality keys. This
+requires a deterministic tie-breaker for a latest-status lookup, even when
+tied rows currently have the same payload. Correlated DISTINCT, OFFSET,
+WITH TIES, and other limit shapes remain deferred. The RHS is maintained
+independently, so admission excludes fallible
 row-dependent expressions that would otherwise run without outer demand.
 
 The keyed join maintains the RHS cardinality independently for each matching
@@ -48,6 +53,11 @@ marker at the expression's evaluation site. An unused key can have multiple
 rows without failing the query, and NULL correlation keys have no match.
 Failed evaluations leave the result and progress at the last successful epoch.
 The worker can publish again after a source change repairs the cardinality.
+
+The latest-status report is checked against the original PostgreSQL query
+and an independent source model through null and missing matches, duplicate
+outputs, winner retractions, key changes, simultaneous source mutations,
+and same-slot cold restart.
 
 ## Membership and NULLs
 

@@ -1388,7 +1388,8 @@
         "scripts/native_cross_harness.py",
         "scripts/sql_composition_harness.py",
         "scripts/set_operation_harness.py",
-        "scripts/subquery_harness.py"
+        "scripts/subquery_harness.py",
+        "scripts/correlated_top_one_harness.py"
       ]
     },
     {

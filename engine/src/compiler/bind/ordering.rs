@@ -15,12 +15,13 @@ pub(super) fn bind(parsed: Parsed, contract: &Contract) -> Result<Compiled> {
     let compiled = super::bind(*parsed.inner, contract)?;
     apply(
         compiled,
-        Clause {
+        &Clause {
             order: parsed.order,
             visible: parsed.visible,
             distinct: parsed.distinct,
             distinct_on: parsed.distinct_on,
             correlation_keys: parsed.correlation_keys,
+            require_unique_cutoff: parsed.require_unique_cutoff,
             bounds: parsed.bounds,
         },
         contract,
@@ -32,17 +33,18 @@ pub(super) struct Clause {
     pub(super) distinct: bool,
     pub(super) distinct_on: Vec<usize>,
     pub(super) correlation_keys: Vec<usize>,
+    pub(super) require_unique_cutoff: bool,
     pub(super) bounds: Bounds,
 }
 pub(super) fn apply(
     mut compiled: Compiled,
-    parsed: Clause,
+    parsed: &Clause,
     contract: &Contract,
 ) -> Result<Compiled> {
     let ir = &mut compiled.relational;
     let facts = crate::compiler::properties::occurrence(ir, contract)?;
     let mut order = Vec::new();
-    for value in parsed.order {
+    for value in &parsed.order {
         ensure!(
             !parsed.distinct || value.collation.is_none(),
             "DISTINCT ORDER BY COLLATE requires a selected collated expression, which is unsupported"
@@ -86,7 +88,7 @@ pub(super) fn apply(
         distinct_on(ir, &parsed.distinct_on, &order, &identity)?;
     }
     ir.output.columns.truncate(parsed.visible);
-    let keys = selection_keys(ir, &parsed.correlation_keys, &order, &facts, &parsed.bounds)?;
+    let keys = selection_keys(ir, parsed, &order, &facts)?;
     let sorted = order.iter().map(|value| value.column.clone()).collect();
     let empty = crate::compiler::properties::occurrence(ir, contract)?.maximum_rows() == Some(0);
     if parsed.bounds.limit == Some(0) || empty {
@@ -106,11 +108,11 @@ pub(super) fn apply(
 }
 fn selection_keys(
     ir: &crate::compiler::relational::Relational,
-    keys: &[usize],
+    clause: &Clause,
     order: &[Order],
     facts: &crate::compiler::properties::Properties,
-    bounds: &Bounds,
 ) -> Result<Option<Vec<crate::compiler::ColumnRef>>> {
+    let keys = &clause.correlation_keys;
     if keys.is_empty() {
         return Ok(None);
     }
@@ -126,6 +128,7 @@ fn selection_keys(
                 .clone())
         })
         .collect::<Result<Vec<_>>>()?;
+    let bounds = &clause.bounds;
     if bounds.limit != Some(0)
         && (bounds.offset != 0 || bounds.limit.is_some() && !bounds.with_ties)
     {
@@ -136,7 +139,8 @@ fn selection_keys(
             .collect::<Vec<_>>();
         ensure!(
             facts.proves_key(&names)
-                || ir.output.columns.iter().all(|entry| names.contains(&entry.column.name)),
+                || (!clause.require_unique_cutoff
+                    && ir.output.columns.iter().all(|entry| names.contains(&entry.column.name))),
             "correlated row cutoff requires ORDER BY that determines the selected values"
         );
     }
