@@ -786,6 +786,22 @@ rescan the frame for each output row. The owned PostgreSQL harness compares
 results with both PostgreSQL and an independent frame oracle through updates,
 deletes and cold restart.
 
+## Equality-correlated lateral top one
+
+A native left source can use LEFT JOIN LATERAL with ON true to project several
+columns from one winning row of a native right source. The right SELECT uses
+indexable column equality correlations, optional bounded local predicates,
+column ordering, and LIMIT 1. The equality keys and ordering columns together
+must prove a unique occurrence. A missing match yields one NULL-extended row
+for each left occurrence.
+
+The compiler uses partitioned TopK before the ordinary indexed left join.
+Inner-only predicates run before selection. Outer predicates consume the joined
+result. Hidden correlation columns are unavailable to SQL consumers. The slice
+excludes OFFSET, WITH TIES, DISTINCT, grouped right queries, and nontrivial ON
+conditions. The live latest-status report checks PostgreSQL metadata and exact
+binary output, duplicate left rows, winner changes, and cold restart.
+
 ## Native left predecessor lookup
 
 The frontend accepts this PostgreSQL shape, with native column projections and

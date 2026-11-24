@@ -1391,7 +1391,8 @@
         "scripts/subquery_harness.py",
         "scripts/correlated_top_one_harness.py",
         "scripts/scalar_cardinality_harness.py",
-        "scripts/correlated_grouped_scalar_harness.py"
+        "scripts/correlated_grouped_scalar_harness.py",
+        "scripts/lateral_top_one_harness.py"
       ]
     },
     {

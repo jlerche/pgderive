@@ -208,7 +208,7 @@ fn count_only(value: &Node) -> bool {
     correlation::children(value).into_iter().all(count_only)
 }
 
-fn correlated_cutoff(
+pub(super) fn correlated_cutoff(
     select: &pg::SelectStmt,
     correlation: &correlation::Correlation,
 ) -> Result<bool> {

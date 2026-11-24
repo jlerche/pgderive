@@ -72,7 +72,6 @@ pub(in crate::compiler) enum RangeBound {
 }
 
 pub(super) fn parse(select: &pg::SelectStmt, visible: usize) -> Result<Parsed> {
-    ensure!((1..=64).contains(&select.target_list.len()), "partition output count unsupported");
     let (source, expansion) = if select.from_clause.is_empty() {
         (Source::Unit, None)
     } else {
@@ -90,6 +89,16 @@ pub(super) fn parse(select: &pg::SelectStmt, visible: usize) -> Result<Parsed> {
             (Source::Native(table), expansion)
         }
     };
+    parse_from(select, visible, source, expansion)
+}
+
+pub(super) fn parse_from(
+    select: &pg::SelectStmt,
+    visible: usize,
+    source: Source,
+    expansion: Option<super::expansion::Series>,
+) -> Result<Parsed> {
+    ensure!((1..=64).contains(&select.target_list.len()), "partition output count unsupported");
     let windows = windows::Definitions::new(&select.window_clause)?;
     let targets = targets_with_windows(select, &windows)?;
     windows.require_used()?;

@@ -1,6 +1,7 @@
 //! Lift bounded scalar/IN subqueries into the ordinary relational source tree.
 mod ast;
 pub(super) mod correlation;
+pub(super) mod lateral;
 mod nested_domain;
 mod nested_exists;
 mod parameter_groups;

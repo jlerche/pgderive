@@ -53,16 +53,23 @@ fn validate_join(
     subquery: &pg::RangeSubselect,
 ) -> Result<()> {
     ensure!(
+        select.group_clause.is_empty()
+            && select.having_clause.is_none()
+            && select.window_clause.is_empty()
+            && subquery.lateral,
+        "lookup requires LEFT JOIN LATERAL without grouping/join modifiers"
+    );
+    validate_on_true(join)
+}
+
+pub(in crate::compiler::parser) fn validate_on_true(join: &pg::JoinExpr) -> Result<()> {
+    ensure!(
         join.jointype == i32::from(pg::JoinType::JoinLeft)
             && !join.is_natural
             && join.using_clause.is_empty()
             && join.join_using_alias.is_none()
             && join.alias.is_none()
-            && join.rtindex == 0
-            && select.group_clause.is_empty()
-            && select.having_clause.is_none()
-            && select.window_clause.is_empty()
-            && subquery.lateral,
+            && join.rtindex == 0,
         "lookup requires LEFT JOIN LATERAL without grouping/join modifiers"
     );
     ensure!(
