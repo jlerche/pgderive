@@ -67,11 +67,12 @@ fn validate_cutoff(inner: &pg::SelectStmt, correlation: &correlation::Correlatio
     let bounds = super::super::ordering::bounds(inner)?;
     ensure!(
         !inner.sort_clause.is_empty()
-            && matches!(bounds.limit, Some(1..=1024))
+            && bounds.limit.is_some_and(|limit| {
+                limit > 0 && limit.checked_add(bounds.offset).is_some_and(|end| end <= 1024)
+            })
             && inner.distinct_clause.is_empty()
-            && inner.limit_offset.is_none()
             && !bounds.with_ties,
-        "lateral cutoff requires ORDER BY and LIMIT 1..=1024 without DISTINCT, OFFSET or WITH TIES"
+        "lateral cutoff requires ORDER BY, positive LIMIT and LIMIT + OFFSET <= 1024 without DISTINCT or WITH TIES"
     );
     super::scalar::validate_order_columns(inner)
 }

@@ -8,7 +8,7 @@ from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
 from worker_harness import History, run_modes
 
-MODES = ('one', 'two')
+MODES = ('one', 'two', 'page')
 
 
 class LatestStatus(SqlFixture):
@@ -16,6 +16,7 @@ class LatestStatus(SqlFixture):
         super().__init__(output, False, index='lateral_latest_status')
         self.orders, self.statuses = self.name + '.auction', self.name + '.bid'
         self.limit = 1 if mode == 'one' else 2
+        self.offset = 1 if mode == 'page' else 0
         self.sql(f"""ALTER TABLE {self.statuses} ADD COLUMN status text COLLATE "C",
                 ADD COLUMN seen timestamp(3), ADD COLUMN eligible boolean;
             DELETE FROM {self.orders}; DELETE FROM {self.statuses};
@@ -31,12 +32,13 @@ class LatestStatus(SqlFixture):
         if self.limit == 2:
             self.sql(f"""INSERT INTO {self.statuses}(id,auction,price,status,seen,eligible)
                 VALUES(8,1,20,'shipped','2024-01-01 02:00:00.123',true)""")
+        offset_clause = f' OFFSET {self.offset}' if self.offset else ''
         self.query = f"""SELECT a.category AS customer, p.status, p.seen, p.amount
             FROM {self.orders} a
             LEFT JOIN LATERAL (
                 SELECT s.status, s.seen, s.price AS amount FROM {self.statuses} s
                 WHERE s.auction=a.group_id AND s.eligible=true
-                ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT {self.limit}
+                ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT {self.limit}{offset_clause}
             ) p ON true"""
 
     def verify(self):
@@ -56,7 +58,7 @@ class LatestStatus(SqlFixture):
             candidates = [s for s in statuses
                           if key is not None and s['auction'] == key and s['eligible'] is True]
             winners = sorted(candidates, key=lambda s: (s['seen'] is not None, s['seen'], s['id']),
-                             reverse=True)[:self.limit]
+                             reverse=True)[self.offset:self.offset + self.limit]
             if not winners:
                 bag[order['category'], None, None, None] += 1
             for winner in winners:
@@ -74,7 +76,11 @@ def qualify(output, command, mode):
         if mode == 'two':
             fixture.rejected(command, 'excessive-cutoff', fixture.query.replace('LIMIT 2', 'LIMIT 1025'))
             error = (output / 'excessive-cutoff' / 'stderr.log').read_text()
-            assert 'LIMIT 1..=1024' in error, error
+            assert 'LIMIT + OFFSET <= 1024' in error, error
+        if mode == 'page':
+            fixture.rejected(command, 'excessive-page', fixture.query.replace('OFFSET 1', 'OFFSET 1023'))
+            error = (output / 'excessive-page' / 'stderr.log').read_text()
+            assert 'LIMIT + OFFSET <= 1024' in error, error
         fixture.run_history(command, History(
             changes=[
                 f'DELETE FROM {b} WHERE id=2',
@@ -91,7 +97,8 @@ def qualify(output, command, mode):
         ))
         (output / 'result.json').write_text(json.dumps({
             'native_binary_and_metadata': True, 'independent_oracle': True,
-            'cold_restart': True, 'ambiguous_order_rejected': True, 'limit': fixture.limit,
+            'cold_restart': True, 'ambiguous_order_rejected': True,
+            'limit': fixture.limit, 'offset': fixture.offset,
         }) + '\n')
 
 

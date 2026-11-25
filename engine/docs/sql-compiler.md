@@ -786,21 +786,26 @@ rescan the frame for each output row. The owned PostgreSQL harness compares
 results with both PostgreSQL and an independent frame oracle through updates,
 deletes and cold restart.
 
-## Equality-correlated lateral top N
+## Equality-correlated lateral top N and pagination
 
 A native left source can use LEFT JOIN LATERAL with ON true to project several
 columns from each of the first N rows of a native right source. The right SELECT uses
 indexable column equality correlations, optional bounded local predicates,
-column ordering, and a literal LIMIT from 1 to 1,024. The equality keys and ordering columns together
-must prove a unique occurrence. A missing match yields one NULL-extended row
-for each left occurrence. Fewer than N matches return just the matches.
+column ordering, and a positive literal LIMIT with an optional nonnegative
+literal OFFSET, with OFFSET NULL treated as zero. LIMIT plus OFFSET is capped
+at 1,024 per key. The equality
+keys and ordering columns together must prove a unique occurrence. The first
+OFFSET matches are skipped within each key before the page is selected. An
+empty page yields one NULL-extended row per left occurrence, including when
+the key has matches but the offset skips them all.
 Identical visible payloads from different matches retain their multiplicity.
 
 The compiler uses partitioned TopK before the ordinary indexed left join.
 Inner-only predicates run before selection. Outer predicates consume the joined
 result. Hidden correlation columns are unavailable to SQL consumers. The slice
-excludes OFFSET, WITH TIES, DISTINCT, grouped right queries, and nontrivial ON
-conditions. The live latest-status reports check limits one and two, including
+excludes WITH TIES, DISTINCT, grouped right queries, and nontrivial ON
+conditions. The live latest-status reports check limits one and two and a
+two-row page with offset one, including
 PostgreSQL metadata and exact binary output, duplicate left and right outputs,
 cutoff changes, and cold restart.
 
