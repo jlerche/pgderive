@@ -8,6 +8,7 @@ import { request } from "./request.js";
 import { AuthPage } from "./auth.jsx";
 import { NewOrganization } from "./organizations.jsx";
 import { Connections, NewConnection, ConnectionDetail } from "./connections.jsx";
+import { ConnectionEdit } from "./connection-edit.jsx";
 import { QueryEdit } from "./query-edit.jsx";
 import { Queries } from "./query-list.jsx";
 import { NewQuery, QueryDetail } from "./queries.jsx";
@@ -71,6 +72,8 @@ function App() {
         }>
           <Route index element={<Navigate to="queries" replace />} />
           <Route path="connections" element={<Connections />} />
+          <Route path="connections/:connectionId/edit" element={<ConnectionEdit />} />
+          <Route path="connections/:connectionId/delete" element={<ConnectionEdit deleting />} />
           <Route path="connections/:connectionId" element={<ConnectionDetail />} />
           <Route path="connections/new" element={<NewConnection />} />
           <Route path="queries" element={<Queries />} />

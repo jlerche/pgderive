@@ -27,7 +27,7 @@ pub const SCHEMA: &str = "
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS desired_state text NOT NULL DEFAULT 'running' CHECK(desired_state IN ('running','paused'));
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 1 CHECK(generation>0);
     ALTER TABLE maintained_queries DROP CONSTRAINT IF EXISTS maintained_queries_state_check;
-    ALTER TABLE maintained_queries ADD CONSTRAINT maintained_queries_state_check CHECK(state IN ('provisioning','running','failed','pausing','paused','rebuilding','deleting'));
+    ALTER TABLE maintained_queries ADD CONSTRAINT maintained_queries_state_check CHECK(state IN ('provisioning','running','failed','pausing','paused','rebuilding','deleting','restarting'));
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operation text NOT NULL DEFAULT 'run' CHECK(operation IN ('run','rebuild','delete'));
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS pending_definition jsonb;
     CREATE INDEX IF NOT EXISTS maintained_queries_organization ON maintained_queries(organization_id, id);";
@@ -142,10 +142,32 @@ pub async fn create(
             "Enter a query name, publication, and SQL within the form limits.",
         ));
     }
-    let row = state
-        .database
+    let mut database = crate::execution::connect(&state.database_url)
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not open metadata connection.",
+            )
+        })?;
+    let transaction = database.transaction().await.map_err(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not start query creation.",
+        )
+    })?;
+    transaction
+        .batch_execute("SET LOCAL lock_timeout='2s'")
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not configure query creation.",
+            )
+        })?;
+    let row = transaction
         .query_opt(
-            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2",
+            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2 FOR SHARE",
             &[&org, &input.connection_id],
         )
         .await
@@ -177,9 +199,15 @@ pub async fn create(
             ));
         }
     }
-    let row = state.database.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.dsn FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_dsn",
+    let row = transaction.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.dsn FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_dsn",
         &[&org,&input.connection_id,&name,&input.sql,&input.publication,&user]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not create query."))?;
+    transaction.commit().await.map_err(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Query creation could not be confirmed. Refresh before retrying.",
+        )
+    })?;
     Ok((StatusCode::ACCEPTED, Json(query(&row))))
 }
 

@@ -40,6 +40,13 @@ This tracks the supplied November 25 review. Work continues on
 - Delete drains maintenance and uses engine-owned removal; source tables survive.
   Cleanup failures preserve the operation and support retry.
 
+- Restart explicitly drains the worker and resumes existing durable progress,
+  preserving committed results and the source slot rather than rebuilding.
+- Connection edit supports renaming in use and automatic validation of a replacement
+  URL when unused. Stored credentials never return to the form. Connection deletion
+  is blocked until assigned queries (including paused/failed ones) are removed.
+  In-use credential rotation remains a follow-up with TLS/secret management.
+
 ## Partial
 
 - Operational freshness: real observations expire, but physical WAL distance is
@@ -59,14 +66,13 @@ This tracks the supplied November 25 review. Work continues on
 
 ## Remaining functional slices
 
-1. Explicit restart; connection edit/delete with safe handling of assigned queries.
-2. Connection field-based entry and DSN paste toggle, verified TLS throughout
+1. Connection field-based entry and DSN paste toggle, verified TLS throughout
    API/preflight/worker/result paths, and secret storage suitable for deployment.
-3. Publication source-table discovery and context-specific setup SQL guidance.
-4. Readable organization slugs, settings, member/invitation management and API keys.
-5. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
+2. Publication source-table discovery and context-specific setup SQL guidance.
+3. Readable organization slugs, settings, member/invitation management and API keys.
+4. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
    value proposition and actual terms/privacy destinations.
-6. Result export/change feedback, cached list row counts, and additional
+5. Result export/change feedback, cached list row counts, and additional
    operational telemetry above.
 
 ## Deliberate product decisions

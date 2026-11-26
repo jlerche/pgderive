@@ -69,11 +69,42 @@ def check_connections(owner, outsider, path, suffix, owner_headers):
     request(owner, own, status=422, body={**item, "dsn": fixture.replace("local_fixture", "wrong")})
     assert [row["id"] for row in request(owner, own)] == [saved["id"]], "Failed onboarding must not save a connection"
 
+    check_connection_edits(owner, outsider, own, other, fixture, owner_headers)
     partial = check_partial_metadata(owner, own)
     check_queries(owner, outsider, path, other, owner_headers)
     eventually(lambda: request(owner, f"{own}/{partial['id']}")["diagnostics"], "metadata recovery")
     request(outsider, own, status=403, headers=owner_headers)
     assert all(row["id"] != saved["id"] for row in request(outsider, other))
+
+
+def check_connection_edits(owner, outsider, own, other, fixture, owner_headers):
+    connection = request(owner,own,status=201,body={"name":"Connection edit fixture","dsn":fixture})
+    detail = f"{own}/{connection['id']}"
+    edit = {"name":"Renamed fixture","revision":connection["revision"]}
+    request(browser(),detail,status=401,body=edit)
+    request(outsider,detail,status=403,body=edit,headers=owner_headers)
+    request(outsider,f"{other}/{connection['id']}",status=404,body=edit)
+    request(owner,detail,status=403,body=edit,headers={"Origin":"https://example.com"})
+    request(owner,detail,status=400,body={**edit,"name":" "})
+    request(owner,detail,status=400,body={**edit,"dsn":"invalid"})
+    request(owner,detail,status=422,body={**edit,"dsn":fixture.replace("local_fixture","wrong")})
+    assert request(owner,detail)["revision"] == connection["revision"]
+    changed = request(owner,detail,body=edit)
+    assert changed["name"] == edit["name"] and changed["revision"] == connection["revision"]+1,changed
+    assert changed["endpoint"] == connection["endpoint"] and changed["query_count"] == 0
+    request(owner,detail,status=409,body=edit)
+    changed = request(owner,detail,body={"name":"New URL fixture","dsn":fixture+"?application_name=replaced","revision":changed["revision"]})
+    assert changed["status"] == "ready" and "replaced" not in json.dumps(changed),changed
+    remove = {"revision":changed["revision"]}
+    request(browser(),detail+"/delete",status=401,body=remove)
+    request(outsider,f"{other}/{connection['id']}/delete",status=404,body=remove)
+    request(owner,detail+"/delete",status=403,body=remove,headers={"Origin":"https://example.com"})
+    request(owner,detail+"/delete",status=409,body={"revision":connection["revision"]})
+    assert request(owner,detail+"/delete",body=remove) == {"deleted":True}
+    request(owner,detail,status=404)
+    request(owner,detail,status=404,body={"name":"Gone","revision":changed["revision"]})
+    assert all(c["id"] != connection["id"] for c in request(owner,own))
+    print("Verified connection rename, automatic replacement checks, revisions, tenant isolation, and deletion.")
 
 
 def eventually(check, label):
@@ -164,7 +195,15 @@ def check_queries(owner, outsider, path, other, owner_headers):
     assert saved["state"] == "provisioning" and saved["operational"] is None, saved
     assert saved["created_at"] and saved["created_by"] == owner_headers["x-pgderive-user-id"], saved
     assert saved["destination_table"] == f"pgderive_query_{saved['id']}.results", saved
+    connection_detail = f"{path}/connections/{connection['id']}"
+    assigned = request(owner,connection_detail)
+    assert assigned["query_count"] == 1, assigned
+    request(owner,connection_detail+"/delete",status=409,body={"revision":assigned["revision"]})
+    request(owner,connection_detail,status=409,body={"name":"Cannot retarget","dsn":fixture,"revision":assigned["revision"]})
+    renamed = request(owner,connection_detail,body={"name":"Renamed maintained source","revision":assigned["revision"]})
+    assert renamed["query_count"] == 1
     detail = f"{own}/{saved['id']}"
+    assert request(owner,detail)["connection_name"] == renamed["name"]
     results = detail + "/results"
     output = detail + "/output"
     assert request(owner, detail)["id"] == saved["id"]
@@ -228,8 +267,8 @@ def check_queries(owner, outsider, path, other, owner_headers):
     early = request(owner,own,status=202,body={**query,"name":"Paused before bootstrap"})
     request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"pause","generation":early["generation"]})
     eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "paused", "pause during provisioning")
-    request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"resume","generation":early["generation"]})
-    eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "running", "resume provisioning")
+    request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"restart","generation":early["generation"]})
+    eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "running", "restart paused provisioning")
     check_query_rebuild_delete(owner, outsider, own, foreign, query, owner_headers)
     # Source access can pass compilation but lack destination-schema privileges.
     readonly = request(owner, path + "/connections", status=201, body={
@@ -378,6 +417,20 @@ def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers
     request(owner,endpoint,status=409,body={"action":"resume","generation":paused["generation"]})
     eventually(lambda: request(owner,detail)["state"] == "running", "resume from durable progress")
     eventually(lambda: {"product_id":str(product),"total":"230"} in request(owner,results)["rows"], "catch up paused source update")
+    current = request(owner,detail)
+    sample = request(owner,results)
+    slot = current["operational"]["slot_name"]
+    restart = {"action":"restart","generation":current["generation"]}
+    request(outsider,f"{foreign}/{saved['id']}/actions",status=404,body=restart)
+    started = request(owner,endpoint,status=202,body=restart)
+    assert started["state"] == "restarting" and started["generation"] == current["generation"]+1, started
+    request(owner,endpoint,status=409,body=restart)
+    eventually(lambda: request(owner,detail)["state"] == "running", "explicit worker restart")
+    restarted = request(owner,detail)
+    assert restarted["operational"]["slot_name"] == slot, "Restart must preserve the physical slot"
+    assert request(owner,results)["rows"] == sample["rows"], "Restart preserves committed output"
+    assert request(owner,results)["end_lsn"] == sample["end_lsn"], "Idle restart must not bootstrap another snapshot"
+
 
 
 def check_slots(owner, outsider, path, other, connection, query, saved, observed, owner_headers):

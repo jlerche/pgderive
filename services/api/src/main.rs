@@ -1,5 +1,6 @@
 //! Pgderive control plane HTTP API.
 mod connection_diagnostics;
+mod connection_edit;
 mod connection_slots;
 mod connections;
 mod execution;
@@ -30,6 +31,7 @@ struct OrganizationContext {
 struct AppState {
     database: Arc<tokio_postgres::Client>,
     origin: String,
+    database_url: String,
 }
 
 fn organization_user<'a>(
@@ -98,7 +100,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}",
-            get(connections::detail),
+            get(connections::detail).post(connection_edit::update),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/connections/{id}/delete",
+            post(connection_edit::delete),
         )
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}/slots",
@@ -132,7 +138,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/organizations/{organization_id}/queries/{id}/results",
             get(results::get),
         )
-        .with_state(AppState { database, origin });
+        .with_state(AppState {
+            database,
+            origin,
+            database_url: dsn,
+        });
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3001").await?;
     axum::serve(listener, app)
         .with_graceful_shutdown(async {

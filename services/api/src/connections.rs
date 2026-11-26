@@ -22,6 +22,7 @@ const SCHEMA: &str = "
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics jsonb;
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS checked_at timestamptz;
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics_at timestamptz;
+    ALTER TABLE connections ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1 CHECK(revision>0);
     CREATE INDEX IF NOT EXISTS connections_organization ON connections(organization_id, id);";
 
 async fn open(dsn: &str) -> Result<Client, tokio_postgres::Error> {
@@ -48,6 +49,8 @@ pub struct NewConnection {
 pub struct Connection {
     id: i64,
     name: String,
+    revision: i64,
+    query_count: i64,
     status: String,
     endpoint: Value,
     diagnostics: Option<Value>,
@@ -55,14 +58,16 @@ pub struct Connection {
     diagnostics_at: Option<String>,
 }
 
-const SELECT: &str = "SELECT *,CASE WHEN checked_at IS NULL THEN 'checking' WHEN checked_at<clock_timestamp()-interval '90 seconds' THEN 'stale' ELSE status END AS observed_status,
+pub const SELECT: &str = "SELECT *, (SELECT count(*) FROM maintained_queries q WHERE q.connection_id=connections.id AND q.organization_id=connections.organization_id) AS query_count,CASE WHEN checked_at IS NULL THEN 'checking' WHEN checked_at<clock_timestamp()-interval '90 seconds' THEN 'stale' ELSE status END AS observed_status,
     to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text FROM connections WHERE organization_id=$1";
 
-fn connection(row: &Row) -> Connection {
+pub fn connection(row: &Row) -> Connection {
     let dsn: String = row.get("dsn");
     Connection {
         id: row.get("id"),
         name: row.get("name"),
+        revision: row.get("revision"),
+        query_count: row.get("query_count"),
         status: row.get("observed_status"),
         endpoint: endpoint(&dsn),
         diagnostics: row.get("diagnostics"),
@@ -101,7 +106,7 @@ pub fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<(), StatusC
     }
 }
 
-fn valid_dsn(dsn: &str) -> bool {
+pub fn valid_dsn(dsn: &str) -> bool {
     if dsn.len() > 2048 || !dsn.starts_with("postgresql://") {
         return false;
     }
@@ -140,7 +145,7 @@ pub async fn create(
     let row = state
         .database
         .query_one(
-            "INSERT INTO connections (organization_id, name, dsn, status,diagnostics,checked_at,diagnostics_at) VALUES ($1, $2, $3, 'ready',$4,clock_timestamp(),CASE WHEN $4::jsonb IS NOT NULL THEN clock_timestamp() END) RETURNING *,status AS observed_status,to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text",
+            "INSERT INTO connections (organization_id, name, dsn, status,diagnostics,checked_at,diagnostics_at) VALUES ($1, $2, $3, 'ready',$4,clock_timestamp(),CASE WHEN $4::jsonb IS NOT NULL THEN clock_timestamp() END) RETURNING *,0::bigint AS query_count,status AS observed_status,to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text",
             &[&org, &name, &input.dsn,&probe.diagnostics],
         )
         .await
@@ -151,12 +156,13 @@ pub async fn create(
 pub async fn monitor(database: std::sync::Arc<Client>) {
     loop {
         if let Ok(rows) = database
-            .query("SELECT id,dsn FROM connections ORDER BY id", &[])
+            .query("SELECT id,dsn,revision FROM connections ORDER BY id", &[])
             .await
         {
             for row in rows {
                 let id: i64 = row.get(0);
                 let dsn: String = row.get(1);
+                let revision: i64 = row.get(2);
                 let probe = connection_diagnostics::probe(&dsn).await;
                 let status = if probe.reachable {
                     "ready"
@@ -165,8 +171,8 @@ pub async fn monitor(database: std::sync::Arc<Client>) {
                 };
                 if let Err(error) = database
                     .execute(
-                        "UPDATE connections SET status=$2,checked_at=clock_timestamp(),diagnostics=COALESCE($3,diagnostics),diagnostics_at=CASE WHEN $3::jsonb IS NULL THEN diagnostics_at ELSE clock_timestamp() END WHERE id=$1",
-                        &[&id, &status,&probe.diagnostics],
+                        "UPDATE connections SET status=$2,checked_at=clock_timestamp(),diagnostics=COALESCE($3,diagnostics),diagnostics_at=CASE WHEN $3::jsonb IS NULL THEN diagnostics_at ELSE clock_timestamp() END WHERE id=$1 AND revision=$4 AND id IN (SELECT id FROM connections WHERE id=$1 FOR UPDATE SKIP LOCKED)",
+                        &[&id, &status,&probe.diagnostics,&revision],
                     )
                     .await
                 {
