@@ -63,9 +63,8 @@ fn lower(
         super::scalar::validate_column_equalities(&correlation)?;
         ensure!(
             inner.distinct_clause.is_empty()
-                || (!ordered
-                    && matches!(inner.distinct_clause.as_slice(), [key] if key.node.is_none())),
-            "lateral DISTINCT requires a plain unordered SELECT without a cutoff"
+                || matches!(inner.distinct_clause.as_slice(), [key] if key.node.is_none()),
+            "lateral DISTINCT ON is unsupported"
         );
         if ordered {
             validate_cutoff(&inner)?;
@@ -85,6 +84,10 @@ fn lower(
         let Parsed::Ordered(ordered) = &mut right else {
             anyhow::bail!("lateral cutoff requires an ordinary ordered SELECT");
         };
+        ensure!(
+            !ordered.distinct || ordered.order.iter().all(|item| item.index < start),
+            "lateral DISTINCT ORDER BY requires visible output labels"
+        );
         ordered.correlation_keys = (start..end).collect();
         ordered.require_unique_cutoff = true;
     }

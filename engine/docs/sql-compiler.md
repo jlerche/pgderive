@@ -797,7 +797,13 @@ uses plain DISTINCT. In that case, the existing native DISTINCT type and
 equality rules deduplicate projected child values separately for each
 correlation key, including NULLs. Parent occurrences retain their
 multiplicity, and identical child values under different keys remain
-independent. DISTINCT ON and DISTINCT with an ordered cutoff remain excluded.
+independent. DISTINCT ON remains excluded.
+
+A plain DISTINCT lateral query can page through unique child values with
+ORDER BY, LIMIT, and optional OFFSET. Deduplication happens before the page
+is selected. ORDER BY uses visible output labels and must determine a unique
+projected tuple within each key. Hidden correlation keys cannot satisfy the
+visible ordering requirement.
 
 A supported join tree on the left can use CROSS, INNER, or LEFT JOIN LATERAL
 to project several columns from each of the first N rows of a native
@@ -820,7 +826,7 @@ accept ON true or bounded total comparisons over the left row and exposed
 right columns. ON tests only selected rows. Rejected rows do not pull replacements
 into the page. LEFT JOIN null-extends when every selected row fails ON. The outer
 WHERE consumes the joined result. Hidden correlation columns are unavailable to
-SQL consumers. WITH TIES and DISTINCT remain excluded from this ordered path.
+SQL consumers. WITH TIES remains excluded.
 The live reports check limits one and two, an offset page, post-cutoff ON,
 and a lookup after an ordinary join to a customer policy table,
 including
