@@ -786,7 +786,13 @@ rescan the frame for each output row. The owned PostgreSQL harness compares
 results with both PostgreSQL and an independent frame oracle through updates,
 deletes and cold restart.
 
-## Equality-correlated lateral top N and pagination
+## Equality-correlated lateral rows, top N, and pagination
+
+A lateral SELECT without ORDER BY, LIMIT, or OFFSET returns all rows
+that satisfy the indexable equality correlation and its supported local
+predicates. The compiler uses the ordinary indexed join on the correlation
+keys. LEFT JOIN preserves a parent with no qualifying child by NULL-extending
+it. The result retains duplicate visible child rows.
 
 A supported join tree on the left can use CROSS, INNER, or LEFT JOIN LATERAL
 to project several columns from each of the first N rows of a native
