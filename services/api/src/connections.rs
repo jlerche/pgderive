@@ -4,10 +4,11 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header::ORIGIN},
 };
+use pgderive::SqlConnection as Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::Duration;
-use tokio_postgres::{Client, Config, NoTls, Row, config::Host};
+use tokio_postgres::Row;
 
 use crate::{AppState, organization_user};
 
@@ -25,16 +26,8 @@ const SCHEMA: &str = "
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1 CHECK(revision>0);
     CREATE INDEX IF NOT EXISTS connections_organization ON connections(organization_id, id);";
 
-async fn open(dsn: &str) -> Result<Client, tokio_postgres::Error> {
-    let (client, driver) = tokio_postgres::connect(dsn, NoTls).await?;
-    tokio::spawn(async move {
-        let _ = driver.await;
-    });
-    Ok(client)
-}
-
-pub async fn initialize(dsn: &str) -> Result<Client, tokio_postgres::Error> {
-    let client = open(dsn).await?;
+pub async fn initialize(dsn: &str) -> anyhow::Result<Client> {
+    let client = crate::execution::connect(dsn).await?;
     client.batch_execute(SCHEMA).await?;
     Ok(client)
 }
@@ -77,11 +70,7 @@ pub fn connection(row: &Row) -> Connection {
 }
 
 pub fn endpoint(dsn: &str) -> Value {
-    // URLs were validated before storage. Never return the URL, password, or options.
-    dsn.parse::<Config>().map_or(Value::Null,|config| {
-        let host=match config.get_hosts().first() {Some(Host::Tcp(host)) => Some(host.as_str()), _ => None};
-        json!({"host":host,"port":config.get_ports().first().copied().unwrap_or(5432),"database":config.get_dbname(),"user":config.get_user(),"transport":"unencrypted"})
-    })
+    crate::execution::settings(dsn).map_or(Value::Null, |pg| pg.endpoint())
 }
 
 pub async fn list(
@@ -107,15 +96,7 @@ pub fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<(), StatusC
 }
 
 pub fn valid_dsn(dsn: &str) -> bool {
-    if dsn.len() > 2048 || !dsn.starts_with("postgresql://") {
-        return false;
-    }
-    dsn.parse::<Config>().is_ok_and(|config| {
-        matches!(config.get_hosts(), [Host::Tcp(host)] if !host.is_empty())
-            && config.get_hostaddrs().is_empty()
-            && config.get_user().is_some()
-            && config.get_dbname().is_some()
-    })
+    dsn.len() <= 2048 && crate::execution::settings(dsn).is_ok()
 }
 
 pub async fn create(
@@ -132,7 +113,7 @@ pub async fn create(
     if name.is_empty() || name.chars().count() > 100 || !valid_dsn(&input.dsn) {
         return Err(crate::queries::error(
             StatusCode::BAD_REQUEST,
-            "Enter a connection name and a valid PostgreSQL URL.",
+            "Enter a connection name and PostgreSQL URL. SSL mode must be verify-full or disable.",
         ));
     }
     let probe = connection_diagnostics::probe(&input.dsn).await;

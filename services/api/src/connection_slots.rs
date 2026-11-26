@@ -7,7 +7,6 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio_postgres::NoTls;
 
 pub async fn get(
     State(state): State<AppState>,
@@ -51,7 +50,7 @@ pub async fn get(
 }
 
 async fn observe(dsn: &str, names: &[String]) -> anyhow::Result<Vec<Value>> {
-    let (client, driver) = tokio_postgres::connect(dsn, NoTls).await?;
+    let client = crate::execution::connect(dsn).await?;
     let operation = async {
         client
             .batch_execute(
@@ -66,8 +65,5 @@ async fn observe(dsn: &str, names: &[String]) -> anyhow::Result<Vec<Value>> {
         client.batch_execute("COMMIT").await?;
         Ok::<_, anyhow::Error>(values)
     };
-    tokio::select! {
-        result=operation => result,
-        result=driver => {result?;anyhow::bail!("Source connection closed");}
-    }
+    operation.await
 }

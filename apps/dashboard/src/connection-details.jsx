@@ -16,7 +16,7 @@ export function ConnectionOverview({ connection }) {
   ];
   return <>
     <section><h2>Database</h2><dl className="connection-properties">
-      {[["Host",endpoint?.host],["Port",endpoint?.port],["Database",endpoint?.database],["User",endpoint?.user],["Transport",endpoint?.transport === "unencrypted" ? "Unencrypted" : "Not available"],["PostgreSQL version",details?.postgres_version]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Not available"}</dd></div>)}
+      {[["Host",endpoint?.host],["Port",endpoint?.port],["Database",endpoint?.database],["User",endpoint?.user],["Transport",endpoint?.transport === "unencrypted" ? "Unencrypted" : endpoint?.transport === "TLS (verified)" ? "TLS (verified)" : "Not available"],["PostgreSQL version",details?.postgres_version]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Not available"}</dd></div>)}
     </dl></section>
     <section className="connection-checks"><h2>Replication setup</h2>
       <p className="muted">Ready confirms SQL connectivity. These setup observations help you prepare the database; every query verifies its publication, SQL, and streaming access when it starts.</p>

@@ -29,7 +29,7 @@ struct OrganizationContext {
 
 #[derive(Clone)]
 struct AppState {
-    database: Arc<tokio_postgres::Client>,
+    database: Arc<pgderive::SqlConnection>,
     origin: String,
     database_url: String,
 }

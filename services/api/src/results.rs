@@ -10,7 +10,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio_postgres::{Client, NoTls};
+use tokio_postgres::Client;
 
 #[derive(Clone, Copy)]
 enum View {
@@ -61,7 +61,7 @@ async fn respond(
 }
 
 async fn read(dsn: &str, id: i64, view: View) -> anyhow::Result<Value> {
-    let (client, driver) = tokio_postgres::connect(dsn, NoTls).await?;
+    let client = crate::execution::connect(dsn).await?;
     let operation = async {
         client.batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout='3s'; SET LOCAL lock_timeout='1s'").await?;
         let schema = execution::catalog(id);
@@ -84,10 +84,7 @@ async fn read(dsn: &str, id: i64, view: View) -> anyhow::Result<Value> {
         client.batch_execute("COMMIT").await?;
         Ok(result)
     };
-    tokio::select! {
-        result=operation => result,
-        result=driver => {result?;anyhow::bail!("Source connection closed");}
-    }
+    operation.await
 }
 
 async fn sample(client: &Client, table: &str) -> anyhow::Result<Value> {

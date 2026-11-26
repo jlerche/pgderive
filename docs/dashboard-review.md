@@ -47,6 +47,13 @@ This tracks the supplied November 25 review. Work continues on
   is blocked until assigned queries (including paused/failed ones) are removed.
   In-use credential rotation remains a follow-up with TLS/secret management.
 
+- Separate connection fields and a paste-URL mode, shared between creation and
+  replacement. Field entry defaults to certificate/hostname-verified TLS; URLs
+  without sslmode explicitly use the documented unencrypted mode.
+- Shared verified SQL transport for preflight, validation, metadata, observations,
+  result reads and workers; CDC uses the engine's existing verified connector.
+  Private CA files are operator-configured, never browser-supplied paths.
+
 ## Partial
 
 - Operational freshness: real observations expire, but physical WAL distance is
@@ -66,8 +73,7 @@ This tracks the supplied November 25 review. Work continues on
 
 ## Remaining functional slices
 
-1. Connection field-based entry and DSN paste toggle, verified TLS throughout
-   API/preflight/worker/result paths, and secret storage suitable for deployment.
+1. Deployment-ready secret storage and safe in-use credential rotation.
 2. Publication source-table discovery and context-specific setup SQL guidance.
 3. Readable organization slugs, settings, member/invitation management and API keys.
 4. Auth error mapping and origin UX, real reset/verification mail flows, auth-page

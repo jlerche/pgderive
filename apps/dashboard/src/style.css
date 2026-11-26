@@ -198,3 +198,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .query-list-table time { font-size: .82rem; color: var(--muted); }
 .replacement-toggle { display: flex; align-items: center; gap: .6rem; }
 .replacement-toggle input { width: auto; }
+
+.connection-input { display: grid; gap: 1.2rem; }
+.input-mode { display: flex; gap: .5rem; }
+.input-mode [aria-pressed="true"] { border-color: var(--accent); background: var(--surface-selected); }

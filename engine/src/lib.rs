@@ -4,6 +4,7 @@ mod acknowledged;
 pub mod catalog;
 pub mod compiler;
 mod configuration;
+mod connection;
 mod diagnostics;
 pub mod engine;
 mod harness;
@@ -21,6 +22,7 @@ mod transaction;
 mod weighted;
 pub mod worker;
 
-pub use configuration::Config;
+pub use configuration::{Config, Postgres};
+pub use connection::SqlConnection;
 pub use harness::{RecoveryReport, ReplicationScenario, run_harness, run_recovery};
 pub use listener::listen;

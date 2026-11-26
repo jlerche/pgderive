@@ -8,9 +8,9 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
+use pgderive::SqlConnection as Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio_postgres::Client;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

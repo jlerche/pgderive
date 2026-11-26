@@ -1,7 +1,7 @@
 //! Bounded, read-only setup observations. Query activation remains authoritative.
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio_postgres::{Client, NoTls};
+use tokio_postgres::Client;
 
 pub struct Probe {
     pub reachable: bool,
@@ -12,7 +12,7 @@ pub async fn probe(dsn: &str) -> Probe {
     // A later metadata failure or cancellation must not undo a successful SELECT 1.
     let mut reachable = false;
     let diagnostics = tokio::time::timeout(Duration::from_secs(6), async {
-        let (client, driver) = tokio_postgres::connect(dsn, NoTls).await?;
+        let client = crate::execution::connect(dsn).await?;
         let operation = async {
             client.simple_query("SELECT 1").await?;
             reachable = true;
@@ -20,12 +20,9 @@ pub async fn probe(dsn: &str) -> Probe {
                 .await
                 .ok()
                 .and_then(Result::ok);
-            Ok::<_, tokio_postgres::Error>(details)
+            Ok::<_, anyhow::Error>(details)
         };
-        tokio::select! {
-            result = operation => result,
-            result = driver => { result?; Ok(None) }
-        }
+        operation.await
     })
     .await
     .ok()
