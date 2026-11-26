@@ -64,6 +64,21 @@ the initial snapshot, and continuously consumes committed source transactions.
 
 Query detail shows provisioning, running, recovery, or failure status and a
 sample of up to 100 rows from the engine's committed PostgreSQL result table.
+Overview reads a customer-safe projection of the engine's production status:
+published and checkpoint LSNs, logical time, heartbeat/readiness, slot state,
+physical WAL distance, and retained WAL. The worker copies observations into the
+control database; age is measured there, and observations older than ten seconds
+cannot establish health. Browser observations keep aging even when polling stops.
+WAL distances include unrelated and engine writes and are not query time lag.
+Source commit wall-clock times and transaction/change rates are not collected.
+
+The output-count endpoint performs an exact `count(*)` against the owned result
+table with a three-second statement limit. The count and returned source end LSN
+share one repeatable-read snapshot. Overview refreshes it every 30 seconds once
+running; an unavailable count is never presented as zero. Results and SQL have
+separate linkable views. Result samples also include their snapshot timestamp and
+source position.
+
 It never reruns the customer's SELECT for previews. Results refresh automatically;
 numeric values are transmitted as text to preserve PostgreSQL precision.
 The local source fixture uses publication `pgderive_demo` and URL

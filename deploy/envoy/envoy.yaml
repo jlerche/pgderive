@@ -25,44 +25,21 @@ static_resources:
                               disabled: true
                         - match: { prefix: "/api/v1/organizations/" }
                           route: { cluster: api, timeout: 20s }
-                        - match: { path: "/" }
-                          route: { cluster: dashboard }
+                        # Unknown API and internal routes stay non-SPA 404s.
+                        - match: { prefix: "/api/" }
+                          direct_response: { status: 404 }
                           typed_per_filter_config:
                             envoy.filters.http.ext_authz:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
                               disabled: true
-                        - match: { path: "/sign-in" }
-                          route: { cluster: dashboard }
-                          typed_per_filter_config:
-                            envoy.filters.http.ext_authz:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
-                              disabled: true
-                        - match: { path: "/sign-up" }
-                          route: { cluster: dashboard }
-                          typed_per_filter_config:
-                            envoy.filters.http.ext_authz:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
-                              disabled: true
-                        - match: { path: "/organizations/new" }
-                          route: { cluster: dashboard }
-                          typed_per_filter_config:
-                            envoy.filters.http.ext_authz:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
-                              disabled: true
-                        - match: { prefix: "/org/" }
-                          route: { cluster: dashboard }
-                          typed_per_filter_config:
-                            envoy.filters.http.ext_authz:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
-                              disabled: true
-                        - match: { prefix: "/assets/" }
-                          route: { cluster: dashboard }
+                        - match: { prefix: "/internal/" }
+                          direct_response: { status: 404 }
                           typed_per_filter_config:
                             envoy.filters.http.ext_authz:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
                               disabled: true
                         - match: { prefix: "/" }
-                          direct_response: { status: 404 }
+                          route: { cluster: dashboard }
                           typed_per_filter_config:
                             envoy.filters.http.ext_authz:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute

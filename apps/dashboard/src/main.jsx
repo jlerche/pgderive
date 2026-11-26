@@ -9,6 +9,8 @@ import { AuthPage } from "./auth.jsx";
 import { NewOrganization } from "./organizations.jsx";
 import { Connections, NewConnection, ConnectionDetail } from "./connections.jsx";
 import { Queries, NewQuery, QueryDetail } from "./queries.jsx";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./style.css";
 
 function App() {
@@ -16,6 +18,12 @@ function App() {
   const [organizations, setOrganizations] = useState(null);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  const location = useLocation();
+  useEffect(() => {
+    if (location.pathname.startsWith("/org/")) return;
+    const title = { "/sign-in": "Sign in", "/sign-up": "Create account", "/organizations/new": "Create organization", "/": "Dashboard" }[location.pathname] || "Page not found";
+    document.title = title + " · Pgderive";
+  }, [location.pathname]);
 
   useEffect(() => {
     request("/api/auth/get-session").then((session) => setUser(session?.user ?? null))
@@ -86,11 +94,20 @@ function Loading({ error }) {
 function Shell({ user, organizations, onSignOut, error }) {
   const { organizationId } = useParams();
   const location = useLocation();
+  const [detail, setDetail] = useState(null);
   const [signOutError, setSignOutError] = useState("");
   const [pending, setPending] = useState(false);
   const organization = organizations?.find(({ id }) => id === organizationId);
   const base = `/org/${encodeURIComponent(organizationId)}`;
   const section = location.pathname.startsWith(base + "/connections") ? "connections" : "queries";
+
+  const sectionLabel = section === "queries" ? "Queries" : "Connections";
+  const newPage = location.pathname === base + "/" + section + "/new";
+  const detailName = newPage ? (section === "queries" ? "New query" : "Add connection")
+    : detail?.pathname === location.pathname ? detail.name : null;
+  useEffect(() => {
+    document.title = [detailName, sectionLabel, "Pgderive"].filter(Boolean).join(" · ");
+  }, [detailName, sectionLabel]);
 
   async function leave() {
     setPending(true);
@@ -132,8 +149,11 @@ function Shell({ user, organizations, onSignOut, error }) {
         </div>
       </aside>
       <main className="workspace">
-        <div className="workspace-bar">{organization.name}<span> / {section === "queries" ? "Queries" : "Connections"}</span></div>
-        <div className="page-content"><Outlet key={organizationId} context={{ organizationId, base }} /></div>
+        <nav className="workspace-bar breadcrumbs" aria-label="Breadcrumb">
+          <Link to={base + "/queries"}>{organization.name}</Link><span aria-hidden="true">/</span>
+          {detailName ? <><Link to={base + "/" + section}>{sectionLabel}</Link><span aria-hidden="true">/</span><span aria-current="page">{detailName}</span></> : <span aria-current="page">{sectionLabel}</span>}
+        </nav>
+        <div className="page-content"><Outlet key={organizationId} context={{ organizationId, base, setDetail, user }} /></div>
       </main>
     </div>
   );

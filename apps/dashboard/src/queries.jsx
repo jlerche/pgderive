@@ -1,5 +1,9 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { OperationalOverview, timestamp } from "./operational.jsx";
+import { StatusBadge } from "./status.jsx";
+import { isNumeric, resultValue } from "./result-values.js";
+import { useDetailName } from "./resources.js";
 import { request } from "./request.js";
 import { useMounted, useResource, useLiveResource } from "./resources.js";
 
@@ -14,7 +18,7 @@ export function Queries({ connectionId = null }) {
     {!items && !error && <p role="status">Loading queries…</p>}
     {items?.length === 0 && <div className="empty-state"><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={base + "/queries/new" + (connectionId ? "?connection=" + connectionId : "")}>New query →</Link></div>}
     {items?.length > 0 && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Status</th></tr></thead>
-      <tbody>{items.map((query) => <tr key={query.id}><td><Link to={base + "/queries/" + query.id}>{query.name}</Link><ConnectionLink query={query} base={base} /></td><td><span className="status">{query.state}</span></td></tr>)}</tbody>
+      <tbody>{items.map((query) => <tr key={query.id}><td><Link to={base + "/queries/" + query.id}>{query.name}</Link>{!connectionId && <ConnectionLink query={query} base={base} />}</td><td><StatusBadge state={query.state} /></td></tr>)}</tbody>
     </table></div>}
   </>;
 }
@@ -53,7 +57,7 @@ function QueryForm({ connections, loadError }) {
     {!connections && !loadError && <p role="status">Loading connections…</p>}
     {connections?.length === 0 && <div className="empty-state"><h2>Add a connection first</h2><p>A query needs a PostgreSQL connection.</p><Link className="button" to={base + "/connections/new"}>Add connection</Link></div>}
     {connections?.length > 0 && <form onSubmit={create}>
-      <fieldset disabled={pending}>
+      <fieldset className="query-fields" disabled={pending}>
         <div className="form-columns">
           <label>Query name<input name="name" maxLength={100} placeholder="Product totals" required /></label>
           <label>Connection<select name="connection_id" value={connectionId} onChange={(event) => { setSelected(event.target.value); setError(""); }} required>{connections.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>
@@ -70,7 +74,7 @@ function QueryForm({ connections, loadError }) {
 function Publication({ path }) {
   const { items, error } = useResource(path);
   return <label>Source publication
-    <select name="publication" required disabled={!items?.length}>
+    <select name="publication" required>
       {!items?.length && <option value="">{error ? "Could not load publications" : items ? "No publications available" : "Loading…"}</option>}
       {items?.map((name) => <option key={name} value={name}>{name}</option>)}
     </select>
@@ -81,23 +85,28 @@ function Publication({ path }) {
 }
 
 export function QueryDetail() {
-  const { organizationId, base } = useOutletContext();
+  const { organizationId, base, user } = useOutletContext();
+  const [search] = useSearchParams();
+  const view = ["overview", "results", "sql"].includes(search.get("view")) ? search.get("view") : "overview";
   const { queryId } = useParams();
   const path = `/api/v1/organizations/${organizationId}/queries/${queryId}`;
-  const { value: query, error } = useLiveResource(path);
+  const { value: query, error, requestedAt } = useLiveResource(path);
+  useDetailName(query?.name);
   return <>
-    <Link className="back-link" to={base + "/queries"}>← Queries</Link>
     {error && <p role="alert">{error}</p>}
     {!query && !error && <p role="status">Loading query…</p>}
     {query && <>
-      <div className="page-heading"><h1>{query.name}</h1><span className="status">{query.state}</span></div>
+      <div className="page-heading"><h1>{query.name}</h1><StatusBadge state={query.state} /></div>
       <ConnectionLink query={query} base={base} />
       {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
       {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
       {query.state === "failed" && <p role="alert">{query.error}</p>}
-      {query.state === "running" && <p className="muted">Maintaining results as source transactions commit.</p>}
-      {query.state === "running" && <QueryResults key={path} path={path + "/results"} />}
-      <h2>SQL</h2><pre className="sql-panel">{query.sql}</pre>
+      {query.state === "running" && <p className="muted">The query worker is running. Overview shows source progress and engine health.</p>}
+      <nav className="detail-tabs" aria-label="Query sections">{["overview", "results", "sql"].map((item) =>
+        <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
+      {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
+      {view === "results" && (query.state === "running" ? <QueryResults key={path} path={path + "/results"} /> : <p>Results are unavailable while the worker is {query.state}.</p>)}
+      {view === "sql" && <><h2>SQL</h2><pre className="sql-panel">{query.sql}</pre></>}
     </>}
   </>;
 }
@@ -109,9 +118,10 @@ function QueryResults({ path }) {
     {error && <p role="alert">{error}</p>}
     {!result && !error && <p role="status">Loading results…</p>}
     {result?.ready && <>
+      <p className="field-help">{result.rows.length} sample rows · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
       {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>
-        <thead><tr>{result.columns.map((column) => <th key={column.name}>{column.name}</th>)}</tr></thead>
-        <tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.name}>{row[column.name] == null ? <span className="muted">NULL</span> : String(row[column.name])}</td>)}</tr>)}</tbody>
+        <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
+        <tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</td>)}</tr>)}</tbody>
       </table></div>}
       {result.has_more && <p className="muted">Showing the first 100 rows.</p>}
     </>}

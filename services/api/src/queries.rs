@@ -21,6 +21,9 @@ pub const SCHEMA: &str = "
         heartbeat timestamptz,
         created_at timestamptz NOT NULL DEFAULT now()
     );
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operational jsonb;
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS observed_at timestamptz;
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS created_by text;
     CREATE INDEX IF NOT EXISTS maintained_queries_organization ON maintained_queries(organization_id, id);";
 
 #[derive(Deserialize)]
@@ -41,6 +44,11 @@ pub struct Query {
     publication: String,
     state: String,
     error: Option<String>,
+    created_at: String,
+    created_by: Option<String>,
+    destination_table: String,
+    operational: Option<serde_json::Value>,
+    observation_age_seconds: Option<f64>,
 }
 
 pub type ApiError = (StatusCode, Json<serde_json::Value>);
@@ -50,6 +58,11 @@ pub fn error(status: StatusCode, message: &str) -> ApiError {
 fn query(row: &Row) -> Query {
     Query {
         id: row.get("id"),
+        created_at: row.get("created_at_text"),
+        created_by: row.get("created_by"),
+        destination_table: format!("{}.results", crate::execution::catalog(row.get("id"))),
+        operational: row.get("operational"),
+        observation_age_seconds: row.get("observation_age_seconds"),
         connection_name: row.get("connection_name"),
         connection_id: row.get("connection_id"),
         name: row.get("name"),
@@ -59,7 +72,8 @@ fn query(row: &Row) -> Query {
         error: row.get("error"),
     }
 }
-const SELECT: &str = "SELECT *, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, CASE WHEN state <> 'failed' AND
+const SELECT: &str = "SELECT *, (to_jsonb(created_at)#>>'{}') AS created_at_text,
+    EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, CASE WHEN state <> 'failed' AND
     COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
     FROM maintained_queries WHERE organization_id=$1";
 
@@ -98,7 +112,8 @@ pub async fn create(
     headers: HeaderMap,
     Json(input): Json<NewQuery>,
 ) -> Result<(StatusCode, Json<Query>), ApiError> {
-    organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
+    let user =
+        organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
     check_origin(&state, &headers).map_err(|s| error(s, "Request origin denied."))?;
     let name = input.name.trim();
     if name.is_empty()
@@ -148,8 +163,8 @@ pub async fn create(
             ));
         }
     }
-    let row = state.database.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state) VALUES($1,$2,$3,$4,$5,'provisioning') RETURNING *, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name",
-        &[&org,&input.connection_id,&name,&input.sql,&input.publication]).await
+    let row = state.database.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name",
+        &[&org,&input.connection_id,&name,&input.sql,&input.publication,&user]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not create query."))?;
     Ok((StatusCode::ACCEPTED, Json(query(&row))))
 }

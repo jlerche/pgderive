@@ -6,6 +6,7 @@ source engine/scripts/check_parallel.sh
 check_api() {
     cargo fmt --all -- --check
     cargo clippy --locked --all-targets --all-features -- -D warnings
+    cargo test --locked --workspace
     cargo machete services/api
 }
 
