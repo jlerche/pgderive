@@ -792,7 +792,12 @@ A lateral SELECT without ORDER BY, LIMIT, or OFFSET returns all rows
 that satisfy the indexable equality correlation and its supported local
 predicates. The compiler uses the ordinary indexed join on the correlation
 keys. LEFT JOIN preserves a parent with no qualifying child by NULL-extending
-it. The result retains duplicate visible child rows.
+it. The result retains duplicate visible child rows unless the lateral SELECT
+uses plain DISTINCT. In that case, the existing native DISTINCT type and
+equality rules deduplicate projected child values separately for each
+correlation key, including NULLs. Parent occurrences retain their
+multiplicity, and identical child values under different keys remain
+independent. DISTINCT ON and DISTINCT with an ordered cutoff remain excluded.
 
 A supported join tree on the left can use CROSS, INNER, or LEFT JOIN LATERAL
 to project several columns from each of the first N rows of a native

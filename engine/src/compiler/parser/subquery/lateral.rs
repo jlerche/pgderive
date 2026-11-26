@@ -61,7 +61,12 @@ fn lower(
     } else {
         scalar_input::validate(&inner, scalar_input::Input::Scalar)?;
         super::scalar::validate_column_equalities(&correlation)?;
-        ensure!(inner.distinct_clause.is_empty(), "lateral row selection excludes DISTINCT");
+        ensure!(
+            inner.distinct_clause.is_empty()
+                || (!ordered
+                    && matches!(inner.distinct_clause.as_slice(), [key] if key.node.is_none())),
+            "lateral DISTINCT requires a plain unordered SELECT without a cutoff"
+        );
         if ordered {
             validate_cutoff(&inner)?;
         }
