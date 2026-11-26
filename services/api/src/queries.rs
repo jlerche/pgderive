@@ -6,7 +6,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use tokio_postgres::{NoTls, Row};
+use tokio_postgres::Row;
 
 pub const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS maintained_queries (
@@ -212,14 +212,14 @@ pub async fn create(
 }
 
 pub async fn inspect(dsn: &str, sql: &str, publication: &str) -> Result<(), String> {
-    let (mut client, driver) = tokio_postgres::connect(dsn, NoTls).await.map_err(|_| {
+    let mut client = crate::execution::connect(dsn).await.map_err(|_| {
         "Cannot connect to the source. Check the connection credentials and network access."
             .to_owned()
     })?;
-    tokio::select! {
-        result = pgderive::worker::validate_draft(&mut client,sql,publication) => result.map(|_| ()).map_err(|e| format!("{e:#}")),
-        _ = driver => Err("The source connection closed. Check database connectivity.".into()),
-    }
+    pgderive::worker::validate_draft(&mut client, sql, publication)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("{e:#}"))
 }
 
 pub async fn publications(
@@ -239,11 +239,10 @@ pub async fn publications(
         .ok_or(StatusCode::NOT_FOUND)?;
     let dsn: String = row.get(0);
     let rows = tokio::time::timeout(Duration::from_secs(5), async {
-        let (client, driver) = tokio_postgres::connect(&dsn, NoTls).await?;
-        tokio::select! {
-            result=crate::connection_diagnostics::publications(&client) => result,
-            result=driver => { result?; Ok(Vec::new()) }
-        }
+        let client = crate::execution::connect(&dsn).await?;
+        crate::connection_diagnostics::publications(&client)
+            .await
+            .map_err(anyhow::Error::from)
     })
     .await
     .map_err(|_| StatusCode::BAD_GATEWAY)?

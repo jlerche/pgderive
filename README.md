@@ -63,10 +63,10 @@ metadata is unavailable (or explicitly timestamped as a previous observation).
 The Replication view lists only slot names already assigned by engine observations
 to this organization and connection, including missing assigned slots. Source
 slot activity, retained WAL, and invalidation state are read afresh every ten
-seconds. Other organizations' slots on the same source are never enumerated. This connectivity check supports PostgreSQL without TLS;
+seconds. Other organizations' slots on the same source are never enumerated. This connectivity check supports unencrypted PostgreSQL and verified TLS;
 query creation checks the additional engine requirements. This local
 prototype stores connection URLs in the control-plane tmpfs database and
-returns only connection IDs and names to the dashboard.
+returns only safe endpoint fields and observations to the dashboard, never stored credentials.
 
 The New query form selects a connection and an existing source publication.
 The PostgreSQL-aware CodeMirror editor provides syntax highlighting, line numbers,
@@ -113,8 +113,8 @@ uses disposable tmpfs storage. The object service shares a network namespace
 with the worker, preserving the engine's loopback-only HTTP fixture policy.
 Only the local sample credentials are copied into a private tmpfs credential
 file. Real deployments need HTTPS object storage, TLS database connections,
-secret management, and persistent infrastructure. Query editing, deletion,
-and explicit rebuild/restart are subsequent slices.
+secret management, and persistent infrastructure. Query lifecycle controls use
+the engine-owned restart, rebuild, and removal paths described below.
 
 Dashboard navigation uses organization-specific URLs under `/org/{id}/`.
 Connections and queries have separate list, creation, and query detail pages.
@@ -162,3 +162,23 @@ skip locked rows so old observations cannot overwrite replacement diagnostics.
 Query `restart` advances the attempt generation, drains the previous worker, and
 resumes the existing SQL and durable source progress. It preserves committed
 results and the replication slot; `rebuild` remains the fresh-snapshot operation.
+
+### PostgreSQL connection entry and TLS
+
+Connection creation and unused-connection replacement offer individual host,
+port, database, user, password and transport fields, plus a paste-URL mode.
+New field entry defaults to `verify-full`: both the certificate chain and server
+hostname must verify. `disable` is an explicit unencrypted option for local
+fixtures. Pasted URLs without `sslmode` are unencrypted; `require`, `prefer` and
+other modes are rejected rather than weakening verification or downgrading.
+Source SQL, preflight, publication/slot observations, result reads, workers and
+CDC use the same engine transport policy. API/worker metadata URLs follow it too.
+The accepted URL options are `sslmode` and `application_name`; the engine owns
+session settings and does not forward application-name hints.
+
+Publicly trusted certificates use system trust. For a private CA, mount its PEM
+certificate read-only at the same path in both API and worker containers and set
+`PGDERIVE_PG_CA_FILE` to that path in both services. The worker passes this trusted
+operator path to the engine and replication connector. Do not put filesystem
+certificate paths in a customer URL. Deployment secret storage and in-use
+credential rotation remain separate work.

@@ -1,33 +1,15 @@
 //! Translate control-plane records into the engine's existing worker contract.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use tokio_postgres::{NoTls, config::Host};
 
-pub async fn connect(dsn: &str) -> Result<tokio_postgres::Client> {
-    let mut config: tokio_postgres::Config = dsn.parse()?;
-    config.connect_timeout(std::time::Duration::from_secs(5));
-    let (client, driver) = config.connect(NoTls).await?;
-    tokio::spawn(async move {
-        let _ = driver.await;
-    });
-    Ok(client)
+pub fn settings(dsn: &str) -> Result<pgderive::Postgres> {
+    pgderive::Postgres::from_url(dsn, std::env::var_os("PGDERIVE_PG_CA_FILE").map(Into::into))
 }
-
+pub async fn connect(dsn: &str) -> Result<pgderive::SqlConnection> {
+    settings(dsn)?.connect().await
+}
 fn postgres(dsn: &str) -> Result<Value> {
-    let config: tokio_postgres::Config = dsn.parse()?;
-    let [Host::Tcp(host)] = config.get_hosts() else {
-        anyhow::bail!("A TCP PostgreSQL connection is required");
-    };
-    ensure!(
-        config.get_ssl_mode() != tokio_postgres::config::SslMode::Require,
-        "TLS connections are not supported by the local worker yet"
-    );
-    Ok(
-        json!({"host":host, "port":config.get_ports().first().copied().unwrap_or(5432),
-        "database":config.get_dbname().context("Database is required")?,
-        "user":config.get_user().context("User is required")?,
-        "password":std::str::from_utf8(config.get_password().unwrap_or_default())?, "tls":"disable"}),
-    )
+    Ok(serde_json::to_value(settings(dsn)?)?)
 }
 
 pub fn catalog(id: i64) -> String {

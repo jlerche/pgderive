@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { ConnectionInput } from "./connection-input.jsx";
 import { ConnectionOverview, ConnectionSlots } from "./connection-details.jsx";
 import { timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
@@ -55,9 +56,10 @@ export function NewConnection() {
       <h1>Add a PostgreSQL connection</h1>
       <p className="muted">Connection credentials are stored on the server.</p>
       <form onSubmit={create}>
+        <fieldset className="query-fields" disabled={pending}>
         <label>Connection name<input name="name" maxLength={100} placeholder="Production database" required /></label>
-        <label>PostgreSQL URL<input name="dsn" type="password" autoComplete="off" maxLength={2048} placeholder="postgresql://user:password@host:5432/database" required />
-          <span className="field-help">Use a database hostname reachable from the Pgderive server. Encrypted connections are not supported by this deployment.</span></label>
+        <ConnectionInput />
+        </fieldset>
         <div className="form-actions"><button disabled={pending}>{pending ? "Connecting…" : "Add connection"}</button><Link to={base + "/connections"}>Cancel</Link></div>
       </form>
       {error && <p role="alert">{error}</p>}

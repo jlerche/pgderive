@@ -32,6 +32,7 @@ pub struct Config {
 
 #[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
+/// `PostgreSQL` endpoint and verified transport settings used by SQL and CDC.
 pub struct Postgres {
     pub(super) host: String,
     pub(super) port: u16,

@@ -72,9 +72,64 @@ def check_connections(owner, outsider, path, suffix, owner_headers):
     check_connection_edits(owner, outsider, own, other, fixture, owner_headers)
     partial = check_partial_metadata(owner, own)
     check_queries(owner, outsider, path, other, owner_headers)
+    check_tls(owner, own, path)
     eventually(lambda: request(owner, f"{own}/{partial['id']}")["diagnostics"], "metadata recovery")
     request(outsider, own, status=403, headers=owner_headers)
     assert all(row["id"] != saved["id"] for row in request(outsider, other))
+
+
+def check_tls(owner, connections, org_path):
+    source="postgresql://pgderive_fixture:local_fixture@tls-source-db:5432/pgderive_fixture"
+    for dsn in [source+"?sslmode=disable",source.replace("tls-source-db","tls-wrong-host")+"?sslmode=verify-full",source.replace("tls-source-db","tls-untrusted-db")+"?sslmode=verify-full",source.replace("tls-source-db","source-db")+"?sslmode=verify-full"]:
+        request(owner,connections,status=422,body={"name":"TLS rejection fixture","dsn":dsn})
+    request(owner,connections,status=400,body={"name":"Unverified mode","dsn":source+"?sslmode=require"})
+    connection=request(owner,connections,status=201,body={"name":"Verified TLS source","dsn":source+"?sslmode=verify-full"})
+    assert connection["endpoint"]["transport"] == "TLS (verified)",connection
+    def tls_sql(sql):
+        return subprocess.check_output(["docker","exec",os.environ["PGDERIVE_TEST_TLS_SOURCE_CONTAINER"],"psql","-U","postgres","-d","pgderive_fixture","-Atc",sql],text=True).strip()
+    # Keep a catalog lock held after the HTTP timeout. An owned driver must
+    # close its socket rather than leave the publication query waiting forever.
+    command=["docker","exec","-i",os.environ["PGDERIVE_TEST_TLS_SOURCE_CONTAINER"],"psql","-U","postgres","-d","pgderive_fixture","-At","-v","ON_ERROR_STOP=1"]
+    holder=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    try:
+        holder.stdin.write("BEGIN; LOCK TABLE pg_catalog.pg_publication IN ACCESS EXCLUSIVE MODE; SELECT 'tls-lock-ready';\n")
+        holder.stdin.flush()
+        while holder.stdout.readline().strip() != "tls-lock-ready":
+            assert holder.poll() is None, "catalog lock fixture failed"
+        request(owner,f"{connections}/{connection['id']}/publications",status=502)
+        deadline=time.monotonic()+2
+        while tls_sql("SELECT count(*) FROM pg_stat_activity WHERE usename='pgderive_fixture' AND wait_event_type='Lock'") != "0":
+            assert time.monotonic()<deadline,"timed-out publication query retained its transport"
+            time.sleep(.1)
+    finally:
+        holder.communicate("ROLLBACK;\n\\q\n",timeout=10)
+    assert holder.returncode == 0, "catalog lock cleanup failed"
+    publications=request(owner,f"{connections}/{connection['id']}/publications")
+    assert "pgderive_demo" in publications,publications
+    query=request(owner,org_path+"/queries",status=202,body={"name":"TLS totals","connection_id":connection["id"],"publication":"pgderive_demo","sql":"SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id"})
+    detail=f"{org_path}/queries/{query['id']}"
+    eventually(lambda: request(owner,detail)["state"] == "running", "TLS SQL/bootstrap/replication")
+    assert request(owner,detail+"/results")["ready"] and request(owner,detail+"/output")["ready"]
+    assert request(owner,f"{connections}/{connection['id']}/slots")["available"]
+    encrypted=json.loads(tls_sql("SELECT json_agg(json_build_object('kind',a.backend_type,'ssl',s.ssl)) FROM pg_stat_activity a JOIN pg_stat_ssl s USING(pid) WHERE a.usename='pgderive_fixture'"))
+    assert encrypted and all(c["ssl"] for c in encrypted) and any(c["kind"]=="walsender" for c in encrypted),encrypted
+    product=int(uuid.uuid4().hex[:10],16)
+    tls_sql(f"INSERT INTO public.orders VALUES ({product},{product},7)")
+    eventually(lambda: {"product_id":str(product),"total":"7"} in request(owner,detail+"/results")["rows"], "CDC over verified TLS")
+    current=request(owner,detail)
+    slot=current["operational"]["slot_name"]
+    request(owner,detail+"/actions",status=202,body={"action":"restart","generation":current["generation"]})
+    eventually(lambda: request(owner,detail)["state"]=="running", "TLS restart")
+    assert request(owner,detail)["operational"]["slot_name"]==slot
+    current=request(owner,detail)
+    request(owner,detail+"/rebuild",status=202,body={"name":"TLS rebuilt","sql":current["sql"],"generation":current["generation"]})
+    eventually(lambda: request(owner,detail)["state"]=="running", "TLS rebuild")
+    current=request(owner,detail)
+    request(owner,detail+"/actions",status=202,body={"action":"delete","generation":current["generation"]})
+    eventually(lambda: all(q["id"] != query["id"] for q in request(owner,org_path+"/queries")), "TLS removal")
+    request(owner,f"{connections}/{connection['id']}/delete",body={"revision":connection["revision"]})
+    tls_sql(f"DELETE FROM public.orders WHERE id={product}")
+    print("Verified TLS onboarding, SQL validation, result reads, CDC, restart/rebuild/removal, and rejection of wrong CA, wrong hostname, plaintext and downgrade.")
 
 
 def check_connection_edits(owner, outsider, own, other, fixture, owner_headers):

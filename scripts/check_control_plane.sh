@@ -43,6 +43,19 @@ cleanup_image() {
 trap cleanup_image EXIT
 docker build --network=none -t "$coverage_image" "$evidence/runtime" > "$evidence/runtime-build.log" 2>&1
 
+python3 - "$evidence" <<'PYTHON'
+import pathlib
+import sys
+sys.path.insert(0,"engine/scripts")
+from query_postgres_tls_harness import certificates
+root=pathlib.Path(sys.argv[1])
+for directory,host in [("tls","tls-source-db"),("untrusted","tls-untrusted-db")]:
+    target=root/directory
+    target.mkdir()
+    certificates(target,host)
+    (target/"pg_hba.conf").write_text("local all all trust\nhostnossl all all 0.0.0.0/0 reject\nhostnossl all all ::/0 reject\nhostssl all all 0.0.0.0/0 scram-sha-256\nhostssl all all ::/0 scram-sha-256\n")
+PYTHON
+
 cat > "$evidence/compose.yaml" <<YAML
 services:
   envoy:
@@ -53,15 +66,49 @@ services:
     image: "$coverage_image"
     volumes:
       - "$evidence/profiles:/coverage"
+      - "$evidence/tls/ca.pem:/run/pgderive-ca.pem:ro"
     environment:
+      PGDERIVE_PG_CA_FILE: /run/pgderive-ca.pem
       LLVM_PROFILE_FILE: /coverage/worker-%p.profraw
   api:
     build: !reset null
     image: "$coverage_image"
     volumes:
       - "$evidence/profiles:/coverage"
+      - "$evidence/tls/ca.pem:/run/pgderive-ca.pem:ro"
     environment:
+      PGDERIVE_PG_CA_FILE: /run/pgderive-ca.pem
       LLVM_PROFILE_FILE: /coverage/api-%p.profraw
+  tls-source-db: &tls_source
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: local_tls
+      POSTGRES_DB: pgderive_fixture
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cp /certs/server.key /tmp/server.key
+        chown postgres:postgres /tmp/server.key
+        chmod 600 /tmp/server.key
+        exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/certs/server.pem -c ssl_key_file=/tmp/server.key -c hba_file=/certs/pg_hba.conf -c client_connection_check_interval=100ms -c wal_level=logical -c max_replication_slots=32 -c max_wal_senders=32
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - "$evidence/tls:/certs:ro"
+      - "$PWD/deploy/local/query-fixture.sql:/docker-entrypoint-initdb.d/fixture.sql:ro"
+    networks:
+      default:
+        aliases: [tls-wrong-host]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d pgderive_fixture"]
+      interval: 2s
+      retries: 30
+  tls-untrusted-db:
+    <<: *tls_source
+    volumes:
+      - "$evidence/untrusted:/certs:ro"
+      - "$PWD/deploy/local/query-fixture.sql:/docker-entrypoint-initdb.d/fixture.sql:ro"
+    networks: [default]
 YAML
 
 # The coverage build writes as the API container's unprivileged UID.
@@ -86,6 +133,7 @@ for ((attempt = 0; attempt < 30; attempt++)); do
 done
 export PGDERIVE_TEST_SOURCE_CONTAINER=$("${compose[@]}" ps -q source-db)
 export PGDERIVE_TEST_WORKER_CONTAINER=$("${compose[@]}" ps -q worker)
+export PGDERIVE_TEST_TLS_SOURCE_CONTAINER=$("${compose[@]}" ps -q tls-source-db)
 python3 scripts/check_control_plane.py
 source_state=$("${compose[@]}" exec -T source-db psql -U postgres -d pgderive_fixture -Atc     "SELECT (SELECT count(*) FROM public.orders), (SELECT count(*) FROM pg_replication_slots)")
 printf '%s\n' "$source_state" > "$evidence/source-state.txt"

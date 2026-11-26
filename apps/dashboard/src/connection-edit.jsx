@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { ConnectionInput } from "./connection-input.jsx";
 import { request } from "./request.js";
 import { useDetailName, useMounted, useResource } from "./resources.js";
 
@@ -21,7 +22,6 @@ function ConnectionForm({ connection, path, base, deleting }) {
   const mounted = useMounted();
   const [name, setName] = useState(connection.name);
   const [replace, setReplace] = useState(false);
-  const [dsn, setDsn] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -30,6 +30,7 @@ function ConnectionForm({ connection, path, base, deleting }) {
   async function submit(event) {
     event.preventDefault();
     if (pending || (deleting && (assigned || confirmation !== connection.name))) return;
+    const dsn = new FormData(event.currentTarget).get("dsn");
     setPending(true); setError("");
     try {
       await request(path + (deleting ? "/delete" : ""), deleting ? { revision: connection.revision }
@@ -49,8 +50,8 @@ function ConnectionForm({ connection, path, base, deleting }) {
       </> : <fieldset disabled={pending} className="query-fields">
         <label>Connection name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required /></label>
         {!assigned && <>
-          <label className="replacement-toggle"><input type="checkbox" checked={replace} onChange={(event) => { setReplace(event.target.checked); setDsn(""); }} />Replace PostgreSQL URL</label>
-          {replace && <label>New PostgreSQL URL<input type="password" value={dsn} onChange={(event) => setDsn(event.target.value)} autoComplete="off" maxLength={2048} placeholder="postgresql://user:password@host:5432/database" required /><span className="field-help">The replacement is checked automatically before saving. The existing URL is never returned to your browser.</span></label>}
+          <label className="replacement-toggle"><input type="checkbox" checked={replace} onChange={(event) => { setReplace(event.target.checked); }} />Replace connection settings</label>
+          {replace && <ConnectionInput endpoint={connection.endpoint} />}
         </>}
       </fieldset>}
       {error && <p role="alert">{error}</p>}

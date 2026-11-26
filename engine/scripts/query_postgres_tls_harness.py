@@ -13,16 +13,16 @@ from worker_harness import Worker
 from harness_control import Server
 
 
-def certificates(output):
+def certificates(output, hostname="localhost"):
     def run(args):
         with (output/'certificate-generation.log').open('a') as log:
             subprocess.run(['openssl']+args, check=True, stdout=log, stderr=log)
     for label in ['ca','wrong-ca']:
         run(['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj',f'/CN={label}',
              '-keyout',str(output/f'{label}.key'),'-out',str(output/f'{label}.pem')])
-    run(['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=localhost',
+    run(['req','-new','-newkey','rsa:2048','-nodes','-subj',f'/CN={hostname}',
          '-keyout',str(output/'server.key'),'-out',str(output/'server.csr')])
-    (output/'extensions.txt').write_text('subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n')
+    (output/'extensions.txt').write_text(f'subjectAltName=DNS:{hostname}\nextendedKeyUsage=serverAuth\n')
     run(['x509','-req','-in',str(output/'server.csr'),'-CA',str(output/'ca.pem'),
          '-CAkey',str(output/'ca.key'),'-CAcreateserial','-days','1',
          '-extfile',str(output/'extensions.txt'),'-out',str(output/'server.pem')])

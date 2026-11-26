@@ -148,6 +148,7 @@ async fn run_owned(
         ))
         .await
         .context("creating the query's destination schema")?;
+    drop(source);
     database
         .batch_execute(&format!(
             "CREATE SCHEMA IF NOT EXISTS pgderive_storage_{connection}"
