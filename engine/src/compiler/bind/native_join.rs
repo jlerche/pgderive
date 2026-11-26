@@ -103,7 +103,7 @@ impl Builder<'_> {
                 }
                 self.scalar(left, right, (alias, checked, condition.as_deref()))
             }
-            Tree::LateralTop { left, right, alias, condition, on, kind } => {
+            Tree::Lateral { left, right, alias, condition, on, kind } => {
                 let left = self.tree(*left)?;
                 let start = self.nodes.len();
                 let right = self.derived(right, alias)?;
@@ -113,7 +113,7 @@ impl Builder<'_> {
                     keys::condition(Some(&condition), &left.columns, &right.columns, &id, false)?;
                 ensure!(
                     !bound.keys.is_empty() && bound.predicate.is_none(),
-                    "lateral cutoff requires indexable equalities"
+                    "lateral correlation requires indexable equalities"
                 );
                 bound.predicate =
                     keys::lateral_predicate(on.as_deref(), &left.columns, &right.columns)?;
