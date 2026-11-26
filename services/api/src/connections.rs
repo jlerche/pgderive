@@ -74,7 +74,7 @@ pub async fn list(
     ))
 }
 
-fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
+pub fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
     if headers.get(ORIGIN).and_then(|value| value.to_str().ok()) == Some(&state.origin) {
         Ok(())
     } else {

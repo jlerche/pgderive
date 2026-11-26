@@ -1,93 +1,141 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import "./style.css";
-import { Organizations } from "./organizations.jsx";
+import {
+  BrowserRouter, Link, Navigate, Outlet, Route, Routes,
+  useLocation, useNavigate, useParams,
+} from "react-router-dom";
 import { request } from "./request.js";
-
-const auth = (path, body) => request(`/api/auth/${path}`, body);
+import { AuthPage } from "./auth.jsx";
+import { NewOrganization } from "./organizations.jsx";
+import { Connections, NewConnection } from "./connections.jsx";
+import { Queries, NewQuery, QueryDetail } from "./queries.jsx";
+import "./style.css";
 
 function App() {
   const [user, setUser] = useState(undefined);
-  const [signup, setSignup] = useState(true);
-  const [pending, setPending] = useState(false);
+  const [organizations, setOrganizations] = useState(null);
   const [error, setError] = useState("");
+  const navigate = useNavigate();
 
   useEffect(() => {
-    auth("get-session")
-      .then((session) => setUser(session?.user ?? null))
-      .catch(() => {
-        setError("Could not load your session.");
-        setUser(null);
-      });
+    request("/api/auth/get-session").then((session) => setUser(session?.user ?? null))
+      .catch(() => { setError("Could not load your session. Refresh to try again."); setUser(null); });
   }, []);
 
-  async function submit(event) {
-    event.preventDefault();
-    const fields = Object.fromEntries(new FormData(event.currentTarget));
-    setPending(true);
-    setError("");
-    try {
-      const result = await auth(signup ? "sign-up/email" : "sign-in/email", fields);
-      setUser(result.user);
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setPending(false);
+  useEffect(() => {
+    let active = true;
+    setOrganizations(null);
+    if (user) {
+      request("/api/auth/organization/list").then((items) => {
+        if (active) setOrganizations(items);
+      }).catch(() => {
+        if (active) setError("Could not load your organizations. Refresh to try again.");
+      });
     }
-  }
+    return () => { active = false; };
+  }, [user]);
 
   async function signOut() {
-    setPending(true);
-    setError("");
-    try {
-      await auth("sign-out", {});
-      setSignup(false);
-      setUser(null);
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setPending(false);
-    }
+    await request("/api/auth/sign-out", {});
+    setUser(null);
+    setOrganizations(null);
+    navigate("/sign-in");
   }
 
+  const home = organizations === null ? null : organizations.length
+    ? `/org/${organizations[0].id}/queries` : "/organizations/new";
+
+  if (user === undefined) return <div className="loading" role="status">Loading Pgderive…</div>;
+
   return (
-    <>
-      <header>pgderive<span>.</span></header>
-      <main>
-        {user === undefined ? (
-          <p role="status">Loading your session…</p>
-        ) : user ? (
-          <>
-            <h1>Welcome, {user.name}</h1>
-            <p>Signed in as {user.email}</p>
-            <Organizations key={user.id} />
-            <button type="button" disabled={pending} onClick={signOut}>Sign out</button>
-          </>
-        ) : (
-          <>
-            <h1>{signup ? "Create your account" : "Sign in to Pgderive"}</h1>
-            <form key={signup} onSubmit={submit}>
-              {signup && <label>Name<input name="name" autoComplete="name" required /></label>}
-              <label>Email<input name="email" type="email" autoComplete="email" required /></label>
-              <label>
-                Password
-                <input name="password" type="password" minLength={signup ? 8 : undefined}
-                  autoComplete={signup ? "new-password" : "current-password"} required />
-              </label>
-              <button type="submit" disabled={pending}>
-                {pending ? "Working…" : signup ? "Create account" : "Sign in"}
-              </button>
-            </form>
-            <button className="switch" type="button" disabled={pending}
-              onClick={() => { setError(""); setSignup(!signup); }}>
-              {signup ? "Already have an account? Sign in" : "New to Pgderive? Create an account"}
-            </button>
-          </>
-        )}
-        {error && <p role="alert">{error}</p>}
-      </main>
-    </>
+    <Routes>
+      <Route path="/sign-in" element={<AuthPage key="signin" onAuthenticated={setUser} user={user} home={home} loadError={error} signup={false} />} />
+      <Route path="/sign-up" element={<AuthPage key="signup" onAuthenticated={setUser} user={user} home={home} loadError={error} signup />} />
+      <Route element={user ? <Outlet /> : <RequireSignIn />}>
+        <Route path="/organizations/new" element={
+          <NewOrganization user={user} organizations={organizations} loadError={error} onCreated={(org) =>
+            setOrganizations((items) => [...(items ?? []), org])} onSignOut={signOut} />
+        } />
+        <Route path="/org/:organizationId" element={
+          <Shell user={user} organizations={organizations} onSignOut={signOut} error={error} />
+        }>
+          <Route index element={<Navigate to="queries" replace />} />
+          <Route path="connections" element={<Connections />} />
+          <Route path="connections/new" element={<NewConnection />} />
+          <Route path="queries" element={<Queries />} />
+          <Route path="queries/new" element={<NewQuery />} />
+          <Route path="queries/:queryId" element={<QueryDetail />} />
+        </Route>
+        <Route path="/" element={organizations ? <Navigate to={home} replace /> : <Loading error={error} />} />
+      </Route>
+      <Route path="*" element={<div className="auth-card"><h1>Page not found</h1><Link to="/">Open dashboard</Link></div>} />
+    </Routes>
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+function RequireSignIn() {
+  const location = useLocation();
+  return <Navigate to="/sign-in" replace state={{ from: location.pathname }} />;
+}
+
+function Loading({ error }) {
+  return <p role={error ? "alert" : "status"}>{error || "Loading organizations…"}</p>;
+}
+
+function Shell({ user, organizations, onSignOut, error }) {
+  const { organizationId } = useParams();
+  const location = useLocation();
+  const [signOutError, setSignOutError] = useState("");
+  const [pending, setPending] = useState(false);
+  const organization = organizations?.find(({ id }) => id === organizationId);
+  const base = `/org/${encodeURIComponent(organizationId)}`;
+  const section = location.pathname.startsWith(base + "/connections") ? "connections" : "queries";
+
+  async function leave() {
+    setPending(true);
+    try { await onSignOut(); } catch (failure) { setSignOutError(failure.message); }
+    finally { setPending(false); }
+  }
+
+  if (!organizations) return <div className="auth-card"><Loading error={error} /></div>;
+  if (!organization) return <div className="auth-card"><h1>Organization unavailable</h1><Link to="/">Choose an organization</Link></div>;
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <Link className="wordmark" to={base + "/queries"}>pgderive<span>.</span></Link>
+        <div className="organization-switcher">
+          <span>Organization</span>
+          <details onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }}>
+            <summary>{organization.name}<span aria-hidden="true">⌄</span></summary>
+            <div className="organization-options" onClick={(event) => {
+              if (event.target.closest("a")) event.currentTarget.closest("details").open = false;
+            }}>
+              {organizations.map(({ id, name }) => <Link key={id}
+                to={`/org/${id}/${section}`} aria-current={id === organizationId ? "true" : undefined}>{name}</Link>)}
+              <hr />
+              <Link to="/organizations/new"><span aria-hidden="true">＋</span> Create organization</Link>
+            </div>
+          </details>
+        </div>
+        <nav aria-label="Workspace">
+          <Link to={base + "/queries"} aria-current={section === "queries" ? "page" : undefined}>Queries</Link>
+          <Link to={base + "/connections"} aria-current={section === "connections" ? "page" : undefined}>Connections</Link>
+        </nav>
+        <div className="account">
+          <strong>{user.name}</strong><span>{user.email}</span>
+          <button className="secondary" disabled={pending} onClick={leave}>Sign out</button>
+          {signOutError && <p role="alert">{signOutError}</p>}
+        </div>
+      </aside>
+      <main className="workspace">
+        <div className="workspace-bar">{organization.name}<span> / {section === "queries" ? "Queries" : "Connections"}</span></div>
+        <div className="page-content"><Outlet key={organizationId} context={{ organizationId, base }} /></div>
+      </main>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<BrowserRouter><App /></BrowserRouter>);

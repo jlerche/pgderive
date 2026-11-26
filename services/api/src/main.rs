@@ -1,5 +1,6 @@
 //! Pgderive control plane HTTP API.
 mod connections;
+mod queries;
 
 use std::sync::Arc;
 
@@ -59,6 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dsn = std::env::var("PGDERIVE_DATABASE_URL")?;
     let origin = std::env::var("PGDERIVE_ORIGIN")?;
     let database = Arc::new(connections::initialize(&dsn).await?);
+    database.batch_execute(queries::SCHEMA).await?;
     let app = Router::new()
         .route(
             "/api/v1/organizations/{organization_id}",
@@ -71,6 +73,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}/test",
             post(connections::test),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/queries",
+            get(queries::list).post(queries::create),
         )
         .with_state(AppState { database, origin });
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3001").await?;

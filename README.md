@@ -52,3 +52,13 @@ A test opens the connection and runs `SELECT 1`. The test supports PostgreSQL
 connections without TLS and does not check CDC privileges. This local
 prototype stores connection URLs in the control-plane tmpfs database and
 returns only connection IDs and names to the dashboard.
+
+The Queries form saves SQL drafts against a connection in the selected
+organization. Drafts preserve the SQL text and are listed after reload.
+They await engine validation and worker activation. Creating a draft checks
+that the connection belongs to the same organization in the database insert.
+
+Dashboard navigation uses organization-specific URLs under `/org/{id}/`.
+Connections and queries each have a list and a dedicated creation page.
+Saved query drafts have detail URLs that support browser reloads and links.
+Sign-in, signup, and organization creation use their own routes.

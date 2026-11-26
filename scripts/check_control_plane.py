@@ -62,10 +62,29 @@ def check_connections(owner, outsider, path, suffix, owner_headers):
     )
     assert request(owner, f"{own}/{bad['id']}/test", body={}) == {"reachable": False}
 
+    check_queries(owner, outsider, path, other, saved["id"], owner_headers)
     request(outsider, own, status=403, headers=owner_headers)
     request(outsider, f"{own}/{saved['id']}/test", status=403, body={}, headers=owner_headers)
     assert request(outsider, other) == []
     request(outsider, f"{other}/{saved['id']}/test", status=404, body={})
+
+
+def check_queries(owner, outsider, path, other, connection_id, owner_headers):
+    own = path + "/queries"
+    foreign = other.removesuffix("/connections") + "/queries"
+    query = {"connection_id": connection_id, "name": "Product totals",
+             "sql": "SELECT product_id, sum(amount) FROM orders GROUP BY product_id"}
+    assert request(owner, own) == []
+    request(owner, own, status=400, body={**query, "sql": " "})
+    request(owner, own, status=403, body=query, headers={"Origin": "https://example.com"})
+    saved = request(owner, own, status=201, body=query)
+    assert saved == {**query, "id": saved["id"], "state": "draft"}
+    assert request(owner, own) == [saved]
+    request(outsider, own, status=403, headers=owner_headers)
+    request(outsider, own, status=403, body=query, headers=owner_headers)
+    assert request(outsider, foreign) == []
+    request(outsider, foreign, status=404, body=query)
+    assert request(outsider, foreign) == []
 
 
 def main():
