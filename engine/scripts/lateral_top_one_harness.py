@@ -8,7 +8,7 @@ from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
 from worker_harness import History, run_modes
 
-MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on', 'tree-on', 'all')
+MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on', 'tree-on', 'all', 'distinct')
 
 
 class LatestStatus(SqlFixture):
@@ -17,7 +17,8 @@ class LatestStatus(SqlFixture):
         self.orders, self.statuses = self.name + '.auction', self.name + '.bid'
         self.on = mode in ('left-on', 'inner-on', 'tree-on')
         self.region = self.name + '.region' if mode == 'tree-on' else None
-        self.limit = None if mode == 'all' else 1 if mode == 'one' or self.on else 2
+        self.distinct = mode == 'distinct'
+        self.limit = None if mode in ('all', 'distinct') else 1 if mode == 'one' or self.on else 2
         self.offset = 1 if mode in ('page', 'cross-page') else 0
         self.join = {'cross-page': 'CROSS', 'inner-on': 'INNER'}.get(mode, 'LEFT')
         self.sql(f"""ALTER TABLE {self.statuses} ADD COLUMN status text COLLATE "C",
@@ -35,6 +36,10 @@ class LatestStatus(SqlFixture):
         if self.limit != 1:
             self.sql(f"""INSERT INTO {self.statuses}(id,auction,price,status,seen,eligible)
                 VALUES(8,1,20,'shipped','2024-01-01 02:00:00.123',true)""")
+        if self.distinct:
+            self.sql(f"""INSERT INTO {self.statuses}(id,auction,price,status,seen,eligible)
+                VALUES(9,2,20,'shipped','2024-01-01 02:00:00.123',true),
+                      (10,3,NULL,NULL,'2024-01-04',true)""")
         if self.region:
             self.sql(f"""CREATE TABLE {self.region}(customer bigint PRIMARY KEY, ceiling bigint);
                 ALTER TABLE {self.region} REPLICA IDENTITY FULL;
@@ -57,7 +62,7 @@ class LatestStatus(SqlFixture):
         self.query = f"""SELECT a.category AS customer, p.status, p.seen, p.amount
             FROM {source}
             {self.join} JOIN LATERAL (
-                SELECT s.status, s.seen, s.price AS amount FROM {self.statuses} s
+                SELECT {'DISTINCT ' if self.distinct else ''}s.status, s.seen, s.price AS amount FROM {self.statuses} s
                 WHERE s.auction=a.group_id AND s.eligible=true
                 {ordered}
             ) p{condition}"""
@@ -92,8 +97,9 @@ class LatestStatus(SqlFixture):
                            and s['price'] <= ceiling]
             if not winners and self.join == 'LEFT':
                 bag[order['category'], None, None, None] += 1
-            for winner in winners:
-                bag[order['category'], winner['status'], winner['seen'], winner['price']] += 1
+            values = [(winner['status'], winner['seen'], winner['price']) for winner in winners]
+            for payload in set(values) if self.distinct else values:
+                bag[(order['category'], *payload)] += 1
         self.verify_memory(bag)
 
 
@@ -113,6 +119,11 @@ def qualify(output, command, mode):
             fixture.rejected(command, 'excessive-page', fixture.query.replace('OFFSET 1', 'OFFSET 1023'))
             error = (output / 'excessive-page' / 'stderr.log').read_text()
             assert 'LIMIT + OFFSET <= 1024' in error, error
+        if fixture.distinct:
+            ordered = fixture.query.replace(') p ON', 'ORDER BY s.status LIMIT 1) p ON')
+            fixture.rejected(command, 'distinct-cutoff', ordered)
+            error = (output / 'distinct-cutoff' / 'stderr.log').read_text()
+            assert 'lateral DISTINCT requires a plain unordered SELECT' in error, error
         cutoff_update = ''
         if fixture.region:
             cutoff_update = (f'; UPDATE {fixture.region} SET ceiling=60 WHERE customer=2'
@@ -142,6 +153,7 @@ def qualify(output, command, mode):
             'cold_restart': True, 'ambiguous_order_rejected': fixture.limit is not None,
             'limit': fixture.limit, 'offset': fixture.offset,
             'join': fixture.join.lower(), 'post_cutoff_on': fixture.on,
+            'distinct': fixture.distinct,
         }) + '\n')
 
 

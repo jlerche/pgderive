@@ -46,7 +46,7 @@ or supplying a report with missing histories or oracle checks.
 
 ## Focused live boundaries
 
-The default worker suite retains 173 result cases plus rebuild and tenant reports:
+The default worker suite retains 174 result cases plus rebuild and tenant reports:
 
 - A memtable/checkpoint case and publication while a checkpoint upload is held.
 - Real result-table pgoutput decoding, PostgreSQL codec/support checks and
@@ -66,7 +66,7 @@ The default worker suite retains 173 result cases plus rebuild and tenant report
 - Latest-status report using equality-correlated ORDER BY and LIMIT 1.
 - Scalar cardinality and repair, including a distinct-value lookup per key.
 - Per-order grouped scalar and lateral counts with HAVING and cold restart.
-- Multi-column latest-row LEFT, INNER and CROSS JOIN LATERAL, including all matching rows, offset pages, post-cutoff predicates, and a joined left input.
+- Multi-column latest-row LEFT, INNER and CROSS JOIN LATERAL, including all matching rows, distinct payloads, offset pages, post-cutoff predicates, and a joined left input.
 
 The tenant-storage scenario uses a small three-database, two-tenant fixture.
 It queues source mutations before waiting on their WAL fences, then stops
@@ -120,7 +120,7 @@ phases and the semantic-report verifier to pass. A unit or semantic-report
 failure still waits for live cleanup/evidence preservation before returning an
 error. In the full profile, the same isolated lanes run replication, the
 PostgreSQL expression-error corpus, the complete query matrix and operational
-harnesses. The full worker verifier requires 953 distinct result reports and
+harnesses. The full worker verifier requires 954 distinct result reports and
 the named rebuild, health, TLS, recovery, container and capacity evidence. The expression-error shards retain all 1,286 cases in the original
 order within each shard; the gate verifies each shard against the pinned corpus.
 The 80 composition-matrix histories also run in shards with complete transactions
