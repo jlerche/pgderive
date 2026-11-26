@@ -8,7 +8,7 @@ from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
 from worker_harness import History, run_modes
 
-MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on', 'tree-on')
+MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on', 'tree-on', 'all')
 
 
 class LatestStatus(SqlFixture):
@@ -17,7 +17,7 @@ class LatestStatus(SqlFixture):
         self.orders, self.statuses = self.name + '.auction', self.name + '.bid'
         self.on = mode in ('left-on', 'inner-on', 'tree-on')
         self.region = self.name + '.region' if mode == 'tree-on' else None
-        self.limit = 1 if mode == 'one' or self.on else 2
+        self.limit = None if mode == 'all' else 1 if mode == 'one' or self.on else 2
         self.offset = 1 if mode in ('page', 'cross-page') else 0
         self.join = {'cross-page': 'CROSS', 'inner-on': 'INNER'}.get(mode, 'LEFT')
         self.sql(f"""ALTER TABLE {self.statuses} ADD COLUMN status text COLLATE "C",
@@ -32,7 +32,7 @@ class LatestStatus(SqlFixture):
                 (4,NULL,40,'unmatched','2024-01-03',true),
                 (5,1,50,'ineligible','2024-01-03',false),
                 (6,3,NULL,NULL,'2024-01-04',true)""")
-        if self.limit == 2:
+        if self.limit != 1:
             self.sql(f"""INSERT INTO {self.statuses}(id,auction,price,status,seen,eligible)
                 VALUES(8,1,20,'shipped','2024-01-01 02:00:00.123',true)""")
         if self.region:
@@ -44,6 +44,9 @@ class LatestStatus(SqlFixture):
             self.sql(f"""ALTER TABLE {self.orders} ADD COLUMN ceiling bigint;
                 UPDATE {self.orders} SET ceiling=CASE id WHEN 1 THEN 15 WHEN 2 THEN 25 END""")
         offset_clause = f' OFFSET {self.offset}' if self.offset else ''
+        ordered = ''
+        if self.limit is not None:
+            ordered = f'ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT {self.limit}{offset_clause}'
         condition = '' if self.join == 'CROSS' else ' ON true'
         if self.on:
             condition = ' ON p.amount <= a.ceiling'
@@ -56,7 +59,7 @@ class LatestStatus(SqlFixture):
             {self.join} JOIN LATERAL (
                 SELECT s.status, s.seen, s.price AS amount FROM {self.statuses} s
                 WHERE s.auction=a.group_id AND s.eligible=true
-                ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT {self.limit}{offset_clause}
+                {ordered}
             ) p{condition}"""
 
     def verify(self):
@@ -79,8 +82,10 @@ class LatestStatus(SqlFixture):
             key = order['group_id']
             candidates = [s for s in statuses
                           if key is not None and s['auction'] == key and s['eligible'] is True]
-            winners = sorted(candidates, key=lambda s: (s['seen'] is not None, s['seen'], s['id']),
-                             reverse=True)[self.offset:self.offset + self.limit]
+            winners = candidates
+            if self.limit is not None:
+                winners = sorted(candidates, key=lambda s: (s['seen'] is not None, s['seen'], s['id']),
+                                 reverse=True)[self.offset:self.offset + self.limit]
             if self.on:
                 ceiling = order['ceiling']
                 winners = [s for s in winners if ceiling is not None and s['price'] is not None
@@ -96,9 +101,10 @@ def qualify(output, command, mode):
     fixture = LatestStatus(output, mode)
     a, b = fixture.orders, fixture.statuses
     with fixture.managed():
-        fixture.rejected(command, 'ambiguous-cutoff', fixture.query.replace(', s.id DESC', ''))
-        error = (output / 'ambiguous-cutoff' / 'stderr.log').read_text()
-        assert 'correlated row cutoff requires ORDER BY' in error, error
+        if fixture.limit is not None:
+            fixture.rejected(command, 'ambiguous-cutoff', fixture.query.replace(', s.id DESC', ''))
+            error = (output / 'ambiguous-cutoff' / 'stderr.log').read_text()
+            assert 'correlated row cutoff requires ORDER BY' in error, error
         if mode == 'two':
             fixture.rejected(command, 'excessive-cutoff', fixture.query.replace('LIMIT 2', 'LIMIT 1025'))
             error = (output / 'excessive-cutoff' / 'stderr.log').read_text()
@@ -133,7 +139,7 @@ def qualify(output, command, mode):
         ))
         (output / 'result.json').write_text(json.dumps({
             'native_binary_and_metadata': True, 'independent_oracle': True,
-            'cold_restart': True, 'ambiguous_order_rejected': True,
+            'cold_restart': True, 'ambiguous_order_rejected': fixture.limit is not None,
             'limit': fixture.limit, 'offset': fixture.offset,
             'join': fixture.join.lower(), 'post_cutoff_on': fixture.on,
         }) + '\n')

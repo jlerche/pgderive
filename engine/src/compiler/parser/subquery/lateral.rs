@@ -52,17 +52,22 @@ fn lower(
 ) -> Result<Tree> {
     let kind = join_kind(join)?;
     let on = join.quals.clone().filter(|value| !super::super::lookup::on_true(value));
-    let alias = rhs.alias.as_ref().context("lateral cutoff requires an alias")?;
-    ensure!(alias.colnames.is_empty(), "lateral cutoff column alias list unsupported");
+    let alias = rhs.alias.as_ref().context("lateral input requires an alias")?;
+    ensure!(alias.colnames.is_empty(), "lateral column alias list unsupported");
     let grouped = !inner.group_clause.is_empty();
+    let ordered = super::membership_ordered(&inner);
     if grouped {
         super::scalar::validate_grouped_count(&inner, &correlation)?;
     } else {
         scalar_input::validate(&inner, scalar_input::Input::Scalar)?;
-        validate_cutoff(&inner, &correlation)?;
+        super::scalar::validate_column_equalities(&correlation)?;
+        ensure!(inner.distinct_clause.is_empty(), "lateral row selection excludes DISTINCT");
+        if ordered {
+            validate_cutoff(&inner)?;
+        }
     }
     let start = inner.target_list.len();
-    ensure!(start > 0, "lateral cutoff requires explicit projected columns");
+    ensure!(start > 0, "lateral input requires explicit projected columns");
     let mut equalities = Vec::new();
     for (index, (outer, value)) in correlation.pairs.into_iter().enumerate() {
         let label = format!("\0lateral_key_{index}");
@@ -71,7 +76,7 @@ fn lower(
     }
     let end = inner.target_list.len();
     let mut right = query(&inner)?;
-    if !grouped {
+    if ordered {
         let Parsed::Ordered(ordered) = &mut right else {
             anyhow::bail!("lateral cutoff requires an ordinary ordered SELECT");
         };
@@ -97,17 +102,15 @@ fn join_kind(join: &pg::JoinExpr) -> Result<Kind> {
     }
 }
 
-fn validate_cutoff(inner: &pg::SelectStmt, correlation: &correlation::Correlation) -> Result<()> {
-    super::scalar::validate_column_equalities(correlation)?;
+fn validate_cutoff(inner: &pg::SelectStmt) -> Result<()> {
     let bounds = super::super::ordering::bounds(inner)?;
     ensure!(
         !inner.sort_clause.is_empty()
             && bounds.limit.is_some_and(|limit| {
                 limit > 0 && limit.checked_add(bounds.offset).is_some_and(|end| end <= 1024)
             })
-            && inner.distinct_clause.is_empty()
             && !bounds.with_ties,
-        "lateral cutoff requires ORDER BY, positive LIMIT and LIMIT + OFFSET <= 1024 without DISTINCT or WITH TIES"
+        "lateral cutoff requires ORDER BY, positive LIMIT and LIMIT + OFFSET <= 1024 without WITH TIES"
     );
     super::scalar::validate_order_columns(inner)
 }
