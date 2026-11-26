@@ -1,12 +1,13 @@
-use std::time::Duration;
-
+use crate::connection_diagnostics;
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header::ORIGIN},
 };
 use serde::{Deserialize, Serialize};
-use tokio_postgres::{Client, Config, NoTls, config::Host};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio_postgres::{Client, Config, NoTls, Row, config::Host};
 
 use crate::{AppState, organization_user};
 
@@ -18,6 +19,9 @@ const SCHEMA: &str = "
         dsn text NOT NULL
     );
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'checking';
+    ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics jsonb;
+    ALTER TABLE connections ADD COLUMN IF NOT EXISTS checked_at timestamptz;
+    ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics_at timestamptz;
     CREATE INDEX IF NOT EXISTS connections_organization ON connections(organization_id, id);";
 
 async fn open(dsn: &str) -> Result<Client, tokio_postgres::Error> {
@@ -45,6 +49,34 @@ pub struct Connection {
     id: i64,
     name: String,
     status: String,
+    endpoint: Value,
+    diagnostics: Option<Value>,
+    checked_at: Option<String>,
+    diagnostics_at: Option<String>,
+}
+
+const SELECT: &str = "SELECT *,CASE WHEN checked_at IS NULL THEN 'checking' WHEN checked_at<clock_timestamp()-interval '90 seconds' THEN 'stale' ELSE status END AS observed_status,
+    to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text FROM connections WHERE organization_id=$1";
+
+fn connection(row: &Row) -> Connection {
+    let dsn: String = row.get("dsn");
+    Connection {
+        id: row.get("id"),
+        name: row.get("name"),
+        status: row.get("observed_status"),
+        endpoint: endpoint(&dsn),
+        diagnostics: row.get("diagnostics"),
+        checked_at: row.get("checked_at_text"),
+        diagnostics_at: row.get("diagnostics_at_text"),
+    }
+}
+
+fn endpoint(dsn: &str) -> Value {
+    // URLs were validated before storage. Never return the URL, password, or options.
+    dsn.parse::<Config>().map_or(Value::Null,|config| {
+        let host=match config.get_hosts().first() {Some(Host::Tcp(host)) => Some(host.as_str()), _ => None};
+        json!({"host":host,"port":config.get_ports().first().copied().unwrap_or(5432),"database":config.get_dbname(),"user":config.get_user(),"transport":"unencrypted"})
+    })
 }
 
 pub async fn list(
@@ -55,21 +87,10 @@ pub async fn list(
     organization_user(&org, &headers)?;
     let rows = state
         .database
-        .query(
-            "SELECT id, name, status FROM connections WHERE organization_id = $1 ORDER BY id",
-            &[&org],
-        )
+        .query(&format!("{SELECT} ORDER BY id"), &[&org])
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|row| Connection {
-                id: row.get(0),
-                name: row.get(1),
-                status: row.get(2),
-            })
-            .collect(),
-    ))
+    Ok(Json(rows.iter().map(connection).collect()))
 }
 
 pub fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
@@ -109,7 +130,8 @@ pub async fn create(
             "Enter a connection name and a valid PostgreSQL URL.",
         ));
     }
-    if !probe(&input.dsn).await {
+    let probe = connection_diagnostics::probe(&input.dsn).await;
+    if !probe.reachable {
         return Err(crate::queries::error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Cannot connect to PostgreSQL. Check the credentials, hostname, and network access.",
@@ -118,31 +140,12 @@ pub async fn create(
     let row = state
         .database
         .query_one(
-            "INSERT INTO connections (organization_id, name, dsn, status) VALUES ($1, $2, $3, 'ready') RETURNING id",
-            &[&org, &name, &input.dsn],
+            "INSERT INTO connections (organization_id, name, dsn, status,diagnostics,checked_at,diagnostics_at) VALUES ($1, $2, $3, 'ready',$4,clock_timestamp(),CASE WHEN $4::jsonb IS NOT NULL THEN clock_timestamp() END) RETURNING *,status AS observed_status,to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text",
+            &[&org, &name, &input.dsn,&probe.diagnostics],
         )
         .await
         .map_err(|_| crate::queries::error(StatusCode::INTERNAL_SERVER_ERROR,"Could not save the connection."))?;
-    Ok((
-        StatusCode::CREATED,
-        Json(Connection {
-            id: row.get(0),
-            name: name.to_owned(),
-            status: "ready".into(),
-        }),
-    ))
-}
-
-async fn probe(dsn: &str) -> bool {
-    tokio::time::timeout(Duration::from_secs(4), async {
-        let (client, driver) = tokio_postgres::connect(dsn, NoTls).await?;
-        tokio::select! {
-            result = client.simple_query("SELECT 1") => result.map(|_| true),
-            result = driver => result.map(|()| false),
-        }
-    })
-    .await
-    .is_ok_and(|result| matches!(result, Ok(true)))
+    Ok((StatusCode::CREATED, Json(connection(&row))))
 }
 
 pub async fn monitor(database: std::sync::Arc<Client>) {
@@ -154,15 +157,16 @@ pub async fn monitor(database: std::sync::Arc<Client>) {
             for row in rows {
                 let id: i64 = row.get(0);
                 let dsn: String = row.get(1);
-                let status = if probe(&dsn).await {
+                let probe = connection_diagnostics::probe(&dsn).await;
+                let status = if probe.reachable {
                     "ready"
                 } else {
                     "unreachable"
                 };
                 if let Err(error) = database
                     .execute(
-                        "UPDATE connections SET status=$2 WHERE id=$1",
-                        &[&id, &status],
+                        "UPDATE connections SET status=$2,checked_at=clock_timestamp(),diagnostics=COALESCE($3,diagnostics),diagnostics_at=CASE WHEN $3::jsonb IS NULL THEN diagnostics_at ELSE clock_timestamp() END WHERE id=$1",
+                        &[&id, &status,&probe.diagnostics],
                     )
                     .await
                 {
@@ -182,16 +186,26 @@ pub async fn detail(
     organization_user(&org, &headers)?;
     let row = state
         .database
-        .query_opt(
-            "SELECT id,name,status FROM connections WHERE organization_id=$1 AND id=$2",
-            &[&org, &id],
-        )
+        .query_opt(&format!("{SELECT} AND id=$2"), &[&org, &id])
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(Connection {
-        id: row.get(0),
-        name: row.get(1),
-        status: row.get(2),
-    }))
+    Ok(Json(connection(&row)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::endpoint;
+    #[test]
+    fn endpoint_never_exposes_passwords_or_extra_url_options() {
+        let safe = endpoint(
+            "postgresql://reader:private-secret@db:5433/data?application_name=another-secret",
+        );
+        assert_eq!(safe["host"], "db");
+        assert_eq!(safe["port"], 5433);
+        assert_eq!(safe["database"], "data");
+        assert_eq!(safe["user"], "reader");
+        assert!(!safe.to_string().contains("secret"));
+        assert!(endpoint("invalid").is_null());
+    }
 }

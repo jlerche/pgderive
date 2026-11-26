@@ -2,7 +2,7 @@
 pub(super) mod attempts;
 mod heartbeat;
 use anyhow::{Result, ensure};
-pub(super) use heartbeat::{Monitor, Reporter};
+pub(super) use heartbeat::{Monitor, Reporter, ownership};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_postgres::GenericClient;

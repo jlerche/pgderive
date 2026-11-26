@@ -50,8 +50,20 @@ PostgreSQL connection. The local Compose fixture URL is
 `postgresql://pgderive_fixture:local_fixture@control-db:5432/pgderive_fixture`.
 Onboarding automatically opens the connection and runs `SELECT 1`. Success saves
 it as Ready; invalid credentials or unreachable databases return a form error.
-A background check refreshes saved connection status every 30 seconds (plus
-probe duration). This connectivity check supports PostgreSQL without TLS;
+A background check refreshes saved connection status every 30 seconds plus the
+duration of the complete probe pass. Status becomes stale if the last check is
+older than 90 seconds. The connection detail page shows password-free endpoint
+fields, PostgreSQL version, logical WAL configuration, directly declared role
+privileges, identity-function and destination-schema permissions, and publications.
+A missing direct REPLICATION flag does not reject provider-managed access.
+Setup diagnostics are observations; query startup remains authoritative. If a
+metadata read fails after SELECT 1 succeeds, SQL reachability remains Ready and
+metadata is unavailable (or explicitly timestamped as a previous observation).
+
+The Replication view lists only slot names already assigned by engine observations
+to this organization and connection, including missing assigned slots. Source
+slot activity, retained WAL, and invalidation state are read afresh every ten
+seconds. Other organizations' slots on the same source are never enumerated. This connectivity check supports PostgreSQL without TLS;
 query creation checks the additional engine requirements. This local
 prototype stores connection URLs in the control-plane tmpfs database and
 returns only connection IDs and names to the dashboard.
@@ -102,8 +114,26 @@ with the worker, preserving the engine's loopback-only HTTP fixture policy.
 Only the local sample credentials are copied into a private tmpfs credential
 file. Real deployments need HTTPS object storage, TLS database connections,
 secret management, and persistent infrastructure. Query editing, deletion,
-and operator retries are subsequent slices.
+and explicit rebuild/restart are subsequent slices.
 
 Dashboard navigation uses organization-specific URLs under `/org/{id}/`.
 Connections and queries have separate list, creation, and query detail pages.
 Sign-in, signup, and organization creation use their own routes.
+
+
+### Query lifecycle
+
+Query detail supports pause, resume, and retry through organization-scoped POST
+`/api/v1/organizations/{org}/queries/{id}/actions`. Requests include an action and
+the current generation; stale/invalid transitions return 409. Pause is asynchronous:
+the supervisor closes the engine control pipe, drains committed publication, and
+confirms no engine ownership lease or active assigned replication connection remains
+before reporting Paused. If source state cannot be observed, it stays Pausing.
+Resume and retry fence older attempts with a new generation and preserve SQL and
+durable progress. Retry does not bypass incompatible semantic state or rebuild it.
+
+Paused queries preserve committed results, the source slot and durable state.
+Source changes are consumed after resume. PostgreSQL can continue retaining WAL
+while paused; this does not solve WAL-retention policy. Source rows are never
+reset by these controls. The [review checklist](docs/dashboard-review.md) records
+completed, partial, remaining and deliberately omitted review requests.

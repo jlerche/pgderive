@@ -1,10 +1,13 @@
 import React from "react";
 
 const states = {
+  paused: { label: "Paused", tone: "neutral" },
+  pausing: { label: "Pausing", tone: "progress", busy: true },
   running: { label: "Running", tone: "success" },
   ready: { label: "Ready", tone: "success" },
   provisioning: { label: "Provisioning", tone: "progress", busy: true },
   checking: { label: "Checking", tone: "progress", busy: true },
+  stale: { label: "Check stale", tone: "warning" },
   recovering: { label: "Recovering", tone: "warning" },
   failed: { label: "Failed", tone: "danger" },
   unreachable: { label: "Unreachable", tone: "danger" },

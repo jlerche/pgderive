@@ -1,5 +1,7 @@
 import React, { useState } from "react";
-import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { ConnectionOverview, ConnectionSlots } from "./connection-details.jsx";
+import { timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
 import { useDetailName } from "./resources.js";
 import { Queries } from "./queries.jsx";
@@ -20,7 +22,7 @@ export function Connections() {
       {!items && !error && <p role="status">Loading connections…</p>}
       {items?.length === 0 && <div className="empty-state"><h2>Connect your first database</h2><p>Add a PostgreSQL connection to get started.</p><Link to={base + "/connections/new"}>Add connection →</Link></div>}
       {items?.length > 0 && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Status</th></tr></thead>
-        <tbody>{items.map((item) => <tr key={item.id}><td><Link to={base + "/connections/" + item.id}>{item.name}</Link></td><td className="muted">PostgreSQL</td>
+        <tbody>{items.map((item) => <tr key={item.id}><td><Link to={base + "/connections/" + item.id}>{item.name}</Link><div className="connection-endpoint">{item.endpoint?.host}:{item.endpoint?.port} / {item.endpoint?.database}</div></td><td className="muted">PostgreSQL</td>
           <td><StatusBadge state={item.status} /></td></tr>)}</tbody>
       </table></div>}
     </>
@@ -36,12 +38,13 @@ export function NewConnection() {
 
   async function create(event) {
     event.preventDefault();
+    if (pending) return;
     const body = Object.fromEntries(new FormData(event.currentTarget));
     setPending(true);
     setError("");
     try {
-      await request(`/api/v1/organizations/${organizationId}/connections`, body);
-      if (mounted.current) navigate(base + "/connections");
+      const connection = await request(`/api/v1/organizations/${organizationId}/connections`, body);
+      if (mounted.current) navigate(base + "/connections/" + connection.id);
     } catch (failure) { if (mounted.current) setError(failure.message); }
     finally { if (mounted.current) setPending(false); }
   }
@@ -54,7 +57,7 @@ export function NewConnection() {
       <form onSubmit={create}>
         <label>Connection name<input name="name" maxLength={100} placeholder="Production database" required /></label>
         <label>PostgreSQL URL<input name="dsn" type="password" autoComplete="off" maxLength={2048} placeholder="postgresql://user:password@host:5432/database" required />
-          <span className="field-help">Use a database hostname reachable from the Pgderive server. This local version supports connections without TLS.</span></label>
+          <span className="field-help">Use a database hostname reachable from the Pgderive server. Encrypted connections are not supported by this deployment.</span></label>
         <div className="form-actions"><button disabled={pending}>{pending ? "Connecting…" : "Add connection"}</button><Link to={base + "/connections"}>Cancel</Link></div>
       </form>
       {error && <p role="alert">{error}</p>}
@@ -65,6 +68,8 @@ export function NewConnection() {
 export function ConnectionDetail() {
   const { organizationId, base } = useOutletContext();
   const { connectionId } = useParams();
+  const [search] = useSearchParams();
+  const view = ["overview","queries","replication"].includes(search.get("view")) ? search.get("view") : "overview";
   const path = `/api/v1/organizations/${organizationId}/connections/${connectionId}`;
   const { value: connection, error } = useLiveResource(path);
   useDetailName(connection?.name);
@@ -73,7 +78,11 @@ export function ConnectionDetail() {
     {!connection && !error && <p role="status">Loading connection…</p>}
     {connection && <>
       <div className="page-heading"><h1>{connection.name}</h1><StatusBadge state={connection.status} /></div>
-      <Queries connectionId={connection.id} />
+      <p className="field-help">SQL connectivity last checked {timestamp(connection.checked_at)}. Status is refreshed automatically.</p>
+      <nav className="detail-tabs" aria-label="Connection sections">{["overview","queries","replication"].map((item) => <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "overview" ? "Overview" : item === "queries" ? "Queries" : "Replication"}</Link>)}</nav>
+      {view === "overview" && <ConnectionOverview connection={connection} />}
+      {view === "queries" && <Queries connectionId={connection.id} />}
+      {view === "replication" && <ConnectionSlots key={path} path={path} base={base} />}
     </>}
   </>;
 }
