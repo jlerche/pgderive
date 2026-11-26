@@ -196,3 +196,5 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .query-list-table { min-width: 880px; }
 .query-list-table td { vertical-align: top; }
 .query-list-table time { font-size: .82rem; color: var(--muted); }
+.replacement-toggle { display: flex; align-items: center; gap: .6rem; }
+.replacement-toggle input { width: auto; }

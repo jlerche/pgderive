@@ -19,6 +19,7 @@ pub enum Action {
     Pause,
     Resume,
     Retry,
+    Restart,
     Delete,
 }
 
@@ -48,6 +49,12 @@ pub async fn change(
             "running",
             "provisioning",
             "desired_state='paused' AND state='paused' AND operation='run'",
+            true,
+        ),
+        Action::Restart => (
+            "running",
+            "restarting",
+            "operation='run' AND state IN ('running','provisioning','paused','failed')",
             true,
         ),
         Action::Retry => ("running", "provisioning", "state='failed'", true),

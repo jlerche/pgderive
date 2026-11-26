@@ -77,7 +77,7 @@ export function ConnectionDetail() {
     {error && <p role="alert">{error}</p>}
     {!connection && !error && <p role="status">Loading connection…</p>}
     {connection && <>
-      <div className="page-heading"><h1>{connection.name}</h1><StatusBadge state={connection.status} /></div>
+      <div className="page-heading"><h1>{connection.name}</h1><div className="query-header-actions"><StatusBadge state={connection.status} /><Link className="button secondary" to={base + "/connections/" + connection.id + "/edit"}>Edit</Link><Link className="button secondary" to={base + "/connections/" + connection.id + "/delete"}>Delete</Link></div></div>
       <p className="field-help">SQL connectivity last checked {timestamp(connection.checked_at)}. Status is refreshed automatically.</p>
       <nav className="detail-tabs" aria-label="Connection sections">{["overview","queries","replication"].map((item) => <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "overview" ? "Overview" : item === "queries" ? "Queries" : "Replication"}</Link>)}</nav>
       {view === "overview" && <ConnectionOverview connection={connection} />}

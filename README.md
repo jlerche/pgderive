@@ -150,3 +150,15 @@ uses engine removal for all generations, slots, results and memberships before
 removing the control-plane record. Physical object reclamation respects engine
 reader roots and GC rules. Cleanup failures retain a retryable query record;
 source tables and other queries are never removed.
+
+Connection edit/delete uses optimistic revisions and locks the connection row
+against query creation. Renaming does not restart assigned queries. Replacing a
+URL or deleting a connection requires no assigned queries, including paused,
+failed, or cleanup-pending queries. Replacement URLs undergo the same automatic
+checks as onboarding; stored URLs are never returned to the edit form. In-use
+credential rotation is not implemented yet. Health probes are revision-fenced and
+skip locked rows so old observations cannot overwrite replacement diagnostics.
+
+Query `restart` advances the attempt generation, drains the previous worker, and
+resumes the existing SQL and durable source progress. It preserves committed
+results and the replication slot; `rebuild` remains the fresh-snapshot operation.

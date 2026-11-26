@@ -98,6 +98,7 @@ export function QueryDetail() {
       <div className="page-heading"><h1>{query.name}</h1><div className="query-header-actions"><StatusBadge state={query.state} /><QueryActions key={path} query={query} path={path} /></div></div>
       <ConnectionLink query={query} base={base} />
       {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
+      {query.state === "restarting" && <p role="status">Stopping the current worker and resuming this query from its durable progress. Existing results are preserved.</p>}
       {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
       {query.state === "failed" && <section className="query-failure" role="alert"><h2>{query.operation === "delete" ? "Deletion stopped" : query.operation === "rebuild" ? "Rebuild stopped" : "Query stopped"}</h2><p>{query.error}</p><p className="field-help">Fix the source or permission issue, then retry. Retry continues the requested operation; incompatible query state requires an explicit rebuild.</p></section>}
       {query.state === "rebuilding" && <p role="status">Stopping maintenance and building a fresh snapshot. The previous result remains available until cutover. This page updates automatically.</p>}

@@ -1,6 +1,7 @@
 import React from "react";
 
 const states = {
+  restarting: { label: "Restarting", tone: "progress", busy: true },
   rebuilding: { label: "Rebuilding", tone: "progress", busy: true },
   deleting: { label: "Deleting", tone: "progress", busy: true },
   paused: { label: "Paused", tone: "neutral" },
@@ -15,7 +16,7 @@ const states = {
   unreachable: { label: "Unreachable", tone: "danger" },
 };
 
-export const queryStatuses = ["running", "provisioning", "rebuilding", "pausing", "paused", "recovering", "deleting", "failed"].map((value) => ({ value, label: states[value].label }));
+export const queryStatuses = ["running", "provisioning", "restarting", "rebuilding", "pausing", "paused", "recovering", "deleting", "failed"].map((value) => ({ value, label: states[value].label }));
 
 export function StatusBadge({ state }) {
   const status = states[state] || { label: "Unknown status", tone: "neutral" };
