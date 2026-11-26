@@ -50,8 +50,20 @@ PostgreSQL connection. The local Compose fixture URL is
 `postgresql://pgderive_fixture:local_fixture@control-db:5432/pgderive_fixture`.
 Onboarding automatically opens the connection and runs `SELECT 1`. Success saves
 it as Ready; invalid credentials or unreachable databases return a form error.
-A background check refreshes saved connection status every 30 seconds (plus
-probe duration). This connectivity check supports PostgreSQL without TLS;
+A background check refreshes saved connection status every 30 seconds plus the
+duration of the complete probe pass. Status becomes stale if the last check is
+older than 90 seconds. The connection detail page shows password-free endpoint
+fields, PostgreSQL version, logical WAL configuration, directly declared role
+privileges, identity-function and destination-schema permissions, and publications.
+A missing direct REPLICATION flag does not reject provider-managed access.
+Setup diagnostics are observations; query startup remains authoritative. If a
+metadata read fails after SELECT 1 succeeds, SQL reachability remains Ready and
+metadata is unavailable (or explicitly timestamped as a previous observation).
+
+The Replication view lists only slot names already assigned by engine observations
+to this organization and connection, including missing assigned slots. Source
+slot activity, retained WAL, and invalidation state are read afresh every ten
+seconds. Other organizations' slots on the same source are never enumerated. This connectivity check supports PostgreSQL without TLS;
 query creation checks the additional engine requirements. This local
 prototype stores connection URLs in the control-plane tmpfs database and
 returns only connection IDs and names to the dashboard.

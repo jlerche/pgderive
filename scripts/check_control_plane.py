@@ -56,17 +56,24 @@ def check_connections(owner, outsider, path, suffix, owner_headers):
     request(owner, own, status=400, body={**item, "dsn": "file:///invalid"})
     request(owner, own, status=403, body=item, headers={"Origin": "https://example.com"})
     saved = request(owner, own, status=201, body=item)
-    assert saved == {"id": saved["id"], "name": item["name"], "status": "ready"}
-    assert request(owner, own) == [saved]
-    assert request(owner, f"{own}/{saved['id']}") == saved
+    assert saved["name"] == item["name"] and saved["status"] == "ready", saved
+    assert saved["endpoint"] == {"host":"control-db","port":5432,"database":"pgderive_fixture","user":"pgderive_fixture","transport":"unencrypted"}, saved
+    assert saved["checked_at"] and saved["diagnostics_at"], saved
+    assert saved["diagnostics"]["postgres_version"], saved
+    assert "dsn" not in saved and "local_fixture" not in json.dumps(saved), saved
+    assert [row["id"] for row in request(owner, own)] == [saved["id"]]
+    assert request(owner, f"{own}/{saved['id']}")["endpoint"] == saved["endpoint"]
     request(outsider, f"{own}/{saved['id']}", status=403, headers=owner_headers)
     request(outsider, f"{other}/{saved['id']}", status=404)
+    assert request(owner, f"{own}/{saved['id']}/slots") == {"available":True,"slots":[]}
     request(owner, own, status=422, body={**item, "dsn": fixture.replace("local_fixture", "wrong")})
-    assert request(owner, own) == [saved], "Failed onboarding must not save a connection"
+    assert [row["id"] for row in request(owner, own)] == [saved["id"]], "Failed onboarding must not save a connection"
 
+    partial = check_partial_metadata(owner, own)
     check_queries(owner, outsider, path, other, owner_headers)
+    eventually(lambda: request(owner, f"{own}/{partial['id']}")["diagnostics"], "metadata recovery")
     request(outsider, own, status=403, headers=owner_headers)
-    assert request(outsider, other) == []
+    assert all(row["id"] != saved["id"] for row in request(outsider, other))
 
 
 def eventually(check, label):
@@ -85,12 +92,44 @@ def source_sql(sql):
                                    "-d", "pgderive_fixture", "-v", "ON_ERROR_STOP=1", "-Atc", sql], text=True)
 
 
+def check_partial_metadata(owner, endpoint):
+    container = os.environ["PGDERIVE_TEST_SOURCE_CONTAINER"]
+    # This isolated source fixture has no query workers yet. Hold only the
+    # publication catalog briefly; source/application rows are never changed.
+    locker = subprocess.Popen(["docker", "exec", container, "psql", "-U", "postgres", "-d", "pgderive_fixture",
+                               "-v", "ON_ERROR_STOP=1", "-Atc",
+                               "BEGIN; LOCK TABLE pg_catalog.pg_publication IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(4); COMMIT"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        locked = False
+        for _ in range(20):
+            locked = source_sql("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='pg_catalog.pg_publication'::regclass AND mode='AccessExclusiveLock' AND granted)").strip() == "t"
+            if locked:
+                break
+            time.sleep(0.05)
+        assert locked, "Publication catalog lock did not become ready"
+        saved = request(owner, endpoint, status=201, body={
+            "name":"Partial metadata source", "dsn":"postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture",
+        })
+        assert saved["status"] == "ready" and saved["diagnostics"] is None, saved
+        assert saved["checked_at"] and saved["diagnostics_at"] is None, saved
+        return saved
+    finally:
+        output, error = locker.communicate(timeout=10)
+        if locker.returncode:
+            raise AssertionError(f"Metadata lock fixture failed: {output} {error}")
+
+
 def check_queries(owner, outsider, path, other, owner_headers):
     own = path + "/queries"
     foreign = other.removesuffix("/connections") + "/queries"
     fixture = "postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture"
     connection = request(owner, path + "/connections", status=201,
                          body={"name": "Maintained source", "dsn": fixture})
+    assert connection["diagnostics"]["wal_level"] == "logical", connection
+    assert connection["diagnostics"]["direct_replication_role"], connection
+    assert connection["diagnostics"]["can_create_schema"] and connection["diagnostics"]["can_inspect_identity"], connection
+    assert connection["diagnostics"]["publications"] == ["pgderive_demo"], connection
     publications = f"{path}/connections/{connection['id']}/publications"
     assert request(owner, publications) == ["pgderive_demo"]
     request(outsider, publications, status=403, headers=owner_headers)
@@ -148,6 +187,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     exact = request(owner, output)
     assert exact["ready"] and exact["row_count"] == "1" and exact["measured_at"], exact
     assert exact["end_lsn"] == source_sql(f"SELECT end_lsn::text FROM pgderive_query_{saved['id']}.pgderive_progress").strip(), exact
+    check_slots(owner, outsider, path, other, connection, query, saved, observed, owner_headers)
     initial_lsn = observed["end_lsn"]
     assert observed["commit_lsn"] is None, "Bootstrap boundary must not be labeled a source commit"
     sample = request(owner, results)
@@ -196,6 +236,28 @@ def check_queries(owner, outsider, path, other, owner_headers):
     source_sql("ALTER ROLE pgderive_health LOGIN")
     eventually(lambda: request(owner, f"{path}/connections/{health['id']}")["status"] == "ready", "connection health recovery")
     print("Verified automatic connection onboarding/status, query provisioning, live results, source changes, restart, failures, and org isolation.")
+
+
+def check_slots(owner, outsider, path, other, connection, query, saved, observed, owner_headers):
+    endpoint = f"{path}/connections/{connection['id']}/slots"
+    request(browser(), endpoint, status=401)
+    request(outsider, endpoint, status=403, headers=owner_headers)
+    request(outsider, f"{other}/{connection['id']}/slots", status=404)
+    other_connection = request(outsider, other, status=201, body={
+        "name":"Other tenant source", "dsn":"postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture",
+    })
+    other_queries = other.removesuffix("/connections") + "/queries"
+    foreign = request(outsider, other_queries, status=202, body={**query,"connection_id":other_connection["id"],"name":"Other tenant totals"})
+    eventually(lambda: request(outsider, f"{other_queries}/{foreign['id']}")["state"] == "running", "other tenant worker")
+    own_slots = request(owner, endpoint)
+    assert own_slots["available"] and len(own_slots["slots"]) == 1, own_slots
+    slot = own_slots["slots"][0]
+    assert slot["query_id"] == saved["id"] and slot["name"] == observed["slot_name"], own_slots
+    assert slot["exists"] and slot["active"] and int(slot["retained_wal_bytes"]) >= 0, slot
+    assert slot["observed_at"] and slot["query_name"] == query["name"], slot
+    foreign_slots = request(outsider, f"{other}/{other_connection['id']}/slots")
+    assert {row["query_id"] for row in foreign_slots["slots"]} == {foreign["id"]}, foreign_slots
+    assert all(row["name"] != slot["name"] for row in foreign_slots["slots"]), foreign_slots
 
 
 def main():

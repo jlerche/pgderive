@@ -197,11 +197,14 @@ pub async fn publications(
         .ok_or(StatusCode::NOT_FOUND)?;
     let dsn: String = row.get(0);
     let rows = tokio::time::timeout(Duration::from_secs(5), async {
-        let (client,driver)=tokio_postgres::connect(&dsn,NoTls).await?;
+        let (client, driver) = tokio_postgres::connect(&dsn, NoTls).await?;
         tokio::select! {
-            result=client.query("SELECT pubname FROM pg_catalog.pg_publication ORDER BY pubname",&[]) => result,
+            result=crate::connection_diagnostics::publications(&client) => result,
             result=driver => { result?; Ok(Vec::new()) }
         }
-    }).await.map_err(|_| StatusCode::BAD_GATEWAY)?.map_err(|_| StatusCode::BAD_GATEWAY)?;
-    Ok(Json(rows.iter().map(|row| row.get(0)).collect()))
+    })
+    .await
+    .map_err(|_| StatusCode::BAD_GATEWAY)?
+    .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    Ok(Json(rows))
 }

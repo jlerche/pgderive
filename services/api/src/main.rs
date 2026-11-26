@@ -1,4 +1,6 @@
 //! Pgderive control plane HTTP API.
+mod connection_diagnostics;
+mod connection_slots;
 mod connections;
 mod execution;
 mod jobs;
@@ -89,6 +91,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}",
             get(connections::detail),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/connections/{id}/slots",
+            get(connection_slots::get),
         )
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}/publications",
