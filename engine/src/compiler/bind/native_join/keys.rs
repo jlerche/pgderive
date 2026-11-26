@@ -55,6 +55,13 @@ impl<'a> Scope<'a> {
         let collation = expression.join_collation(&|value| self.collation(value))?;
         Ok(Operand { sides: sides.get(), expression, collation })
     }
+    fn predicate(&self, value: &Node) -> Result<expression::Expr> {
+        expression::bind_join(
+            value,
+            &|name| Ok(resolve(name, &self.all)?.value.clone()),
+            &|column| self.collation(column),
+        )
+    }
 }
 impl Operand {
     fn widened_against(&self, other: &Self) -> Self {
@@ -188,12 +195,25 @@ fn conjunct(
         }
         _ => {}
     }
-    residual.push(expression::bind_join(
-        value,
-        &|name| Ok(resolve(name, &scope.all)?.value.clone()),
-        &|column| scope.collation(column),
-    )?);
+    residual.push(scope.predicate(value)?);
     Ok(())
+}
+
+pub(super) fn lateral_predicate(
+    on: Option<&Node>,
+    left: &[Column],
+    right: &[Column],
+) -> Result<Option<Predicate>> {
+    on.map(|on| {
+        let expression = Scope::new(left, right, false).predicate(on)?;
+        let predicate = Predicate::new(expression.until_false().into_quals());
+        ensure!(
+            predicate.is_total_comparison_expression(),
+            "lateral ON requires total comparisons"
+        );
+        Ok(predicate)
+    })
+    .transpose()
 }
 
 pub(super) fn using(pairs: &[super::using::Pair], prefix: &str) -> Result<Bound> {

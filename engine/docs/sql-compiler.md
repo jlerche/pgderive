@@ -788,8 +788,8 @@ deletes and cold restart.
 
 ## Equality-correlated lateral top N and pagination
 
-A native left source can use CROSS JOIN LATERAL or LEFT JOIN LATERAL with
-ON true to project several columns from each of the first N rows of a native
+A native left source can use CROSS, INNER, or LEFT JOIN LATERAL
+to project several columns from each of the first N rows of a native
 right source. The right SELECT uses
 indexable column equality correlations, optional bounded local predicates,
 column ordering, and a positive literal LIMIT with an optional nonnegative
@@ -797,17 +797,20 @@ literal OFFSET, with OFFSET NULL treated as zero. LIMIT plus OFFSET is capped
 at 1,024 per key. The equality
 keys and ordering columns together must prove a unique occurrence. The first
 OFFSET matches are skipped within each key before the page is selected. An
-empty page contributes no rows to a cross join. A left join yields one
+empty page contributes no rows to a cross or inner join. A left join yields one
 NULL-extended row per left occurrence, including when the key has matches
 but the offset skips them all.
 Identical visible payloads from different matches retain their multiplicity.
 
 The compiler uses partitioned TopK before the ordinary indexed join.
-Inner-only predicates run before selection. Outer predicates consume the joined
-result. Hidden correlation columns are unavailable to SQL consumers. The slice
-excludes WITH TIES, DISTINCT, grouped right queries, and nontrivial ON
-conditions. The live latest-status reports check limits one and two and a
-two-row page with offset one, including
+Predicates in the lateral WHERE run before selection. INNER and LEFT JOIN
+accept ON true or bounded total comparisons over the left row and exposed
+right columns. ON tests only selected rows. Rejected rows do not pull replacements
+into the page. LEFT JOIN null-extends when every selected row fails ON. The outer
+WHERE consumes the joined result. Hidden correlation columns are unavailable to
+SQL consumers. WITH TIES, DISTINCT, and grouped right queries remain excluded.
+The live reports check limits one and two, an offset page, and post-cutoff ON,
+including
 PostgreSQL metadata and exact binary output, duplicate left and right outputs,
 cutoff changes, and cold restart.
 
