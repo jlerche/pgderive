@@ -62,16 +62,17 @@ fn validate_join(
     validate_on_true(join)
 }
 
-pub(in crate::compiler::parser) fn validate_on_true(join: &pg::JoinExpr) -> Result<()> {
+fn validate_on_true(join: &pg::JoinExpr) -> Result<()> {
     ensure!(
         join.jointype == i32::from(pg::JoinType::JoinLeft) && plain_join(join),
         "lookup requires LEFT JOIN LATERAL without grouping/join modifiers"
     );
-    ensure!(
-        matches!(node(optional(join.quals.as_deref())?)?, NodeEnum::AConst(value) if !value.isnull && matches!(&value.val, Some(pg::a_const::Val::Boolval(value)) if value.boolval)),
-        "lookup requires ON true"
-    );
+    ensure!(on_true(optional(join.quals.as_deref())?), "lookup requires ON true");
     Ok(())
+}
+
+pub(in crate::compiler::parser) const fn on_true(value: &pg_query::Node) -> bool {
+    matches!(&value.node, Some(NodeEnum::AConst(value)) if !value.isnull && matches!(&value.val, Some(pg::a_const::Val::Boolval(value)) if value.boolval))
 }
 
 pub(in crate::compiler::parser) const fn plain_join(join: &pg::JoinExpr) -> bool {

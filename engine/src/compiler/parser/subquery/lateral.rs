@@ -37,6 +37,7 @@ fn lower(
     correlation: correlation::Correlation,
 ) -> Result<Tree> {
     let kind = join_kind(join)?;
+    let on = join.quals.clone().filter(|value| !super::super::lookup::on_true(value));
     let alias = rhs.alias.as_ref().context("lateral cutoff requires an alias")?;
     ensure!(alias.colnames.is_empty(), "lateral cutoff column alias list unsupported");
     scalar_input::validate(&inner, scalar_input::Input::Scalar)?;
@@ -60,20 +61,18 @@ fn lower(
         right: Box::new(Parsed::Ordered(ordered)),
         alias: alias.aliasname.clone(),
         condition: ast::logical(equalities, true).context("missing lateral correlation key")?,
+        on,
         kind,
     })
 }
 
 fn join_kind(join: &pg::JoinExpr) -> Result<Kind> {
-    use super::super::lookup::{plain_join, validate_on_true};
-    if pg::JoinType::try_from(join.jointype)? == pg::JoinType::JoinInner
-        && join.quals.is_none()
-        && plain_join(join)
-    {
-        return Ok(Kind::Inner);
+    ensure!(super::super::lookup::plain_join(join), "unsupported lateral join modifiers");
+    match pg::JoinType::try_from(join.jointype)? {
+        pg::JoinType::JoinInner => Ok(Kind::Inner),
+        pg::JoinType::JoinLeft if join.quals.is_some() => Ok(Kind::Left),
+        _ => anyhow::bail!("lateral cutoff requires CROSS, INNER or LEFT JOIN"),
     }
-    validate_on_true(join)?;
-    Ok(Kind::Left)
 }
 
 fn validate_cutoff(inner: &pg::SelectStmt, correlation: &correlation::Correlation) -> Result<()> {

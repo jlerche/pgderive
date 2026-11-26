@@ -8,16 +8,17 @@ from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
 from worker_harness import History, run_modes
 
-MODES = ('one', 'two', 'page', 'cross-page')
+MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on')
 
 
 class LatestStatus(SqlFixture):
     def __init__(self, output, mode):
         super().__init__(output, False, index='lateral_latest_status')
         self.orders, self.statuses = self.name + '.auction', self.name + '.bid'
-        self.limit = 1 if mode == 'one' else 2
+        self.on = mode in ('left-on', 'inner-on')
+        self.limit = 1 if mode == 'one' or self.on else 2
         self.offset = 1 if mode in ('page', 'cross-page') else 0
-        self.cross = mode == 'cross-page'
+        self.join = {'cross-page': 'CROSS', 'inner-on': 'INNER'}.get(mode, 'LEFT')
         self.sql(f"""ALTER TABLE {self.statuses} ADD COLUMN status text COLLATE "C",
                 ADD COLUMN seen timestamp(3), ADD COLUMN eligible boolean;
             DELETE FROM {self.orders}; DELETE FROM {self.statuses};
@@ -33,12 +34,16 @@ class LatestStatus(SqlFixture):
         if self.limit == 2:
             self.sql(f"""INSERT INTO {self.statuses}(id,auction,price,status,seen,eligible)
                 VALUES(8,1,20,'shipped','2024-01-01 02:00:00.123',true)""")
+        if self.on:
+            self.sql(f"""ALTER TABLE {self.orders} ADD COLUMN ceiling bigint;
+                UPDATE {self.orders} SET ceiling=CASE id WHEN 1 THEN 15 WHEN 2 THEN 25 END""")
         offset_clause = f' OFFSET {self.offset}' if self.offset else ''
-        join = 'CROSS' if self.cross else 'LEFT'
-        condition = '' if self.cross else ' ON true'
+        condition = '' if self.join == 'CROSS' else ' ON true'
+        if self.on:
+            condition = ' ON p.amount <= a.ceiling'
         self.query = f"""SELECT a.category AS customer, p.status, p.seen, p.amount
             FROM {self.orders} a
-            {join} JOIN LATERAL (
+            {self.join} JOIN LATERAL (
                 SELECT s.status, s.seen, s.price AS amount FROM {self.statuses} s
                 WHERE s.auction=a.group_id AND s.eligible=true
                 ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT {self.limit}{offset_clause}
@@ -62,7 +67,11 @@ class LatestStatus(SqlFixture):
                           if key is not None and s['auction'] == key and s['eligible'] is True]
             winners = sorted(candidates, key=lambda s: (s['seen'] is not None, s['seen'], s['id']),
                              reverse=True)[self.offset:self.offset + self.limit]
-            if not winners and not self.cross:
+            if self.on:
+                ceiling = order['ceiling']
+                winners = [s for s in winners if ceiling is not None and s['price'] is not None
+                           and s['price'] <= ceiling]
+            if not winners and self.join == 'LEFT':
                 bag[order['category'], None, None, None] += 1
             for winner in winners:
                 bag[order['category'], winner['status'], winner['seen'], winner['price']] += 1
@@ -84,13 +93,15 @@ def qualify(output, command, mode):
             fixture.rejected(command, 'excessive-page', fixture.query.replace('OFFSET 1', 'OFFSET 1023'))
             error = (output / 'excessive-page' / 'stderr.log').read_text()
             assert 'LIMIT + OFFSET <= 1024' in error, error
+        cutoff_update = (f'; UPDATE {a} SET ceiling=60 WHERE id=2' if fixture.on else '')
         fixture.run_history(command, History(
             changes=[
                 f'DELETE FROM {b} WHERE id=2',
                 f"""INSERT INTO {b}(id,auction,price,status,seen,eligible)
                     VALUES(7,2,60,'paid','2024-01-03 03:00:00.321',true);
                     UPDATE {a} SET group_id=2 WHERE id=2""",
-                f'UPDATE {b} SET auction=2 WHERE id=1; UPDATE {b} SET eligible=true WHERE id=5',
+                f'UPDATE {b} SET auction=2 WHERE id=1; UPDATE {b} SET eligible=true WHERE id=5'
+                + cutoff_update,
                 f"UPDATE {b} SET seen='2024-01-05',status='packed' WHERE id=3; "
                 f"UPDATE {a} SET group_id=1 WHERE id=3",
             ],
@@ -102,7 +113,7 @@ def qualify(output, command, mode):
             'native_binary_and_metadata': True, 'independent_oracle': True,
             'cold_restart': True, 'ambiguous_order_rejected': True,
             'limit': fixture.limit, 'offset': fixture.offset,
-            'join': 'cross' if fixture.cross else 'left',
+            'join': fixture.join.lower(), 'post_cutoff_on': fixture.on,
         }) + '\n')
 
 
