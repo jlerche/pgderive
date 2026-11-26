@@ -1,5 +1,6 @@
 //! Decorrelate equality-keyed lateral row selection into partitioned `TopK`.
 use super::{ast, correlation, scalar_input};
+use crate::compiler::left_join::Kind;
 use crate::compiler::parser::{Parsed, native_join::Tree, node, optional, partition, query, table};
 use anyhow::{Context, Result, ensure};
 use pg_query::{NodeEnum, protobuf as pg};
@@ -35,7 +36,7 @@ fn lower(
     mut inner: pg::SelectStmt,
     correlation: correlation::Correlation,
 ) -> Result<Tree> {
-    super::super::lookup::validate_on_true(join)?;
+    let kind = join_kind(join)?;
     let alias = rhs.alias.as_ref().context("lateral cutoff requires an alias")?;
     ensure!(alias.colnames.is_empty(), "lateral cutoff column alias list unsupported");
     scalar_input::validate(&inner, scalar_input::Input::Scalar)?;
@@ -59,7 +60,20 @@ fn lower(
         right: Box::new(Parsed::Ordered(ordered)),
         alias: alias.aliasname.clone(),
         condition: ast::logical(equalities, true).context("missing lateral correlation key")?,
+        kind,
     })
+}
+
+fn join_kind(join: &pg::JoinExpr) -> Result<Kind> {
+    use super::super::lookup::{plain_join, validate_on_true};
+    if pg::JoinType::try_from(join.jointype)? == pg::JoinType::JoinInner
+        && join.quals.is_none()
+        && plain_join(join)
+    {
+        return Ok(Kind::Inner);
+    }
+    validate_on_true(join)?;
+    Ok(Kind::Left)
 }
 
 fn validate_cutoff(inner: &pg::SelectStmt, correlation: &correlation::Correlation) -> Result<()> {

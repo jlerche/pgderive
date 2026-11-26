@@ -103,7 +103,7 @@ impl Builder<'_> {
                 }
                 self.scalar(left, right, (alias, checked, condition.as_deref()))
             }
-            Tree::LateralTop { left, right, alias, condition } => {
+            Tree::LateralTop { left, right, alias, condition, kind } => {
                 let left = self.source(left)?;
                 let start = self.nodes.len();
                 let right = self.derived(right, alias)?;
@@ -115,7 +115,7 @@ impl Builder<'_> {
                     !bound.keys.is_empty() && bound.predicate.is_none(),
                     "lateral cutoff requires indexable equalities"
                 );
-                self.join(left, right, bound, Kind::Left)
+                self.join(left, right, bound, kind)
             }
             Tree::Mark {
                 left,

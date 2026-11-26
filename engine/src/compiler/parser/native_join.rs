@@ -26,6 +26,7 @@ pub(in crate::compiler) enum Tree {
         right: Box<super::Parsed>,
         alias: String,
         condition: Box<Node>,
+        kind: crate::compiler::left_join::Kind,
     },
     Mark {
         left: Box<Self>,

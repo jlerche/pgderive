@@ -64,12 +64,7 @@ fn validate_join(
 
 pub(in crate::compiler::parser) fn validate_on_true(join: &pg::JoinExpr) -> Result<()> {
     ensure!(
-        join.jointype == i32::from(pg::JoinType::JoinLeft)
-            && !join.is_natural
-            && join.using_clause.is_empty()
-            && join.join_using_alias.is_none()
-            && join.alias.is_none()
-            && join.rtindex == 0,
+        join.jointype == i32::from(pg::JoinType::JoinLeft) && plain_join(join),
         "lookup requires LEFT JOIN LATERAL without grouping/join modifiers"
     );
     ensure!(
@@ -77,6 +72,14 @@ pub(in crate::compiler::parser) fn validate_on_true(join: &pg::JoinExpr) -> Resu
         "lookup requires ON true"
     );
     Ok(())
+}
+
+pub(in crate::compiler::parser) const fn plain_join(join: &pg::JoinExpr) -> bool {
+    !join.is_natural
+        && join.using_clause.is_empty()
+        && join.join_using_alias.is_none()
+        && join.alias.is_none()
+        && join.rtindex == 0
 }
 type Inner = (Table, Expr, Vec<(Name, bool, bool)>);
 fn inner_shape(select: &pg::SelectStmt) -> Result<Inner> {
