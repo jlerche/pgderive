@@ -1,4 +1,4 @@
-//! Decorrelate equality-keyed lateral row selection into partitioned `TopK`.
+//! Lower equality-correlated lateral inputs to independently maintained partitions.
 use super::{ast, correlation, scalar_input};
 use crate::compiler::left_join::Kind;
 use crate::compiler::parser::{
@@ -54,8 +54,13 @@ fn lower(
     let on = join.quals.clone().filter(|value| !super::super::lookup::on_true(value));
     let alias = rhs.alias.as_ref().context("lateral cutoff requires an alias")?;
     ensure!(alias.colnames.is_empty(), "lateral cutoff column alias list unsupported");
-    scalar_input::validate(&inner, scalar_input::Input::Scalar)?;
-    validate_cutoff(&inner, &correlation)?;
+    let grouped = !inner.group_clause.is_empty();
+    if grouped {
+        super::scalar::validate_grouped_count(&inner, &correlation)?;
+    } else {
+        scalar_input::validate(&inner, scalar_input::Input::Scalar)?;
+        validate_cutoff(&inner, &correlation)?;
+    }
     let start = inner.target_list.len();
     ensure!(start > 0, "lateral cutoff requires explicit projected columns");
     let mut equalities = Vec::new();
@@ -65,14 +70,17 @@ fn lower(
         equalities.push(ast::comparison(outer, ast::column(&alias.aliasname, &label), "="));
     }
     let end = inner.target_list.len();
-    let Parsed::Ordered(mut ordered) = query(&inner)? else {
-        anyhow::bail!("lateral cutoff requires an ordinary ordered SELECT");
-    };
-    ordered.correlation_keys = (start..end).collect();
-    ordered.require_unique_cutoff = true;
-    Ok(Tree::LateralTop {
+    let mut right = query(&inner)?;
+    if !grouped {
+        let Parsed::Ordered(ordered) = &mut right else {
+            anyhow::bail!("lateral cutoff requires an ordinary ordered SELECT");
+        };
+        ordered.correlation_keys = (start..end).collect();
+        ordered.require_unique_cutoff = true;
+    }
+    Ok(Tree::Lateral {
         left: Box::new(left),
-        right: Box::new(Parsed::Ordered(ordered)),
+        right: Box::new(right),
         alias: alias.aliasname.clone(),
         condition: ast::logical(equalities, true).context("missing lateral correlation key")?,
         on,

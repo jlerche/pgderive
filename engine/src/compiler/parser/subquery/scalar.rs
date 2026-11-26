@@ -123,7 +123,7 @@ impl Rewrite<'_> {
     fn scalar_rows(&mut self, mut select: pg::SelectStmt, grouped: bool) -> Result<Scalar> {
         let correlation = correlation::extract(&mut select, false)?;
         let ordered = if grouped {
-            validate_grouped_scalar(&select, &correlation)?;
+            validate_grouped_count(&select, &correlation)?;
             false
         } else {
             super::scalar_input::validate(&select, super::scalar_input::Input::Scalar)?;
@@ -164,7 +164,7 @@ impl Rewrite<'_> {
     }
 }
 
-fn validate_grouped_scalar(
+pub(super) fn validate_grouped_count(
     select: &pg::SelectStmt,
     correlation: &correlation::Correlation,
 ) -> Result<()> {

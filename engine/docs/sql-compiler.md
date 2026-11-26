@@ -809,12 +809,22 @@ accept ON true or bounded total comparisons over the left row and exposed
 right columns. ON tests only selected rows. Rejected rows do not pull replacements
 into the page. LEFT JOIN null-extends when every selected row fails ON. The outer
 WHERE consumes the joined result. Hidden correlation columns are unavailable to
-SQL consumers. WITH TIES, DISTINCT, and grouped right queries remain excluded.
+SQL consumers. WITH TIES and DISTINCT remain excluded from this ordered path.
 The live reports check limits one and two, an offset page, post-cutoff ON,
 and a lookup after an ordinary join to a customer policy table,
 including
 PostgreSQL metadata and exact binary output, duplicate left and right outputs,
 cutoff changes, and cold restart.
+
+### Equality-correlated lateral counts
+
+A lateral right input can also return several COUNT aggregates from a single
+native source with GROUP BY on exactly the inner correlation columns. It uses
+the grouped scalar COUNT and HAVING rules, without DISTINCT at query level,
+ordering, or a cutoff. An absent group or a group removed by HAVING contributes
+no rows. LEFT JOIN null-extends that result, while an existing qualifying group
+can return zero for COUNT(column). The live per-order report checks COUNT(*)
+and COUNT(price) together through retractions and cold restart.
 
 ## Native left predecessor lookup
 
