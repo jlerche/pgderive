@@ -182,3 +182,21 @@ certificate read-only at the same path in both API and worker containers and set
 operator path to the engine and replication connector. Do not put filesystem
 certificate paths in a customer URL. Deployment secret storage and in-use
 credential rotation remain separate work.
+
+### Source discovery and publication setup
+
+Connection Sources inspects readable user tables, columns, replica identity and
+publication membership through the selected connection's verified transport.
+System and engine-owned schemas are excluded. Search results are bounded to 200
+tables, with up to 64 displayed columns per table; truncation is explicit. The
+selected publication's readable tables also appear in a collapsible section of
+New query. Catalog observations are timestamped and refreshable; they do not
+approve SQL or guarantee engine compatibility.
+
+Select ordinary permanent non-inherited tables and choose an unused lowercase
+publication name to copy a transaction containing any necessary REPLICA IDENTITY
+FULL changes and CREATE PUBLICATION. Identifiers are always quoted. The app never
+executes this DDL. Run it in the selected database as the table owner/admin after
+reviewing locks and WAL implications for existing replication consumers. Existing
+publications are never overwritten. Filtered, column-limited, schema-wide or
+all-table publications are flagged; use a dedicated full-table publication.
