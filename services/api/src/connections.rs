@@ -71,7 +71,7 @@ fn connection(row: &Row) -> Connection {
     }
 }
 
-fn endpoint(dsn: &str) -> Value {
+pub fn endpoint(dsn: &str) -> Value {
     // URLs were validated before storage. Never return the URL, password, or options.
     dsn.parse::<Config>().map_or(Value::Null,|config| {
         let host=match config.get_hosts().first() {Some(Host::Tcp(host)) => Some(host.as_str()), _ => None};

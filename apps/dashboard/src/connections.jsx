@@ -4,7 +4,7 @@ import { ConnectionOverview, ConnectionSlots } from "./connection-details.jsx";
 import { timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
 import { useDetailName } from "./resources.js";
-import { Queries } from "./queries.jsx";
+import { Queries } from "./query-list.jsx";
 import { request } from "./request.js";
 import { useMounted, useLiveResource } from "./resources.js";
 
