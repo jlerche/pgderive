@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { OperationalOverview, timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
 import { isNumeric, resultValue } from "./result-values.js";
 import { useDetailName } from "./resources.js";
@@ -84,10 +85,12 @@ function Publication({ path }) {
 }
 
 export function QueryDetail() {
-  const { organizationId, base } = useOutletContext();
+  const { organizationId, base, user } = useOutletContext();
+  const [search] = useSearchParams();
+  const view = ["overview", "results", "sql"].includes(search.get("view")) ? search.get("view") : "overview";
   const { queryId } = useParams();
   const path = `/api/v1/organizations/${organizationId}/queries/${queryId}`;
-  const { value: query, error } = useLiveResource(path);
+  const { value: query, error, requestedAt } = useLiveResource(path);
   useDetailName(query?.name);
   return <>
     {error && <p role="alert">{error}</p>}
@@ -98,9 +101,12 @@ export function QueryDetail() {
       {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
       {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
       {query.state === "failed" && <p role="alert">{query.error}</p>}
-      {query.state === "running" && <p className="muted">Maintaining results as source transactions commit.</p>}
-      {query.state === "running" && <QueryResults key={path} path={path + "/results"} />}
-      <h2>SQL</h2><pre className="sql-panel">{query.sql}</pre>
+      {query.state === "running" && <p className="muted">The query worker is running. Overview shows source progress and engine health.</p>}
+      <nav className="detail-tabs" aria-label="Query sections">{["overview", "results", "sql"].map((item) =>
+        <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
+      {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
+      {view === "results" && (query.state === "running" ? <QueryResults key={path} path={path + "/results"} /> : <p>Results are unavailable while the worker is {query.state}.</p>)}
+      {view === "sql" && <><h2>SQL</h2><pre className="sql-panel">{query.sql}</pre></>}
     </>}
   </>;
 }
@@ -112,6 +118,7 @@ function QueryResults({ path }) {
     {error && <p role="alert">{error}</p>}
     {!result && !error && <p role="status">Loading results…</p>}
     {result?.ready && <>
+      <p className="field-help">{result.rows.length} sample rows · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
       {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>
         <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
         <tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</td>)}</tr>)}</tbody>

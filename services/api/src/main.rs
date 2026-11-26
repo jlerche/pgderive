@@ -2,6 +2,7 @@
 mod connections;
 mod execution;
 mod jobs;
+mod observations;
 mod queries;
 mod results;
 
@@ -100,6 +101,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}",
             get(queries::detail),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/queries/{id}/output",
+            get(results::output),
         )
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}/results",

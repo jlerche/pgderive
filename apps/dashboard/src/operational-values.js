@@ -1,0 +1,10 @@
+export function observationHealth(query, now, requestedAt, requestError) {
+  const observation = query.operational;
+  const age = query.observation_age_seconds == null || requestedAt == null ? null
+    : Math.max(0, query.observation_age_seconds + (now - requestedAt) / 1000);
+  const stale = age == null || age > 10 || Boolean(requestError);
+  const healthy = !stale && query.state === "running" && observation?.ready_at_observation === true;
+  const label = !observation ? "Awaiting engine observation" : stale ? "Observation stale"
+    : healthy ? "Engine healthy" : "Engine not ready";
+  return { age, stale, healthy, label };
+}

@@ -132,3 +132,23 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .query-connection { margin-top: .3rem; font-size: .8rem; }
 .query-connection a { color: var(--muted); }
 .query-connection a:hover { color: var(--accent); }
+
+.detail-tabs { display: flex; gap: 1.5rem; border-bottom: 1px solid var(--line); margin: 2rem 0 1.5rem; }
+.detail-tabs a { color: var(--muted); padding: .75rem 0; border-bottom: 2px solid transparent; }
+.detail-tabs a[aria-current="page"] { color: var(--text); border-bottom-color: var(--text); }
+.health-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: 1.25rem; font-size: .875rem; }
+.health-indicator { width: .5rem; height: .5rem; border-radius: 50%; background: var(--warning); }
+.health-indicator.healthy { background: var(--success); }
+.metric-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; }
+.metric { border: 1px solid var(--line); padding: 1.25rem; border-radius: 6px; display: grid; gap: .7rem; font-size: .8rem; }
+.metric strong { font-size: 1.3rem; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.operational-sections { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 2rem; margin-top: 2rem; }
+.details-grid { margin: 0; }
+.details-grid > div { padding: .85rem 0; border-bottom: 1px solid var(--line); }
+.details-grid dt { font-size: .8rem; color: var(--muted); margin-bottom: .4rem; }
+.details-grid dd { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.mono, code { font-family: "Geist Mono Variable",monospace; }
+.copy-value { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.copy-value button { padding: .3rem .6rem; font-size: .75rem; }
+.operational-alert { border-left: 3px solid var(--warning); padding: .6rem 1rem; margin-top: 1.5rem; background: var(--surface-panel); }
+@media (max-width: 900px) { .metric-grid, .operational-sections { grid-template-columns: 1fr; } }

@@ -2,24 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useOutletContext } from "react-router-dom";
 import { request } from "./request.js";
 
-function useFetchedResource(path, live) {
+function useFetchedResource(path, intervalMs) {
   const [resource, setResource] = useState({ path: null, value: null, error: "" });
   useEffect(() => {
     let active = true;
     let timer;
     setResource({ path, value: null, error: "" });
     async function refresh() {
+      const requestedAt = performance.now();
       try {
         const result = await request(path);
-        if (active) setResource({ path, value: result, error: "" });
+        if (active) setResource({ path, value: result, error: "", requestedAt });
       } catch (failure) {
         if (active) setResource((current) => ({ ...current, error: failure.message }));
       }
-      if (active && live) timer = setTimeout(refresh, 2000);
+      if (active && intervalMs) timer = setTimeout(refresh, intervalMs);
     }
     refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [path, live]);
+  }, [path, intervalMs]);
   // Effects run after rendering. Never expose another URL's record in that gap.
   return resource.path === path ? resource : { value: null, error: "" };
 }
@@ -29,8 +30,8 @@ export function useResource(path) {
   return { items: value, error };
 }
 
-export function useLiveResource(path) {
-  return useFetchedResource(path, true);
+export function useLiveResource(path, intervalMs = 2000) {
+  return useFetchedResource(path, intervalMs);
 }
 
 export function useMounted() {

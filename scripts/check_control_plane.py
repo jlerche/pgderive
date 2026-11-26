@@ -116,14 +116,20 @@ def check_queries(owner, outsider, path, other, owner_headers):
     request(owner, own, status=422, body={**query, "connection_id": restricted["id"]})
     assert request(owner, own) == [], "Invalid requests must not create queries"
     saved = request(owner, own, status=202, body=query)
-    assert saved == {**query, "id": saved["id"], "state": "provisioning", "error": None, "connection_name": "Maintained source"}, saved
+    assert all(saved[key] == value for key, value in query.items()), saved
+    assert saved["state"] == "provisioning" and saved["operational"] is None, saved
+    assert saved["created_at"] and saved["created_by"] == owner_headers["x-pgderive-user-id"], saved
+    assert saved["destination_table"] == f"pgderive_query_{saved['id']}.results", saved
     detail = f"{own}/{saved['id']}"
     results = detail + "/results"
+    output = detail + "/output"
     assert request(owner, detail)["id"] == saved["id"]
     request(outsider, detail, status=403, headers=owner_headers)
     request(outsider, results, status=403, headers=owner_headers)
+    request(outsider, output, status=403, headers=owner_headers)
     request(outsider, f"{foreign}/{saved['id']}", status=404)
     request(outsider, f"{foreign}/{saved['id']}/results", status=404)
+    request(outsider, f"{foreign}/{saved['id']}/output", status=404)
     assert request(outsider, foreign) == []
 
     def running():
@@ -131,6 +137,19 @@ def check_queries(owner, outsider, path, other, owner_headers):
         assert state["state"] != "failed", state
         return state["state"] == "running"
     eventually(running, "worker bootstrap")
+    def observation():
+        state = request(owner, detail)
+        return state["operational"] if state["operational"] and state["operational"]["ready_at_observation"] else None
+    observed = eventually(observation, "engine readiness observation")
+    assert observed["heartbeat_recent"] and observed["owner_live"] and observed["fence_current"], observed
+    assert observed["slot_active"] and observed["retained_wal_bytes"] is not None, observed
+    assert observed["wal_distance_bytes"] is not None and observed["source_observed_at"], observed
+    assert "registration" not in observed and "diagnostics" not in observed, observed
+    exact = request(owner, output)
+    assert exact["ready"] and exact["row_count"] == "1" and exact["measured_at"], exact
+    assert exact["end_lsn"] == source_sql(f"SELECT end_lsn::text FROM pgderive_query_{saved['id']}.pgderive_progress").strip(), exact
+    initial_lsn = observed["end_lsn"]
+    assert observed["commit_lsn"] is None, "Bootstrap boundary must not be labeled a source commit"
     sample = request(owner, results)
     assert sample["ready"] and not sample["has_more"], sample
     assert {"product_id": "1", "total": "100"} in sample["rows"], sample
@@ -141,10 +160,20 @@ def check_queries(owner, outsider, path, other, owner_headers):
     def total(expected):
         return {"product_id": str(product), "total": str(expected)} in request(owner, results)["rows"]
     eventually(lambda: total(9007199254740993), "incremental insert and exact bigint display")
+    eventually(lambda: (request(owner, detail)["operational"] or {}).get("end_lsn") != initial_lsn, "durable LSN advancement")
+    assert request(owner, output)["row_count"] == "2"
+    eventually(lambda: (request(owner, detail)["operational"] or {}).get("commit_lsn"), "published source commit LSN")
+    assert request(owner, results)["measured_at"]
     source_sql(f"UPDATE public.orders SET amount=220 WHERE id={product}")
     eventually(lambda: total(220), "incremental update")
     # Persisted desired state resumes through a real worker-container restart.
-    subprocess.check_call(["docker", "restart", os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]], stdout=subprocess.DEVNULL)
+    worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
+    subprocess.check_call(["docker", "stop", worker], stdout=subprocess.DEVNULL)
+    eventually(lambda: request(owner, detail)["state"] == "recovering", "lost worker heartbeat")
+    stale = request(owner, detail)
+    assert stale["observation_age_seconds"] >= 10, stale
+    assert stale["operational"]["end_lsn"], "Last durable progress must remain available when observations are stale"
+    subprocess.check_call(["docker", "start", worker], stdout=subprocess.DEVNULL)
     eventually(running, "worker restart")
     source_sql(f"UPDATE public.orders SET amount=250 WHERE id={product}")
     eventually(lambda: total(250), "CDC after worker restart")
@@ -158,6 +187,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     eventually(lambda: request(owner, f"{own}/{failed['id']}")["state"] == "failed", "provisioning failure")
     unavailable = request(owner, f"{own}/{failed['id']}/results")
     assert not unavailable["ready"], unavailable
+    assert not request(owner, f"{own}/{failed['id']}/output")["ready"]
     health = request(owner, path + "/connections", status=201, body={
         "name": "Health monitor", "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_health:local_health@"),
     })

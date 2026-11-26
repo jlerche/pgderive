@@ -28,7 +28,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
     anyhow::ensure!(locked, "Another query supervisor is already running");
     for attempt in 0..30 {
         let ready: bool = database
-            .query_one("SELECT to_regclass('maintained_queries') IS NOT NULL", &[])
+            .query_one("SELECT count(*)=3 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by')", &[])
             .await?
             .get(0);
         if ready {
@@ -154,11 +154,19 @@ async fn maintain(
                 // an unobserved worker to continue after its supervisor lease is lost.
                 database.execute("UPDATE maintained_queries SET heartbeat=now() WHERE id=$1", &[&id]).await?;
                 let status = tokio::time::timeout(Duration::from_secs(3), pgderive::worker::status(config)).await;
-                let running = status.is_ok_and(|result| result.is_ok_and(|status|
-                    status["state"] == "activated" && status["worker_attempt"]["owner_live"] == true
-                    && status["worker_attempt"]["diagnostics"]["phase"] == "running"));
-                let observed = if running { "running" } else { "provisioning" };
-                database.execute("UPDATE maintained_queries SET state=$2, error=NULL, heartbeat=now() WHERE id=$1", &[&id,&observed]).await?;
+                match status {
+                    Ok(Ok(status)) => {
+                        let running = status["state"] == "activated"
+                            && status["worker_attempt"]["owner_live"] == true
+                            && status["worker_attempt"]["diagnostics"]["phase"] == "running";
+                        let observed = if running { "running" } else { "provisioning" };
+                        let observation = crate::observations::summary(&status);
+                        database.execute("UPDATE maintained_queries SET state=$2,error=NULL,heartbeat=now(),operational=$3,observed_at=clock_timestamp() WHERE id=$1", &[&id,&observed,&observation]).await?;
+                    }
+                    _ => {
+                        database.execute("UPDATE maintained_queries SET state='provisioning',heartbeat=now() WHERE id=$1", &[&id]).await?;
+                    }
+                }
             }
         }
     }

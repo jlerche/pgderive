@@ -153,7 +153,7 @@ function Shell({ user, organizations, onSignOut, error }) {
           <Link to={base + "/queries"}>{organization.name}</Link><span aria-hidden="true">/</span>
           {detailName ? <><Link to={base + "/" + section}>{sectionLabel}</Link><span aria-hidden="true">/</span><span aria-current="page">{detailName}</span></> : <span aria-current="page">{sectionLabel}</span>}
         </nav>
-        <div className="page-content"><Outlet key={organizationId} context={{ organizationId, base, setDetail }} /></div>
+        <div className="page-content"><Outlet key={organizationId} context={{ organizationId, base, setDetail, user }} /></div>
       </main>
     </div>
   );
