@@ -57,6 +57,9 @@ prototype stores connection URLs in the control-plane tmpfs database and
 returns only connection IDs and names to the dashboard.
 
 The New query form selects a connection and an existing source publication.
+The PostgreSQL-aware CodeMirror editor provides syntax highlighting, line numbers,
+bracket matching, undo, and keyword completion. Press Command+Enter or
+Control+Enter to submit the form. The SQL limit is 64 KiB of UTF-8 text.
 Creating a query automatically checks its SQL with the engine. Errors appear
 in the form without creating a query. Successful requests persist desired state
 and return HTTP 202. The worker container provisions the engine catalog, takes

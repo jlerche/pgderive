@@ -1,0 +1,78 @@
+import React, { useEffect, useRef } from "react";
+import { basicSetup } from "codemirror";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
+import { EditorView, keymap, placeholder } from "@codemirror/view";
+import { PostgreSQL, sql } from "@codemirror/lang-sql";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
+
+const colors = HighlightStyle.define([
+  { tag: tags.keyword, color: "var(--accent)" },
+  { tag: tags.string, color: "var(--syntax-string)" },
+  { tag: tags.number, color: "var(--progress)" },
+  { tag: tags.comment, color: "var(--muted)", fontStyle: "italic" },
+  { tag: tags.operator, color: "var(--text)" },
+  { tag: tags.typeName, color: "var(--syntax-type)" },
+]);
+
+const theme = EditorView.theme({
+  "&": { backgroundColor: "var(--surface)", color: "var(--text)", border: "1px solid var(--border-control)", borderRadius: "5px", overflow: "hidden" },
+  "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "3px" },
+  ".cm-scroller": { fontFamily: '"Geist Mono Variable", monospace', lineHeight: "1.7", minHeight: "270px", maxHeight: "480px", overflow: "auto" },
+  ".cm-content": { padding: "1rem 0", caretColor: "var(--text)" },
+  ".cm-line": { padding: "0 .85rem" },
+  ".cm-gutters": { backgroundColor: "var(--surface-raised)", color: "var(--muted)", borderRight: "1px solid var(--line)" },
+  ".cm-gutterElement": { padding: "0 .5rem" },
+  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--surface-raised)" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
+  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "var(--surface-selected)" },
+  ".cm-tooltip, .cm-panels": { backgroundColor: "var(--surface-raised)", color: "var(--text)", border: "1px solid var(--line)" },
+  ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "var(--surface-selected)", color: "var(--text)" },
+  ".cm-searchMatch": { backgroundColor: "var(--surface-selected)", outline: "1px solid var(--border-control)" },
+}, { dark: true });
+
+export default function SqlEditor({ value, onChange, disabled, describedBy }) {
+  const host = useRef(null);
+  const editor = useRef(null);
+  const callback = useRef(onChange);
+  const controls = useRef(new Compartment());
+  callback.current = onChange;
+
+  useEffect(() => {
+    const view = new EditorView({
+      parent: host.current,
+      state: EditorState.create({
+        extensions: [
+          basicSetup, sql({ dialect: PostgreSQL }), theme, syntaxHighlighting(colors),
+          placeholder("SELECT product_id, sum(amount) AS total\nFROM public.orders\nGROUP BY product_id"),
+          controls.current.of([]),
+          Prec.high(keymap.of([{ key: "Mod-Enter", run: (view) => {
+            if (!view.state.readOnly) view.dom.closest("form")?.requestSubmit();
+            return true;
+          } }])),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) callback.current(update.state.doc.toString());
+          }),
+        ],
+      }),
+    });
+    editor.current = view;
+    return () => { editor.current = null; view.destroy(); };
+  }, []);
+
+  useEffect(() => {
+    const view = editor.current;
+    if (view && view.state.doc.toString() !== value) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+    }
+  }, [value]);
+
+  useEffect(() => {
+    editor.current?.dispatch({ effects: controls.current.reconfigure([
+      EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled),
+      EditorView.contentAttributes.of({ role: "textbox", "aria-label": "SQL", "aria-multiline": "true", "aria-disabled": String(disabled), "aria-describedby": describedBy, spellcheck: "false" }),
+    ]) });
+  }, [disabled, describedBy]);
+
+  return <div ref={host} className="sql-editor" />;
+}
