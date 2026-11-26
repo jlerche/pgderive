@@ -32,6 +32,8 @@ services:
     depends_on:
       control-db:
         condition: service_healthy
+      source-db:
+        condition: service_healthy
 
   control-db:
     image: postgres:17
@@ -75,3 +77,56 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+
+
+  source-db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: local_source
+      POSTGRES_DB: pgderive_fixture
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=32", "-c", "max_wal_senders=32"]
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./deploy/local/query-fixture.sql:/docker-entrypoint-initdb.d/query-fixture.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d pgderive_fixture"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  worker:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["worker"]
+    network_mode: service:objects
+    environment:
+      PGDERIVE_DATABASE_URL: postgresql://pgderive_control:local_control@control-db:5432/pgderive_control
+      PGDERIVE_OBJECT_ENDPOINT: http://127.0.0.1:8333
+      PGDERIVE_OBJECT_BUCKET: pgderive-local
+      PGDERIVE_OBJECT_CREDENTIALS: /run/pgderive/s3.json
+      PGDERIVE_LOCAL_OBJECT_CREDENTIALS: /run/secrets/local-s3.json
+    tmpfs:
+      - /run/pgderive:uid=10001,gid=10001,mode=0700
+    volumes:
+      - ./deploy/local/s3.json:/run/secrets/local-s3.json:ro
+    depends_on:
+      api:
+        condition: service_started
+      objects-init:
+        condition: service_completed_successfully
+    stop_grace_period: 25s
+    init: true
+
+  objects:
+    image: chrislusf/seaweedfs@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d
+    command: ["server", "-s3", "-dir=/data"]
+    tmpfs: ["/data"]
+
+  objects-init:
+    image: curlimages/curl:8.12.1
+    entrypoint: ["sh", "-c"]
+    command: ["for attempt in $$(seq 1 30); do (curl --fail --silent --head http://objects:8333/pgderive-local || curl --fail --silent -X PUT http://objects:8333/pgderive-local) && exit 0; sleep 1; done; exit 1"]
+    depends_on:
+      - objects

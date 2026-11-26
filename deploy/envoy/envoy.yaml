@@ -24,8 +24,32 @@ static_resources:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
                               disabled: true
                         - match: { prefix: "/api/v1/organizations/" }
-                          route: { cluster: api }
+                          route: { cluster: api, timeout: 20s }
                         - match: { path: "/" }
+                          route: { cluster: dashboard }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        - match: { path: "/sign-in" }
+                          route: { cluster: dashboard }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        - match: { path: "/sign-up" }
+                          route: { cluster: dashboard }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        - match: { path: "/organizations/new" }
+                          route: { cluster: dashboard }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        - match: { prefix: "/org/" }
                           route: { cluster: dashboard }
                           typed_per_filter_config:
                             envoy.filters.http.ext_authz:

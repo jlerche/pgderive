@@ -2,7 +2,15 @@
   "name": "@pgderive/dashboard",
   "private": true,
   "type": "module",
-  "scripts": { "build": "vite build" },
-  "dependencies": { "react": "^19.2.0", "react-dom": "^19.2.0" },
-  "devDependencies": { "vite": "^7.3.8" }
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.18.6"
+  },
+  "devDependencies": {
+    "vite": "^7.3.8"
+  }
 }

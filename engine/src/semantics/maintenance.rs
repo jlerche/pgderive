@@ -19,6 +19,19 @@ pub async fn lease(sql: &(impl GenericClient + Sync)) -> Result<()> {
     Ok(())
 }
 
+pub async fn lease_transaction(sql: &tokio_postgres::Transaction<'_>) -> Result<()> {
+    let held: bool = sql
+        .query_one(
+            "SELECT pg_catalog.pg_try_advisory_xact_lock_shared(pg_catalog.hashtextextended($1,0))",
+            &[&LOCK],
+        )
+        .await?
+        .try_get(0)?;
+    ensure!(held, "semantic environment maintenance owns the database; retry after finish");
+    revision(sql).await?;
+    Ok(())
+}
+
 pub(super) async fn revision(sql: &(impl GenericClient + Sync)) -> Result<i64> {
     let exists: bool = sql
         .query_one("SELECT pg_catalog.to_regclass($1) IS NOT NULL", &[&TABLE])

@@ -25,8 +25,8 @@ port. Use the `localhost` hostname for Better Auth's configured origin.
   Both use the engine workspace and its qualification harness. The root Cargo
   workspace builds the API.
 
-Run `python3 scripts/check_control_plane.py` with the stack running to create
-two disposable users and an organization and verify the access boundary.
+Run `./scripts/check_control_plane.sh` to exercise authentication, tenant isolation,
+query provisioning, live CDC results, and worker restart in an isolated Compose stack.
 The Compose PostgreSQL data is in tmpfs. `docker compose down` removes the
 local stack and its auth data. Restarting the database alone also discards its
 data. Use `docker compose down` followed by `docker compose up --build -d`
@@ -48,7 +48,44 @@ extra charge.
 After signing in, create or select an organization to register and test a
 PostgreSQL connection. The local Compose fixture URL is
 `postgresql://pgderive_fixture:local_fixture@control-db:5432/pgderive_fixture`.
-A test opens the connection and runs `SELECT 1`. The test supports PostgreSQL
-connections without TLS and does not check CDC privileges. This local
+Onboarding automatically opens the connection and runs `SELECT 1`. Success saves
+it as Ready; invalid credentials or unreachable databases return a form error.
+A background check refreshes saved connection status every 30 seconds (plus
+probe duration). This connectivity check supports PostgreSQL without TLS;
+query creation checks the additional engine requirements. This local
 prototype stores connection URLs in the control-plane tmpfs database and
 returns only connection IDs and names to the dashboard.
+
+The New query form selects a connection and an existing source publication.
+Creating a query automatically checks its SQL with the engine. Errors appear
+in the form without creating a query. Successful requests persist desired state
+and return HTTP 202. The worker container provisions the engine catalog, takes
+the initial snapshot, and continuously consumes committed source transactions.
+
+Query detail shows provisioning, running, recovery, or failure status and a
+sample of up to 100 rows from the engine's committed PostgreSQL result table.
+It never reruns the customer's SELECT for previews. Results refresh automatically;
+numeric values are transmitted as text to preserve PostgreSQL precision.
+The local source fixture uses publication `pgderive_demo` and URL
+`postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture`.
+Try `SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id`.
+The fixture role has replication, source SELECT, and database CREATE privileges
+so the engine can provision an owned destination schema in that same database.
+
+The `worker` Compose service uses the same Rust package in a separate process
+mode. A supervisor reconciles persisted query records and runs each engine in
+an isolated child process with exclusive control-plane and engine ownership.
+Restarting the worker resumes existing queries from their durable registrations.
+Shutdown closes the control pipe and drains engines through the library's
+`run_many_until` entry point. Source catalog/progress/results, control metadata,
+and SeaweedFS objects must all survive for recovery; the local stack deliberately
+uses disposable tmpfs storage. The object service shares a network namespace
+with the worker, preserving the engine's loopback-only HTTP fixture policy.
+Only the local sample credentials are copied into a private tmpfs credential
+file. Real deployments need HTTPS object storage, TLS database connections,
+secret management, and persistent infrastructure. Query editing, deletion,
+and operator retries are subsequent slices.
+
+Dashboard navigation uses organization-specific URLs under `/org/{id}/`.
+Connections and queries have separate list, creation, and query detail pages.
+Sign-in, signup, and organization creation use their own routes.

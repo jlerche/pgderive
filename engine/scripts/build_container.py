@@ -19,6 +19,21 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def copy_libraries(binary, root):
+    """Copy the executable's host-native ELF closure, preserving loader paths."""
+    linked = subprocess.check_output(['ldd',str(binary)],text=True)
+    assert 'not found' not in linked
+    libraries = sorted(set(re.findall(r'(/[^\s()]+)', linked)))
+    assert libraries and any('ld-linux' in name for name in libraries)
+    for name in libraries:
+        source = pathlib.Path(name)
+        destination = root/source.relative_to('/')
+        destination.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(source,destination)
+        destination.chmod(0o755)
+    return linked
+
+
 def build(package, output, tag):
     package = package.resolve()
     output.mkdir(mode=0o700)
@@ -35,17 +50,8 @@ def build(package, output, tag):
     executable.parent.mkdir(parents=True)
     shutil.copyfile(binary, executable)
     executable.chmod(0o755)
-    linked = subprocess.check_output(['ldd',str(binary)],text=True)
+    linked = copy_libraries(binary, root)
     (output/'runtime-libraries.log').write_text(linked)
-    assert 'not found' not in linked
-    libraries = sorted(set(re.findall(r'(/[^\s()]+)', linked)))
-    assert libraries and any('ld-linux' in name for name in libraries)
-    for name in libraries:
-        source = pathlib.Path(name)
-        destination = root/source.relative_to('/')
-        destination.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(source,destination)
-        destination.chmod(0o755)
     ca = root/'etc/ssl/certs/ca-certificates.crt'
     ca.parent.mkdir(parents=True)
     shutil.copyfile('/etc/ssl/certs/ca-certificates.crt',ca)

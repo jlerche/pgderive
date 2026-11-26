@@ -2,3 +2,7 @@
 members = ["services/api"]
 exclude = ["engine"]
 resolver = "3"
+
+[patch.crates-io]
+# Use the engine's namespaced xxHash build alongside pg_query.
+lz4-sys = { path = "engine/vendor/lz4-sys" }

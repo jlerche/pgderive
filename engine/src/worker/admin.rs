@@ -107,6 +107,51 @@ pub async fn validate(config: &Config) -> Result<Value> {
         "columns":columns,"source":source,"compiled":compiled}))
 }
 
+/// Compile and describe draft SQL using the worker's source and query contracts.
+///
+/// Inspects an existing publication in a read-only snapshot. Worker startup
+/// independently checks the source and activation prerequisites again.
+///
+/// # Errors
+/// Returns missing source privileges, unsupported publication/layout or SQL errors.
+pub async fn validate_draft(
+    client: &mut tokio_postgres::Client,
+    query: &str,
+    publication: &str,
+) -> Result<Vec<Value>> {
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await?;
+    tx.batch_execute("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='2s'").await?;
+    crate::semantics::lease_transaction(&tx).await?;
+    let identity = Identity::inspect_sql(&tx).await?;
+    let source =
+        Contract::inspect(&tx, identity, publication, "pgderive_validation").await.context(
+            "Check that the publication exists and publishes full tables with REPLICA IDENTITY FULL",
+        )?;
+    let wal_level: String =
+        tx.query_one("SELECT current_setting('wal_level')", &[]).await?.try_get(0)?;
+    ensure!(wal_level == "logical", "source database needs wal_level=logical before activation");
+    for relation in &source.relations {
+        let readable: bool = tx
+            .query_one("SELECT pg_catalog.has_table_privilege($1::oid, 'SELECT')", &[&relation.oid])
+            .await?
+            .try_get(0)?;
+        ensure!(readable, "source role needs SELECT access to all published tables");
+    }
+    let definition = super::QueryDefinition { sql: query.into() };
+    let (compiled, columns) = definition.describe(&tx, &source).await?;
+    compiled
+        .sink(&source, "validation_result", crate::catalog::SinkOutput::Postgres, &[])?
+        .validate()?;
+    program::plan(&source, &compiled)?;
+    tx.commit().await?;
+    Ok(columns)
+}
+
 /// Inspect journaled query activation and source progress without changing state.
 ///
 /// # Errors

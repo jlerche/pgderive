@@ -1,6 +1,7 @@
 //! Shared `PostgreSQL` codec and generated-SQL dependency attestation.
 mod maintenance;
 use anyhow::{Result, ensure};
+pub use maintenance::lease_transaction;
 pub use maintenance::{change, lease};
 use serde::{Deserialize, Serialize};
 use tokio_postgres::GenericClient;

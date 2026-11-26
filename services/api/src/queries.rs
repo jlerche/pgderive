@@ -1,0 +1,192 @@
+use crate::{AppState, connections::check_origin, organization_user};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tokio_postgres::{NoTls, Row};
+
+pub const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS maintained_queries (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        organization_id text NOT NULL,
+        connection_id bigint NOT NULL REFERENCES connections(id),
+        name text NOT NULL,
+        sql_text text NOT NULL,
+        publication text NOT NULL,
+        state text NOT NULL CHECK(state IN ('provisioning','running','failed')),
+        error text,
+        heartbeat timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS maintained_queries_organization ON maintained_queries(organization_id, id);";
+
+#[derive(Deserialize)]
+pub struct NewQuery {
+    connection_id: i64,
+    name: String,
+    sql: String,
+    publication: String,
+}
+
+#[derive(Serialize)]
+pub struct Query {
+    id: i64,
+    connection_id: i64,
+    connection_name: String,
+    name: String,
+    sql: String,
+    publication: String,
+    state: String,
+    error: Option<String>,
+}
+
+pub type ApiError = (StatusCode, Json<serde_json::Value>);
+pub fn error(status: StatusCode, message: &str) -> ApiError {
+    (status, Json(serde_json::json!({"message":message})))
+}
+fn query(row: &Row) -> Query {
+    Query {
+        id: row.get("id"),
+        connection_name: row.get("connection_name"),
+        connection_id: row.get("connection_id"),
+        name: row.get("name"),
+        sql: row.get("sql_text"),
+        publication: row.get("publication"),
+        state: row.get("observed_state"),
+        error: row.get("error"),
+    }
+}
+const SELECT: &str = "SELECT *, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, CASE WHEN state <> 'failed' AND
+    COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
+    FROM maintained_queries WHERE organization_id=$1";
+
+pub async fn list(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<Query>>, StatusCode> {
+    organization_user(&org, &headers)?;
+    let rows = state
+        .database
+        .query(&format!("{SELECT} ORDER BY id"), &[&org])
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(rows.iter().map(query).collect()))
+}
+
+pub async fn detail(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, i64)>,
+    headers: HeaderMap,
+) -> Result<Json<Query>, StatusCode> {
+    organization_user(&org, &headers)?;
+    let row = state
+        .database
+        .query_opt(&format!("{SELECT} AND id=$2"), &[&org, &id])
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(query(&row)))
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<NewQuery>,
+) -> Result<(StatusCode, Json<Query>), ApiError> {
+    organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
+    check_origin(&state, &headers).map_err(|s| error(s, "Request origin denied."))?;
+    let name = input.name.trim();
+    if name.is_empty()
+        || name.chars().count() > 100
+        || input.sql.trim().is_empty()
+        || input.sql.len() > 65536
+        || input.publication.is_empty()
+        || input.publication.len() > 63
+    {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Enter a query name, publication, and SQL within the form limits.",
+        ));
+    }
+    let row = state
+        .database
+        .query_opt(
+            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2",
+            &[&org, &input.connection_id],
+        )
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not load connection.",
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "The selected connection is unavailable.",
+            )
+        })?;
+    let dsn: String = row.get(0);
+    match tokio::time::timeout(
+        Duration::from_secs(15),
+        inspect(&dsn, &input.sql, &input.publication),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(message)) => return Err(error(StatusCode::UNPROCESSABLE_ENTITY, &message)),
+        Err(_) => {
+            return Err(error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The source did not respond in time. Check connectivity and locks.",
+            ));
+        }
+    }
+    let row = state.database.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state) VALUES($1,$2,$3,$4,$5,'provisioning') RETURNING *, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name",
+        &[&org,&input.connection_id,&name,&input.sql,&input.publication]).await
+        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not create query."))?;
+    Ok((StatusCode::ACCEPTED, Json(query(&row))))
+}
+
+async fn inspect(dsn: &str, sql: &str, publication: &str) -> Result<(), String> {
+    let (mut client, driver) = tokio_postgres::connect(dsn, NoTls).await.map_err(|_| {
+        "Cannot connect to the source. Check the connection credentials and network access."
+            .to_owned()
+    })?;
+    tokio::select! {
+        result = pgderive::worker::validate_draft(&mut client,sql,publication) => result.map(|_| ()).map_err(|e| format!("{e:#}")),
+        _ = driver => Err("The source connection closed. Check database connectivity.".into()),
+    }
+}
+
+pub async fn publications(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, i64)>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<String>>, StatusCode> {
+    organization_user(&org, &headers)?;
+    let row = state
+        .database
+        .query_opt(
+            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2",
+            &[&org, &id],
+        )
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let dsn: String = row.get(0);
+    let rows = tokio::time::timeout(Duration::from_secs(5), async {
+        let (client,driver)=tokio_postgres::connect(&dsn,NoTls).await?;
+        tokio::select! {
+            result=client.query("SELECT pubname FROM pg_catalog.pg_publication ORDER BY pubname",&[]) => result,
+            result=driver => { result?; Ok(Vec::new()) }
+        }
+    }).await.map_err(|_| StatusCode::BAD_GATEWAY)?.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    Ok(Json(rows.iter().map(|row| row.get(0)).collect()))
+}
