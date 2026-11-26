@@ -24,7 +24,7 @@ mod spec;
 mod sql;
 mod tenant;
 use crate::Config;
-pub use admin::{environment, start, status, validate};
+pub use admin::{environment, start, status, validate, validate_draft};
 use anyhow::Result;
 pub use lifecycle::{drop_query, rebuild};
 pub use spec::{QueryDefinition, Settings};

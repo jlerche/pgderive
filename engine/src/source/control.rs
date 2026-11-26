@@ -26,15 +26,23 @@ impl Identity {
         &self,
         sql: &(impl tokio_postgres::GenericClient + Sync),
     ) -> Result<()> {
-        let row = sql.query_one("SELECT s.system_identifier::text,c.timeline_id::bigint,current_database() FROM pg_catalog.pg_control_system() s CROSS JOIN pg_catalog.pg_control_checkpoint() c", &[]).await?;
         ensure!(
-            row.try_get::<_, String>(0)? == self.system
-                && row.try_get::<_, i64>(1)? == i64::from(self.timeline)
-                && row.try_get::<_, String>(2)? == self.database,
+            Self::inspect_sql(sql).await? == *self,
             "SQL source cluster/timeline/database identity mismatch"
         );
         Ok(())
     }
+    pub(crate) async fn inspect_sql(
+        sql: &(impl tokio_postgres::GenericClient + Sync),
+    ) -> Result<Self> {
+        let row = sql.query_one("SELECT s.system_identifier::text,c.timeline_id::bigint,current_database() FROM pg_catalog.pg_control_system() s CROSS JOIN pg_catalog.pg_control_checkpoint() c", &[]).await?;
+        Ok(Self {
+            system: row.try_get(0)?,
+            timeline: u32::try_from(row.try_get::<_, i64>(1)?)?,
+            database: row.try_get(2)?,
+        })
+    }
+
     /// Validate the live slot cannot skip WAL beyond the durable engine boundary.
     ///
     /// # Errors

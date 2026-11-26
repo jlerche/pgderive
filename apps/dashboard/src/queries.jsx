@@ -77,9 +77,59 @@ export function QueryDetail() {
       {items && !query && <h1>Query unavailable</h1>}
       {query && <>
         <div className="page-heading"><h1>{query.name}</h1><span className="status">{query.state}</span></div>
-        <p className="muted">This draft awaits engine validation and worker activation.</p>
+        <p className="muted">Validate this draft against its source database before activation.</p>
         <h2>SQL</h2><pre className="sql-panel">{query.sql}</pre>
+        <DraftValidation key={organizationId + ":" + queryId} organizationId={organizationId} queryId={queryId} />
       </>}
     </>
+  );
+}
+
+function DraftValidation({ organizationId, queryId }) {
+  const [pending, setPending] = useState(false);
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState("");
+  const mounted = useMounted();
+
+  async function validate(event) {
+    event.preventDefault();
+    const publication = new FormData(event.currentTarget).get("publication").trim();
+    setPending(true);
+    setReport(null);
+    setError("");
+    try {
+      const result = await request(
+        `/api/v1/organizations/${organizationId}/queries/${queryId}/validate`,
+        { publication },
+        { 400: "Enter an existing publication name.", 404: "This query is unavailable." },
+      );
+      if (mounted.current) setReport(result);
+    } catch (failure) {
+      if (mounted.current) setError(failure.message);
+    } finally {
+      if (mounted.current) setPending(false);
+    }
+  }
+
+  return (
+    <section className="validation-panel">
+      <h2>Source validation</h2>
+      <p className="muted">Choose an existing publication containing the source tables for this query.</p>
+      <form onSubmit={validate} className="validation-form">
+        <label>Publication<input name="publication" placeholder="pgderive_demo" maxLength={63} required disabled={pending}
+          onChange={() => { setReport(null); setError(""); }} /></label>
+        <button disabled={pending}>{pending ? "Validating…" : "Validate draft"}</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {report && <div role={report.valid ? "status" : "alert"}>
+        <h3>{report.valid ? "Validation passed" : "Validation failed"}</h3>
+        <p>{report.message}</p>
+      </div>}
+      {report?.valid && report.columns.length > 0 && <div className="table-wrap">
+        <table><thead><tr><th>Result column</th><th>PostgreSQL type</th></tr></thead>
+          <tbody>{report.columns.map((column, index) => <tr key={index}><td>{column.name}</td><td>{column.type}</td></tr>)}</tbody>
+        </table>
+      </div>}
+    </section>
   );
 }

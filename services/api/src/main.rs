@@ -1,6 +1,7 @@
 //! Pgderive control plane HTTP API.
 mod connections;
 mod queries;
+mod validation;
 
 use std::sync::Arc;
 
@@ -77,6 +78,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/queries",
             get(queries::list).post(queries::create),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/queries/{id}/validate",
+            post(validation::validate),
         )
         .with_state(AppState { database, origin });
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3001").await?;

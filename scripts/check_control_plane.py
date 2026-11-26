@@ -85,6 +85,41 @@ def check_queries(owner, outsider, path, other, connection_id, owner_headers):
     assert request(outsider, foreign) == []
     request(outsider, foreign, status=404, body=query)
     assert request(outsider, foreign) == []
+    check_validation(owner, outsider, path, foreign, owner_headers)
+
+
+def check_validation(owner, outsider, path, foreign, owner_headers):
+    fixture = "postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture"
+    connection = request(owner, path + "/connections", status=201,
+                         body={"name": "Validation source", "dsn": fixture})
+    query = {"connection_id": connection["id"], "name": "Valid totals",
+             "sql": "SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id"}
+    draft = request(owner, path + "/queries", status=201, body=query)
+    endpoint = f"{path}/queries/{draft['id']}/validate"
+    body = {"publication": "pgderive_demo"}
+    request(owner, endpoint, status=400, body={"publication": ""})
+    request(owner, endpoint, status=403, body=body, headers={"Origin": "https://example.com"})
+    request(outsider, endpoint, status=403, body=body, headers=owner_headers)
+    request(outsider, f"{foreign}/{draft['id']}/validate", status=404, body=body)
+    report = request(owner, endpoint, body=body)
+    assert report["valid"], report
+    assert [column["name"] for column in report["columns"]] == ["product_id", "total"]
+    report = request(owner, endpoint, body={"publication": "missing_publication"})
+    assert not report["valid"], report
+    for sql in ("SELECT missing FROM public.orders", "DELETE FROM public.orders",
+                "SELECT id AS x, product_id AS x FROM public.orders",
+                "SELECT * FROM public.orders FOR UPDATE"):
+        invalid = request(owner, path + "/queries", status=201, body={**query, "sql": sql})
+        report = request(owner, f"{path}/queries/{invalid['id']}/validate", body=body)
+        assert not report["valid"], report
+    restricted = request(owner, path + "/connections", status=201, body={
+        "name": "Restricted source",
+        "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_restricted:local_restricted@"),
+    })
+    invalid = request(owner, path + "/queries", status=201,
+                      body={**query, "connection_id": restricted["id"]})
+    report = request(owner, f"{path}/queries/{invalid['id']}/validate", body=body)
+    assert not report["valid"] and "SELECT" in report["message"], report
 
 
 def main():

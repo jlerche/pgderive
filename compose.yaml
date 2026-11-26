@@ -32,6 +32,8 @@ services:
     depends_on:
       control-db:
         condition: service_healthy
+      source-db:
+        condition: service_healthy
 
   control-db:
     image: postgres:17
@@ -72,6 +74,23 @@ services:
       - /var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pgderive_auth -d pgderive_auth"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+
+  source-db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: local_source
+      POSTGRES_DB: pgderive_fixture
+    command: ["postgres", "-c", "wal_level=logical"]
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./deploy/local/query-fixture.sql:/docker-entrypoint-initdb.d/query-fixture.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d pgderive_fixture"]
       interval: 2s
       timeout: 3s
       retries: 15

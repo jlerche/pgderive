@@ -62,3 +62,9 @@ Dashboard navigation uses organization-specific URLs under `/org/{id}/`.
 Connections and queries each have a list and a dedicated creation page.
 Saved query drafts have detail URLs that support browser reloads and links.
 Sign-in, signup, and organization creation use their own routes.
+
+Query detail pages can validate drafts using the engine's source inspection,
+compiler, and result-description path. Supply an existing full-table publication.
+Validation reports are for the inspected database snapshot and do not activate
+the query. The local source fixture uses publication `pgderive_demo` and URL
+`postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture`.

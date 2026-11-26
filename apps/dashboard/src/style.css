@@ -95,3 +95,11 @@ td:last-child { text-align: right; }
   .auth-page { padding: 1.25rem; }
   .auth-card { padding: 1.5rem; margin-top: 5vh; }
 }
+
+.validation-panel { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.validation-form { display: flex; align-items: end; gap: 1rem; max-width: 560px; }
+.validation-form label { flex: 1; }
+.validation-form button { min-height: 42px; }
+@media (max-width: 720px) {
+  .validation-form { align-items: stretch; flex-direction: column; }
+}

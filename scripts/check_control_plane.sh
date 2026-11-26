@@ -11,14 +11,44 @@ source <(cargo llvm-cov show-env --sh)
 cargo llvm-cov clean --workspace
 cargo build --locked -p pgderive-api
 
+# Package the instrumented executable with the same ELF closure used by the
+# engine's runtime packager, so host and container libc versions can differ.
+coverage_image="pgderive-api-coverage-$$"
+python3 - "$CARGO_TARGET_DIR/debug/pgderive-api" "$evidence/runtime" <<'PYTHON'
+import pathlib
+import shutil
+import sys
+sys.path.insert(0, "engine/scripts")
+from build_container import copy_libraries
+
+binary, output = map(pathlib.Path, sys.argv[1:])
+root = output / "rootfs"
+executable = root / "usr/local/bin/pgderive-api"
+executable.parent.mkdir(parents=True)
+shutil.copy2(binary, executable)
+(output / "runtime-libraries.log").write_text(copy_libraries(binary, root))
+(root / "etc").mkdir(exist_ok=True)
+(root / "etc/nsswitch.conf").write_text("hosts: files dns\n")
+(output / "Dockerfile").write_text(
+    'FROM scratch\nCOPY rootfs/ /\nUSER 10001:10001\nSTOPSIGNAL SIGINT\n'
+    'ENTRYPOINT ["/usr/local/bin/pgderive-api"]\n'
+)
+PYTHON
+cleanup_image() {
+    docker image rm "$coverage_image" >> "$evidence/cleanup.log" 2>&1 || true
+}
+trap cleanup_image EXIT
+docker build --network=none -t "$coverage_image" "$evidence/runtime" > "$evidence/runtime-build.log" 2>&1
+
 cat > "$evidence/compose.yaml" <<YAML
 services:
   envoy:
     ports: !override
       - "127.0.0.1::8080"
   api:
+    build: !reset null
+    image: "$coverage_image"
     volumes:
-      - "$CARGO_TARGET_DIR/debug/pgderive-api:/usr/local/bin/pgderive-api:ro"
       - "$evidence/profiles:/coverage"
     environment:
       LLVM_PROFILE_FILE: /coverage/api-%p.profraw
@@ -31,6 +61,7 @@ compose=(docker compose -p "pgderive-control-plane-check-$$" -f compose.yaml -f 
 cleanup() {
     "${compose[@]}" logs --no-color > "$evidence/compose.log" || true
     "${compose[@]}" down > "$evidence/cleanup.log" 2>&1
+    cleanup_image
 }
 trap cleanup EXIT
 "${compose[@]}" up -d --no-deps envoy
@@ -44,6 +75,9 @@ for ((attempt = 0; attempt < 30; attempt++)); do
     sleep 1
 done
 python3 scripts/check_control_plane.py
+source_state=$("${compose[@]}" exec -T source-db psql -U postgres -d pgderive_fixture -Atc     "SELECT (SELECT count(*) FROM public.orders), (SELECT count(*) FROM pg_replication_slots)")
+printf '%s\n' "$source_state" > "$evidence/source-state.txt"
+test "$source_state" = "1|0"
 "${compose[@]}" stop api
 cp "$evidence"/profiles/*.profraw "$CARGO_TARGET_DIR/"
 cargo llvm-cov report --fail-under-lines 80 | tee "$evidence/coverage.txt"
