@@ -8,6 +8,7 @@ import { request } from "./request.js";
 import { AuthPage } from "./auth.jsx";
 import { NewOrganization } from "./organizations.jsx";
 import { Connections, NewConnection, ConnectionDetail } from "./connections.jsx";
+import { QueryEdit } from "./query-edit.jsx";
 import { Queries, NewQuery, QueryDetail } from "./queries.jsx";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
@@ -73,6 +74,8 @@ function App() {
           <Route path="connections/new" element={<NewConnection />} />
           <Route path="queries" element={<Queries />} />
           <Route path="queries/new" element={<NewQuery />} />
+          <Route path="queries/:queryId/edit" element={<QueryEdit />} />
+          <Route path="queries/:queryId/delete" element={<QueryEdit deleting />} />
           <Route path="queries/:queryId" element={<QueryDetail />} />
         </Route>
         <Route path="/" element={organizations ? <Navigate to={home} replace /> : <Loading error={error} />} />

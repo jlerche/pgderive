@@ -115,7 +115,10 @@ export function QueryDetail() {
       <ConnectionLink query={query} base={base} />
       {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
       {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
-      {query.state === "failed" && <section className="query-failure" role="alert"><h2>Query stopped</h2><p>{query.error}</p><p className="field-help">Fix the source or permission issue, then retry. Retry uses the existing SQL and durable progress; incompatible query state requires a rebuild.</p></section>}
+      {query.state === "failed" && <section className="query-failure" role="alert"><h2>{query.operation === "delete" ? "Deletion stopped" : query.operation === "rebuild" ? "Rebuild stopped" : "Query stopped"}</h2><p>{query.error}</p><p className="field-help">Fix the source or permission issue, then retry. Retry continues the requested operation; incompatible query state requires an explicit rebuild.</p></section>}
+      {query.state === "rebuilding" && <p role="status">Stopping maintenance and building a fresh snapshot. The previous result remains available until cutover. This page updates automatically.</p>}
+      {query.state === "deleting" && <p role="status">Stopping the worker and removing query-owned results, replication slots, and engine state. Source tables are preserved.</p>}
+      {query.pending_definition && <section className="query-failure"><h2>Requested replacement: {query.pending_definition.name}</h2><pre className="sql-panel">{query.pending_definition.sql}</pre><p className="field-help">This operation is pending. A failed rebuild may already have published the replacement while cleanup is unfinished. Retry continues the same operation; Delete removes all generations.</p></section>}
       {query.state === "pausing" && <p role="status">Finishing in-flight work and confirming the worker has stopped. If the source is unavailable, pause confirmation may take longer.</p>}
       {query.state === "paused" && <p className="muted">Paused. Existing results and the replication slot are retained. PostgreSQL may continue retaining WAL until you resume.</p>}
       {query.state === "running" && <p className="muted">The query worker is running. Overview shows source progress and engine health.</p>}
@@ -123,7 +126,7 @@ export function QueryDetail() {
         <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
       {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
       {view === "results" && <><p className="field-help">{query.state !== "running" ? "The worker is not running. This view shows the last committed snapshot when one is available." : ""}</p><QueryResults key={path} path={path + "/results"} /></>}
-      {view === "sql" && <><h2>SQL</h2><pre className="sql-panel">{query.sql}</pre></>}
+      {view === "sql" && <><h2>{query.pending_definition ? "Last completed definition" : "SQL"}</h2><pre className="sql-panel">{query.sql}</pre></>}
     </>}
   </>;
 }

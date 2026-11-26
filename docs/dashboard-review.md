@@ -21,14 +21,20 @@ This tracks the supplied November 25 review. Work continues on
 - Tenant/connection-scoped source slot activity and retained-WAL observations.
 - Connection detail views and no repeated connection subtitle inside its own list.
 
-## Completed in this slice
+## Query lifecycle
 
 - Pause, resume and retry through persisted desired state and worker generations.
 - Pause drains the real engine and requires observed absence of its ownership
-  lease and an inactive or absent assigned replication slot before confirming paused. Paused results remain available; slots remain
-  retained and source WAL can continue accumulating.
-- Resume/retry keep the same SQL and durable progress. They do not rebuild
-  incompatible source semantics or replace a query definition.
+  lease and an inactive or absent assigned replication slot before confirming
+  paused. Paused results remain available; slots remain retained and source WAL
+  can continue accumulating.
+- Resume and maintenance retry keep the existing SQL and durable progress.
+  Retrying a rebuild or deletion continues that same recorded operation.
+- Edit/rebuild validates replacement SQL automatically, drains maintenance, builds
+  a fresh generation and switches typed results atomically before retiring old
+  resources. Connection and publication remain fixed for an existing query.
+- Delete drains maintenance and uses engine-owned removal; source tables survive.
+  Cleanup failures preserve the operation and support retry.
 
 ## Partial
 
@@ -48,8 +54,7 @@ This tracks the supplied November 25 review. Work continues on
 
 ## Remaining functional slices
 
-1. Query edit/rebuild, explicit restart and delete with engine-owned cleanup;
-   connection edit/delete with safe handling of assigned queries.
+1. Explicit restart; connection edit/delete with safe handling of assigned queries.
 2. Operator query list: search/state filters, connection column, last observation,
    counts/created dates and accessible row navigation.
 3. Connection field-based entry and DSN paste toggle, verified TLS throughout

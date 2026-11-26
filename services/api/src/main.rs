@@ -7,6 +7,7 @@ mod jobs;
 mod lifecycle;
 mod observations;
 mod queries;
+mod query_edit;
 mod results;
 
 use std::sync::Arc;
@@ -114,6 +115,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}",
             get(queries::detail),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/queries/{id}/rebuild",
+            post(query_edit::rebuild),
         )
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}/actions",

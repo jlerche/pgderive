@@ -888,7 +888,15 @@ occurrences using transaction-local CTIDs. Native binary comparison preserves
 representation distinctions such as numeric display scale. Retraction currently
 scans the result table; it does not create a fine-grained index or occurrence map
 in PostgreSQL. Compatible rebuild cutover rewrites the complete public result
-with DELETE/INSERT and is separate from this per-delta limit. This is a correctness
+with DELETE/INSERT and is separate from this per-delta limit. Changed column layouts
+instead swap typed table names in the same PostgreSQL transaction as their progress
+bindings. The replacement receives the public name; the old table stays journaled
+until dependency-safe retirement. Such a change replaces the public table OID:
+downstream consumers must rediscover the schema and resnapshot. External views or
+other dependencies may block retirement and require operator action followed by
+retry; removal never uses CASCADE. Rebuild can also initialize a query whose first
+attempt failed before registration. Drop of a never-created namespace is a no-op;
+registered resources always go through journaled removal. This is a correctness
 baseline, not a large-result performance claim.
 
 The configured slot is a logical alias. A synchronous PostgreSQL registration

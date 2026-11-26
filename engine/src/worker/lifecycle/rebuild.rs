@@ -118,12 +118,8 @@ async fn prepare(
         ensure!(state.phase != Phase::Dropping, "query removal is pending; resume drop");
         ensure!(!recreate || state.phase == Phase::Dropped, "create requires a dropped query");
     }
-    if prior.is_none() {
-        ensure!(
-            registered(&session.client, settings, &settings.query_id).await?,
-            "rebuild requires an existing registration"
-        );
-    }
+    let unregistered =
+        prior.is_none() && !registered(&session.client, settings, &settings.query_id).await?;
     let token: String = session
         .client
         .query_one("SELECT replace(pg_catalog.gen_random_uuid()::text,'-','')", &[])
@@ -135,7 +131,7 @@ async fn prepare(
         sink: format!("result_{token}"),
     };
     let mut state = prior.unwrap_or_else(|| State::original(config, settings));
-    if state.phase == Phase::Dropped {
+    if state.phase == Phase::Dropped || unregistered {
         state.active = None;
     }
     state.pending = Some(generation.clone());

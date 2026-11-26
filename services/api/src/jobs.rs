@@ -33,7 +33,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
     anyhow::ensure!(locked, "Another query supervisor is already running");
     for attempt in 0..30 {
         let ready: bool = database
-            .query_one("SELECT count(*)=5 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by','desired_state','generation')", &[])
+            .query_one("SELECT count(*)=7 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by','desired_state','generation','operation','pending_definition')", &[])
             .await?
             .get(0);
         if ready {
@@ -56,9 +56,9 @@ pub async fn supervise(dsn: &str) -> Result<()> {
         }
         for (id, generation) in completed {
             children.remove(&id);
-            database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Retry after checking source access.') WHERE id=$1 AND generation=$2 AND desired_state='running'", &[&id,&generation]).await?;
+            database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Retry after checking source access.') WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation]).await?;
         }
-        let rows=database.query("SELECT * FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' ORDER BY id",&[]).await?;
+        let rows=database.query("SELECT * FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' OR (operation<>'run' AND state<>'failed') ORDER BY id",&[]).await?;
         for row in rows {
             let id: i64 = row.get("id");
             let generation: i64 = row.get("generation");
@@ -69,7 +69,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
                 }
                 continue;
             }
-            if desired == "paused" {
+            if desired == "paused" && row.get::<_, String>("operation") == "run" {
                 confirm_pause(&database, dsn, id, generation).await?;
                 continue;
             }
@@ -110,7 +110,8 @@ pub async fn run(dsn: &str, id: i64, generation: i64) -> Result<()> {
     }
     let row = database.query_one(execution::LOAD, &[&id]).await?;
     if row.get::<_, i64>("generation") != generation
-        || row.get::<_, String>("desired_state") != "running"
+        || (row.get::<_, String>("desired_state") != "running"
+            && row.get::<_, String>("operation") == "run")
     {
         return Ok(());
     }
@@ -118,7 +119,7 @@ pub async fn run(dsn: &str, id: i64, generation: i64) -> Result<()> {
     if let Err(error) = &result {
         eprintln!("Query {id} failed: {error:#}");
         // Engine errors can contain endpoint internals. Keep those in operator logs.
-        database.execute("UPDATE maintained_queries SET state='failed',error='Could not start or maintain this query. Check source permissions, replication settings, and worker logs.' WHERE id=$1 AND generation=$2 AND desired_state='running'", &[&id,&generation]).await?;
+        database.execute("UPDATE maintained_queries SET state='failed',error='Could not start or maintain this query. Check source permissions, replication settings, and worker logs.' WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation]).await?;
     }
     result
 }
@@ -132,6 +133,13 @@ async fn run_owned(
     let id: i64 = row.get("id");
     let source_dsn: String = row.get("dsn");
     let connection: i64 = row.get("connection_id");
+    let config = execution::config(row, dsn)?;
+    if row.get::<_, &str>("operation") == "delete" {
+        pgderive::worker::drop_query(&config).await?;
+        drop(config);
+        database.execute("DELETE FROM maintained_queries WHERE id=$1 AND generation=$2 AND operation='delete'", &[&id,&generation]).await?;
+        return Ok(());
+    }
     let source = execution::connect(&source_dsn).await?;
     source
         .batch_execute(&format!(
@@ -145,7 +153,15 @@ async fn run_owned(
             "CREATE SCHEMA IF NOT EXISTS pgderive_storage_{connection}"
         ))
         .await?;
-    maintain(database, id, generation, &execution::config(row, dsn)?).await
+    if row.get::<_, &str>("operation") == "rebuild" {
+        let observation = crate::observations::summary(&pgderive::worker::rebuild(&config).await?);
+        let updated=database.execute("UPDATE maintained_queries SET name=pending_definition->>'name',sql_text=pending_definition->>'sql',pending_definition=NULL,operation='run',state='provisioning',operational=$3,observed_at=clock_timestamp() WHERE id=$1 AND generation=$2 AND operation='rebuild'", &[&id,&generation,&observation]).await?;
+        if updated == 0 {
+            drop(config);
+            return Ok(());
+        }
+    }
+    maintain(database, id, generation, &config).await
 }
 
 async fn maintain(

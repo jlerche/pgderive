@@ -17,6 +17,21 @@ pub async fn drop_query(config: &Config) -> Result<Value> {
     crate::outcome::combine(result, runtime.close().await, "tenant storage drop drain")
 }
 async fn drop_owned(config: &Config) -> Result<Value> {
+    config.validate()?;
+    let configured = config.worker.as_ref().context("configuration requires a worker section")?;
+    let source = crate::worker::sql::Session::connect(config).await?;
+    let exists: bool = source
+        .client
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname=$1)",
+            &[&configured.catalog_schema],
+        )
+        .await?
+        .try_get(0)?;
+    if !exists {
+        return Ok(json!({"version":1,"query_id":configured.query_id,"state":"dropped"}));
+    }
+    drop(source);
     let (mut session, settings) = own(config).await?;
     let mut state = existing(config, &settings, &session).await?;
     anyhow::ensure!(
@@ -48,10 +63,7 @@ async fn existing(
     if let Some(state) = read(&*session.client, settings).await? {
         return Ok(state);
     }
-    anyhow::ensure!(
-        super::rebuild::registered(&session.client, settings, &settings.query_id).await?,
-        "drop requires an existing registration"
-    );
+
     Ok(super::State::original(config, settings))
 }
 

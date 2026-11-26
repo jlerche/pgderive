@@ -225,6 +225,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "paused", "pause during provisioning")
     request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"resume","generation":early["generation"]})
     eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "running", "resume provisioning")
+    check_query_rebuild_delete(owner, outsider, own, foreign, query, owner_headers)
     # Source access can pass compilation but lack destination-schema privileges.
     readonly = request(owner, path + "/connections", status=201, body={
         "name": "Read-only source", "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_readonly:local_readonly@"),
@@ -248,6 +249,94 @@ def check_queries(owner, outsider, path, other, owner_headers):
     source_sql("ALTER ROLE pgderive_health LOGIN")
     eventually(lambda: request(owner, f"{path}/connections/{health['id']}")["status"] == "ready", "connection health recovery")
     print("Verified automatic connection onboarding/status, query provisioning, live results, source changes, restart, failures, and org isolation.")
+
+
+def check_query_rebuild_delete(owner, outsider, own, foreign, original, owner_headers):
+    saved = request(owner, own, status=202, body={**original,"name":"Rebuild lifecycle fixture"})
+    detail = f"{own}/{saved['id']}"
+    eventually(lambda: request(owner,detail)["state"] == "running", "rebuild fixture starts")
+    before = request(owner,detail)
+    old_slot = before["operational"]["slot_name"]
+    replacement = {"name":"Doubled totals", "sql":"SELECT product_id, sum(amount * 2) AS total FROM public.orders GROUP BY product_id", "generation":before["generation"]}
+    endpoint = detail + "/rebuild"
+    request(browser(),endpoint,status=401,body=replacement)
+    request(outsider,endpoint,status=403,body=replacement,headers=owner_headers)
+    request(outsider,f"{foreign}/{saved['id']}/rebuild",status=404,body=replacement)
+    request(owner,endpoint,status=403,body=replacement,headers={"Origin":"https://example.com"})
+    request(owner,endpoint,status=400,body={**replacement,"name":" "})
+    request(owner,endpoint,status=400,body={**replacement,"sql":" "})
+    request(owner,endpoint,status=422,body={**replacement,"sql":"SELECT unknown_column FROM public.orders"})
+    assert request(owner,detail)["generation"] == before["generation"], "Invalid edits cannot stop the worker"
+    request(owner,endpoint,status=409,body={**replacement,"generation":0})
+    accepted = request(owner,endpoint,status=202,body=replacement)
+    request(owner,endpoint,status=409,body=replacement)
+    request(owner,detail+"/actions",status=409,body={"action":"pause","generation":accepted["generation"]})
+    eventually(lambda: request(owner,detail)["state"] == "running", "compatible rebuild resumes")
+    rebuilt = request(owner,detail)
+    assert rebuilt["name"] == replacement["name"] and rebuilt["sql"] == replacement["sql"], rebuilt
+    assert rebuilt["pending_definition"] is None and rebuilt["operation"] == "run", rebuilt
+    assert {"product_id":"1","total":"200"} in request(owner,detail+"/results")["rows"]
+    assert request(owner,detail+"/output")["ready"], "Counts must resolve the active physical generation"
+    assert rebuilt["operational"]["slot_name"] != old_slot
+    # Output shape changes must publish a real typed replacement atomically.
+    changed = {"name":"Order counts", "sql":"SELECT product_id, count(*) AS order_count FROM public.orders GROUP BY product_id", "generation":rebuilt["generation"]}
+    source_sql(f"CREATE VIEW public.rebuild_dependency_{saved['id']} AS SELECT * FROM pgderive_query_{saved['id']}.results")
+    request(owner,endpoint,status=202,body=changed)
+    # Restart after recording the request: the durable intent must finish regardless
+    # of whether the first process had reached bootstrap, cutover or retirement.
+    subprocess.check_call(["docker","restart",os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]],stdout=subprocess.DEVNULL)
+    eventually(lambda: request(owner,detail)["state"] == "failed", "dependency blocks retirement after typed cutover")
+    interrupted = request(owner,detail)
+    assert interrupted["operation"] == "rebuild" and interrupted["pending_definition"]["sql"] == changed["sql"], interrupted
+    assert interrupted["sql"] == replacement["sql"], "Last completed definition survives interrupted cleanup"
+    # The replacement is already published, but the operation remains pending.
+    assert "order_count" in request(owner,detail+"/results")["rows"][0]
+    source_sql(f"DROP VIEW public.rebuild_dependency_{saved['id']}")
+    request(owner,detail+"/actions",status=202,body={"action":"retry","generation":interrupted["generation"]})
+    eventually(lambda: request(owner,detail)["state"] == "running", "shape-changing rebuild retry survives restart")
+    ready = request(owner,detail)
+    sample = request(owner,detail+"/results")
+    assert [c["name"] for c in sample["columns"]] == ["product_id","order_count"], sample
+    assert {"product_id":"1","order_count":"1"} in sample["rows"], sample
+    slot = ready["operational"]["slot_name"]
+    product = int(uuid.uuid4().hex[:10],16)
+    source_sql(f"INSERT INTO public.orders VALUES ({product},{product},1),({product+1},{product},2)")
+    eventually(lambda: {"product_id":str(product),"order_count":"2"} in request(owner,detail+"/results")["rows"], "CDC after typed rebuild")
+    source_sql(f"DELETE FROM public.orders WHERE id IN ({product},{product+1})")
+    eventually(lambda: all(r["product_id"] != str(product) for r in request(owner,detail+"/results")["rows"]), "retraction after typed rebuild")
+    # An external dependency must stop cleanup, never be removed by CASCADE.
+    source_sql(f"CREATE VIEW public.lifecycle_dependency_{saved['id']} AS SELECT * FROM pgderive_query_{saved['id']}.results")
+    deletion = {"action":"delete","generation":ready["generation"]}
+    request(outsider,f"{foreign}/{saved['id']}/actions",status=404,body=deletion)
+    request(owner,detail+"/actions",status=202,body=deletion)
+    request(owner,detail+"/actions",status=409,body=deletion)
+    eventually(lambda: request(owner,detail)["state"] == "failed", "dependency blocks deletion")
+    failed = request(owner,detail)
+    assert failed["operation"] == "delete" and failed["error"], failed
+    source_sql(f"DROP VIEW public.lifecycle_dependency_{saved['id']}")
+    request(owner,detail+"/actions",status=202,body={"action":"retry","generation":failed["generation"]})
+    eventually(lambda: all(q["id"] != saved["id"] for q in request(owner,own)), "delete retry completes")
+    request(owner,detail,status=404)
+    request(owner,detail+"/results",status=404)
+    request(owner,detail+"/output",status=404)
+    # Assert real cleanup while preserving source data.
+    source_sql(f"DO $$ BEGIN IF EXISTS(SELECT 1 FROM pg_replication_slots WHERE slot_name='{slot}') OR to_regclass('pgderive_query_{saved['id']}.results') IS NOT NULL OR (SELECT count(*) FROM public.orders)<>1 THEN RAISE EXCEPTION 'query cleanup/source preservation failed'; END IF; END $$")
+    # A query cancelled before it ever creates a namespace is removable too.
+    early = request(owner,own,status=202,body={**original,"name":"Delete before bootstrap"})
+    request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"delete","generation":early["generation"]})
+    eventually(lambda: all(q["id"] != early["id"] for q in request(owner,own)), "delete before bootstrap")
+    worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
+    subprocess.check_call(["docker","stop",worker],stdout=subprocess.DEVNULL)
+    fresh = request(owner,own,status=202,body={**original,"name":"Edit before initial bootstrap"})
+    fresh_detail = f"{own}/{fresh['id']}"
+    request(owner,fresh_detail+"/rebuild",status=202,body={**replacement,"generation":fresh["generation"]})
+    subprocess.check_call(["docker","start",worker],stdout=subprocess.DEVNULL)
+    eventually(lambda: request(owner,fresh_detail)["state"] == "running", "rebuild before any registration")
+    assert {"product_id":"1","total":"200"} in request(owner,fresh_detail+"/results")["rows"]
+    fresh = request(owner,fresh_detail)
+    request(owner,fresh_detail+"/actions",status=202,body={"action":"delete","generation":fresh["generation"]})
+    eventually(lambda: all(q["id"] != fresh["id"] for q in request(owner,own)), "fresh rebuild cleanup")
+    print("Verified edit preflight, generation fencing, typed rebuilds, restart recovery, guarded deletion, cleanup retry, and source preservation.")
 
 
 def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers, product, results, output):
