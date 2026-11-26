@@ -104,7 +104,7 @@ impl Builder<'_> {
                 self.scalar(left, right, (alias, checked, condition.as_deref()))
             }
             Tree::LateralTop { left, right, alias, condition, on, kind } => {
-                let left = self.source(left)?;
+                let left = self.tree(*left)?;
                 let start = self.nodes.len();
                 let right = self.derived(right, alias)?;
                 validate_scalar_input(&self.nodes[start..])?;

@@ -8,14 +8,15 @@ from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
 from worker_harness import History, run_modes
 
-MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on')
+MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on', 'tree-on')
 
 
 class LatestStatus(SqlFixture):
     def __init__(self, output, mode):
         super().__init__(output, False, index='lateral_latest_status')
         self.orders, self.statuses = self.name + '.auction', self.name + '.bid'
-        self.on = mode in ('left-on', 'inner-on')
+        self.on = mode in ('left-on', 'inner-on', 'tree-on')
+        self.region = self.name + '.region' if mode == 'tree-on' else None
         self.limit = 1 if mode == 'one' or self.on else 2
         self.offset = 1 if mode in ('page', 'cross-page') else 0
         self.join = {'cross-page': 'CROSS', 'inner-on': 'INNER'}.get(mode, 'LEFT')
@@ -34,15 +35,24 @@ class LatestStatus(SqlFixture):
         if self.limit == 2:
             self.sql(f"""INSERT INTO {self.statuses}(id,auction,price,status,seen,eligible)
                 VALUES(8,1,20,'shipped','2024-01-01 02:00:00.123',true)""")
-        if self.on:
+        if self.region:
+            self.sql(f"""CREATE TABLE {self.region}(customer bigint PRIMARY KEY, ceiling bigint);
+                ALTER TABLE {self.region} REPLICA IDENTITY FULL;
+                ALTER PUBLICATION {self.name} ADD TABLE {self.region};
+                INSERT INTO {self.region} VALUES(1,15),(2,25),(3,35),(4,45)""")
+        elif self.on:
             self.sql(f"""ALTER TABLE {self.orders} ADD COLUMN ceiling bigint;
                 UPDATE {self.orders} SET ceiling=CASE id WHEN 1 THEN 15 WHEN 2 THEN 25 END""")
         offset_clause = f' OFFSET {self.offset}' if self.offset else ''
         condition = '' if self.join == 'CROSS' else ' ON true'
         if self.on:
             condition = ' ON p.amount <= a.ceiling'
+        source = f'{self.orders} a'
+        if self.region:
+            source += f' JOIN {self.region} r ON r.customer=a.id'
+            condition = ' ON p.amount <= r.ceiling'
         self.query = f"""SELECT a.category AS customer, p.status, p.seen, p.amount
-            FROM {self.orders} a
+            FROM {source}
             {self.join} JOIN LATERAL (
                 SELECT s.status, s.seen, s.price AS amount FROM {self.statuses} s
                 WHERE s.auction=a.group_id AND s.eligible=true
@@ -60,6 +70,10 @@ class LatestStatus(SqlFixture):
             columns % (self.name + '.pgderive_native_oracle'))
         orders = json.loads(self.sql(f'SELECT json_agg(a) FROM {self.orders} a'))
         statuses = json.loads(self.sql(f'SELECT json_agg(s) FROM {self.statuses} s'))
+        if self.region:
+            ceilings = dict(json.loads(self.sql(f'SELECT json_agg(ARRAY[customer,ceiling]) FROM {self.region}')))
+            orders = [dict(order, ceiling=ceilings[order['id']])
+                      for order in orders if order['id'] in ceilings]
         bag = Counter()
         for order in orders:
             key = order['group_id']
@@ -93,7 +107,15 @@ def qualify(output, command, mode):
             fixture.rejected(command, 'excessive-page', fixture.query.replace('OFFSET 1', 'OFFSET 1023'))
             error = (output / 'excessive-page' / 'stderr.log').read_text()
             assert 'LIMIT + OFFSET <= 1024' in error, error
-        cutoff_update = (f'; UPDATE {a} SET ceiling=60 WHERE id=2' if fixture.on else '')
+        cutoff_update = ''
+        if fixture.region:
+            cutoff_update = (f'; UPDATE {fixture.region} SET ceiling=60 WHERE customer=2'
+                             f"; UPDATE {a} SET category='adjusted' WHERE id=1")
+        elif fixture.on:
+            cutoff_update = f'; UPDATE {a} SET ceiling=60 WHERE id=2'
+        final = f"DELETE FROM {b} WHERE id IN (3,5,8); UPDATE {a} SET category='moved' WHERE id=2"
+        if fixture.region:
+            final += f'; DELETE FROM {fixture.region} WHERE customer=1'
         fixture.run_history(command, History(
             changes=[
                 f'DELETE FROM {b} WHERE id=2',
@@ -105,7 +127,7 @@ def qualify(output, command, mode):
                 f"UPDATE {b} SET seen='2024-01-05',status='packed' WHERE id=3; "
                 f"UPDATE {a} SET group_id=1 WHERE id=3",
             ],
-            final=f'DELETE FROM {b} WHERE id IN (3,5,8); UPDATE {a} SET category=\'moved\' WHERE id=2',
+            final=final,
             normalized=fixture.query.replace('SELECT', 'select'),
             rejected=[],
         ))
