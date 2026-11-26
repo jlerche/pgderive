@@ -10,22 +10,6 @@ import { useMounted, useResource, useLiveResource } from "./resources.js";
 
 const SqlEditor = lazy(() => import("./sql-editor.jsx"));
 
-export function Queries({ connectionId = null }) {
-  const { organizationId, base } = useOutletContext();
-  const { value: allItems, error } = useLiveResource(`/api/v1/organizations/${organizationId}/queries`);
-  const items = allItems?.filter((query) => connectionId == null || String(query.connection_id) === String(connectionId));
-  return <>
-    <div className="page-heading"><div>{connectionId ? <h2>Queries</h2> : <h1>Queries</h1>}</div>
-      <Link className="button" to={base + "/queries/new" + (connectionId ? "?connection=" + connectionId : "")}>New query</Link></div>
-    {error && <p role="alert">{error}</p>}
-    {!items && !error && <p role="status">Loading queries…</p>}
-    {items?.length === 0 && <div className="empty-state"><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={base + "/queries/new" + (connectionId ? "?connection=" + connectionId : "")}>New query →</Link></div>}
-    {items?.length > 0 && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Status</th></tr></thead>
-      <tbody>{items.map((query) => <tr key={query.id}><td><Link to={base + "/queries/" + query.id}>{query.name}</Link>{!connectionId && <ConnectionLink query={query} base={base} />}</td><td><StatusBadge state={query.state} /></td></tr>)}</tbody>
-    </table></div>}
-  </>;
-}
-
 export function NewQuery() {
   const { organizationId } = useOutletContext();
   const { items: connections, error } = useResource(`/api/v1/organizations/${organizationId}/connections`);

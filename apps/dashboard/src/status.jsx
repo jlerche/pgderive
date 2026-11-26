@@ -15,6 +15,8 @@ const states = {
   unreachable: { label: "Unreachable", tone: "danger" },
 };
 
+export const queryStatuses = ["running", "provisioning", "rebuilding", "pausing", "paused", "recovering", "deleting", "failed"].map((value) => ({ value, label: states[value].label }));
+
 export function StatusBadge({ state }) {
   const status = states[state] || { label: "Unknown status", tone: "neutral" };
   return <span className={`status status-${status.tone}`}>

@@ -188,3 +188,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .query-failure h2 { margin-top: 0; }
 
 .danger-button { background: var(--danger); color: #101119; border-color: var(--danger); }
+
+.query-list-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin: 1.5rem 0 .75rem; }
+.query-list-filters label:first-child { flex: 1 1 280px; }
+.query-list-filters label { flex: 0 1 210px; min-width: 0; }
+.query-list-secondary { display: block; color: var(--muted); font-size: .78rem; margin-top: .4rem; overflow-wrap: anywhere; }
+.query-list-table { min-width: 880px; }
+.query-list-table td { vertical-align: top; }
+.query-list-table time { font-size: .82rem; color: var(--muted); }

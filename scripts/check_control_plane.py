@@ -156,6 +156,11 @@ def check_queries(owner, outsider, path, other, owner_headers):
     assert request(owner, own) == [], "Invalid requests must not create queries"
     saved = request(owner, own, status=202, body=query)
     assert all(saved[key] == value for key, value in query.items()), saved
+    assert saved["connection_endpoint"] == connection["endpoint"], saved
+    assert "dsn" not in saved and "local_fixture" not in json.dumps(saved), saved
+    listed = request(owner,own)
+    assert listed[0]["connection_endpoint"] == connection["endpoint"], listed
+    assert "local_fixture" not in json.dumps(listed), listed
     assert saved["state"] == "provisioning" and saved["operational"] is None, saved
     assert saved["created_at"] and saved["created_by"] == owner_headers["x-pgderive-user-id"], saved
     assert saved["destination_table"] == f"pgderive_query_{saved['id']}.results", saved

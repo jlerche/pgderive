@@ -20,6 +20,10 @@ This tracks the supplied November 25 review. Work continues on
   PG version, WAL configuration, permissions and publication details.
 - Tenant/connection-scoped source slot activity and retained-WAL observations.
 - Connection detail views and no repeated connection subtitle inside its own list.
+- Query list search across query/connection names, database, host and publication;
+  all lifecycle status filters with counts, URL-persisted filters and clear/no-match
+  states. Linked connection column with safe database/host/port context, actual
+  source-observation timestamps, created dates and keyboard-accessible links.
 
 ## Query lifecycle
 
@@ -45,7 +49,8 @@ This tracks the supplied November 25 review. Work continues on
 - Failures: inline creation errors and a stopped-query panel exist. Structured
   categories, source locations/underlining and supported-SQL documentation links
   remain to be built. Retry does not make incompatible engine state compatible.
-- Results: snapshot timestamps/sample size are visible. Changed-row highlighting,
+- Results: snapshot timestamps/sample size are visible; exact row counts remain
+  on query details rather than performing a count per list row. Changed-row highlighting,
   copy/export and proven key markers remain. Bag semantics mean keys cannot be
   inferred merely from a displayed column name.
 - Navigation/polish: breadcrumbs/titles/tokens are present. Favicon, skeletons,
@@ -55,15 +60,14 @@ This tracks the supplied November 25 review. Work continues on
 ## Remaining functional slices
 
 1. Explicit restart; connection edit/delete with safe handling of assigned queries.
-2. Operator query list: search/state filters, connection column, last observation,
-   counts/created dates and accessible row navigation.
-3. Connection field-based entry and DSN paste toggle, verified TLS throughout
+2. Connection field-based entry and DSN paste toggle, verified TLS throughout
    API/preflight/worker/result paths, and secret storage suitable for deployment.
-4. Publication source-table discovery and context-specific setup SQL guidance.
-5. Readable organization slugs, settings, member/invitation management and API keys.
-6. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
+3. Publication source-table discovery and context-specific setup SQL guidance.
+4. Readable organization slugs, settings, member/invitation management and API keys.
+5. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
    value proposition and actual terms/privacy destinations.
-7. Result export/change feedback and additional operational telemetry above.
+6. Result export/change feedback, cached list row counts, and additional
+   operational telemetry above.
 
 ## Deliberate product decisions
 

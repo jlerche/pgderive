@@ -45,6 +45,7 @@ pub struct Query {
     id: i64,
     connection_id: i64,
     connection_name: String,
+    connection_endpoint: serde_json::Value,
     name: String,
     sql: String,
     publication: String,
@@ -73,6 +74,7 @@ fn query(row: &Row) -> Query {
         operational: row.get("operational"),
         observation_age_seconds: row.get("observation_age_seconds"),
         connection_name: row.get("connection_name"),
+        connection_endpoint: crate::connections::endpoint(&row.get::<_, String>("connection_dsn")),
         connection_id: row.get("connection_id"),
         name: row.get("name"),
         sql: row.get("sql_text"),
@@ -85,7 +87,7 @@ fn query(row: &Row) -> Query {
     }
 }
 const SELECT: &str = "SELECT *, (to_jsonb(created_at)#>>'{}') AS created_at_text,
-    EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, CASE WHEN state IN ('running','provisioning') AND
+    EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, (SELECT c.dsn FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_dsn, CASE WHEN state IN ('running','provisioning') AND
     COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
     FROM maintained_queries WHERE organization_id=$1";
 
@@ -175,7 +177,7 @@ pub async fn create(
             ));
         }
     }
-    let row = state.database.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name",
+    let row = state.database.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.dsn FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_dsn",
         &[&org,&input.connection_id,&name,&input.sql,&input.publication,&user]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not create query."))?;
     Ok((StatusCode::ACCEPTED, Json(query(&row))))
