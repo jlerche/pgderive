@@ -1,44 +1,37 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation, useOutletContext } from "react-router-dom";
 import { request } from "./request.js";
 
-export function useResource(path) {
-  const [items, setItems] = useState(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    setItems(null);
-    setError("");
-    request(path).then((result) => {
-      if (active) setItems(result);
-    }).catch((failure) => {
-      if (active) setError(failure.message);
-    });
-    return () => { active = false; };
-  }, [path]);
-  return { items, error };
-}
-
-
-export function useLiveResource(path) {
-  const [value, setValue] = useState(null);
-  const [error, setError] = useState("");
+function useFetchedResource(path, live) {
+  const [resource, setResource] = useState({ path: null, value: null, error: "" });
   useEffect(() => {
     let active = true;
     let timer;
-    setValue(null); setError("");
+    setResource({ path, value: null, error: "" });
     async function refresh() {
       try {
         const result = await request(path);
-        if (active) { setValue(result); setError(""); }
-      } catch (failure) { if (active) setError(failure.message); }
-      if (active) timer = setTimeout(refresh, 2000);
+        if (active) setResource({ path, value: result, error: "" });
+      } catch (failure) {
+        if (active) setResource((current) => ({ ...current, error: failure.message }));
+      }
+      if (active && live) timer = setTimeout(refresh, 2000);
     }
     refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [path]);
-  return { value, error };
+  }, [path, live]);
+  // Effects run after rendering. Never expose another URL's record in that gap.
+  return resource.path === path ? resource : { value: null, error: "" };
 }
 
+export function useResource(path) {
+  const { value, error } = useFetchedResource(path, false);
+  return { items: value, error };
+}
+
+export function useLiveResource(path) {
+  return useFetchedResource(path, true);
+}
 
 export function useMounted() {
   const mounted = useRef(true);
@@ -47,4 +40,14 @@ export function useMounted() {
     return () => { mounted.current = false; };
   }, []);
   return mounted;
+}
+
+export function useDetailName(name) {
+  const { setDetail } = useOutletContext();
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (name) setDetail({ pathname, name });
+    else setDetail((current) => current?.pathname === pathname ? null : current);
+    return () => setDetail((current) => current?.pathname === pathname ? null : current);
+  }, [name, pathname, setDetail]);
 }

@@ -169,6 +169,11 @@ def check_queries(owner, outsider, path, other, owner_headers):
 
 
 def main():
+    base = f"http://localhost:{os.environ.get('PGDERIVE_HTTP_PORT', '8080')}"
+    with urllib.request.urlopen(base + "/nope") as response:
+        assert response.status == 200 and b'<div id="root"' in response.read(), "Unknown UI routes must reach the SPA"
+    request(browser(), "/api/unknown", status=404)
+    request(browser(), "/assets/missing.js", status=404)
     owner = browser()
     outsider = browser()
     suffix = uuid.uuid4().hex

@@ -1,0 +1,19 @@
+import React from "react";
+
+const states = {
+  running: { label: "Running", tone: "success" },
+  ready: { label: "Ready", tone: "success" },
+  provisioning: { label: "Provisioning", tone: "progress", busy: true },
+  checking: { label: "Checking", tone: "progress", busy: true },
+  recovering: { label: "Recovering", tone: "warning" },
+  failed: { label: "Failed", tone: "danger" },
+  unreachable: { label: "Unreachable", tone: "danger" },
+};
+
+export function StatusBadge({ state }) {
+  const status = states[state] || { label: "Unknown status", tone: "neutral" };
+  return <span className={`status status-${status.tone}`}>
+    <span aria-hidden="true" className={status.busy ? "status-dot status-spinner" : "status-dot"} />
+    {status.label}
+  </span>;
+}

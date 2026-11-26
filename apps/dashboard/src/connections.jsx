@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { StatusBadge } from "./status.jsx";
+import { useDetailName } from "./resources.js";
 import { Queries } from "./queries.jsx";
 import { request } from "./request.js";
 import { useMounted, useLiveResource } from "./resources.js";
@@ -19,7 +21,7 @@ export function Connections() {
       {items?.length === 0 && <div className="empty-state"><h2>Connect your first database</h2><p>Add a PostgreSQL connection to get started.</p><Link to={base + "/connections/new"}>Add connection →</Link></div>}
       {items?.length > 0 && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Status</th></tr></thead>
         <tbody>{items.map((item) => <tr key={item.id}><td><Link to={base + "/connections/" + item.id}>{item.name}</Link></td><td className="muted">PostgreSQL</td>
-          <td><ConnectionStatus status={item.status} /></td></tr>)}</tbody>
+          <td><StatusBadge state={item.status} /></td></tr>)}</tbody>
       </table></div>}
     </>
   );
@@ -65,18 +67,13 @@ export function ConnectionDetail() {
   const { connectionId } = useParams();
   const path = `/api/v1/organizations/${organizationId}/connections/${connectionId}`;
   const { value: connection, error } = useLiveResource(path);
+  useDetailName(connection?.name);
   return <>
-    <Link className="back-link" to={base + "/connections"}>← Connections</Link>
     {error && <p role="alert">{error}</p>}
     {!connection && !error && <p role="status">Loading connection…</p>}
     {connection && <>
-      <div className="page-heading"><h1>{connection.name}</h1><ConnectionStatus status={connection.status} /></div>
+      <div className="page-heading"><h1>{connection.name}</h1><StatusBadge state={connection.status} /></div>
       <Queries connectionId={connection.id} />
     </>}
   </>;
-}
-
-function ConnectionStatus({ status }) {
-  const label = status === "ready" ? "Ready" : status === "unreachable" ? "Unreachable" : "Checking…";
-  return <span title="Automatic PostgreSQL connectivity check" className={"status connection-status " + status}>{label}</span>;
 }
