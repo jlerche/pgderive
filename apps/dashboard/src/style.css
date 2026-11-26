@@ -19,6 +19,8 @@
   --progress: #9ec7ff;
   --warning: #e6c179;
   --danger: #f4a5a5;
+  --syntax-string: #d6be97;
+  --syntax-type: #cbb8ec;
   --line: #303545;
   --muted: #aeb5c9;
 }
@@ -152,3 +154,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .copy-value button { padding: .3rem .6rem; font-size: .75rem; }
 .operational-alert { border-left: 3px solid var(--warning); padding: .6rem 1rem; margin-top: 1.5rem; background: var(--surface-panel); }
 @media (max-width: 900px) { .metric-grid, .operational-sections { grid-template-columns: 1fr; } }
+
+.sql-editor-field { display: grid; gap: .5rem; min-width: 0; }
+.field-label { font-size: .875rem; }
+.sql-editor { min-width: 0; }
+.sql-editor .cm-editor { font-size: .85rem; }
+.sql-editor .cm-content[aria-disabled="true"] { opacity: .65; }
+
+.editor-loading { min-height: 270px; border: 1px solid var(--border-control); padding: 1rem; color: var(--muted); border-radius: 5px; }

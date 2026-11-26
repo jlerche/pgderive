@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { OperationalOverview, timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
@@ -6,6 +6,8 @@ import { isNumeric, resultValue } from "./result-values.js";
 import { useDetailName } from "./resources.js";
 import { request } from "./request.js";
 import { useMounted, useResource, useLiveResource } from "./resources.js";
+
+const SqlEditor = lazy(() => import("./sql-editor.jsx"));
 
 export function Queries({ connectionId = null }) {
   const { organizationId, base } = useOutletContext();
@@ -36,11 +38,17 @@ function QueryForm({ connections, loadError }) {
   const [search] = useSearchParams();
   const [selected, setSelected] = useState(search.get("connection") || "");
   const connectionId = selected || String(connections?.[0]?.id || "");
+  const [sql, setSql] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   async function create(event) {
     event.preventDefault();
+    if (pending) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget));
+    if (!sql.trim() || new TextEncoder().encode(sql).length > 65536) {
+      setError("Enter SQL within the 64 KiB limit.");
+      return;
+    }
     setPending(true); setError("");
     try {
       const query = await request(`/api/v1/organizations/${organizationId}/queries`, {
@@ -63,9 +71,15 @@ function QueryForm({ connections, loadError }) {
           <label>Connection<select name="connection_id" value={connectionId} onChange={(event) => { setSelected(event.target.value); setError(""); }} required>{connections.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>
         </div>
         <Publication key={connectionId} path={`/api/v1/organizations/${organizationId}/connections/${connectionId}/publications`} />
-        <label>SQL<textarea name="sql" rows={12} maxLength={65536} spellCheck={false} placeholder="SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id" required /></label>
+        <div className="sql-editor-field"><span className="field-label">SQL</span>
+          <Suspense fallback={<div className="editor-loading" role="status">Loading SQL editor…</div>}>
+            <SqlEditor value={sql} onChange={(value) => { setSql(value); setError(""); }} disabled={pending} describedBy={error ? "sql-editor-help query-error" : "sql-editor-help"} />
+          </Suspense>
+          <input type="hidden" name="sql" value={sql} />
+          <span className="field-help" id="sql-editor-help">PostgreSQL syntax · ⌘/Ctrl+Enter to create · 64 KiB maximum</span>
+        </div>
       </fieldset>
-      {error && <p role="alert" className="query-error">{error}</p>}
+      {error && <p role="alert" id="query-error" className="query-error">{error}</p>}
       <div className="form-actions"><button disabled={pending}>{pending ? "Creating query…" : "Create query"}</button><Link to={base + "/queries"}>Cancel</Link></div>
     </form>}
   </div>;
