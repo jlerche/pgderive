@@ -17,6 +17,7 @@ const SCHEMA: &str = "
         name text NOT NULL,
         dsn text NOT NULL
     );
+    ALTER TABLE connections ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'checking';
     CREATE INDEX IF NOT EXISTS connections_organization ON connections(organization_id, id);";
 
 async fn open(dsn: &str) -> Result<Client, tokio_postgres::Error> {
@@ -43,11 +44,7 @@ pub struct NewConnection {
 pub struct Connection {
     id: i64,
     name: String,
-}
-
-#[derive(Serialize)]
-pub struct TestResult {
-    reachable: bool,
+    status: String,
 }
 
 pub async fn list(
@@ -59,7 +56,7 @@ pub async fn list(
     let rows = state
         .database
         .query(
-            "SELECT id, name FROM connections WHERE organization_id = $1 ORDER BY id",
+            "SELECT id, name, status FROM connections WHERE organization_id = $1 ORDER BY id",
             &[&org],
         )
         .await
@@ -69,6 +66,7 @@ pub async fn list(
             .map(|row| Connection {
                 id: row.get(0),
                 name: row.get(1),
+                status: row.get(2),
             })
             .collect(),
     ))
@@ -99,55 +97,101 @@ pub async fn create(
     Path(org): Path<String>,
     headers: HeaderMap,
     Json(input): Json<NewConnection>,
-) -> Result<(StatusCode, Json<Connection>), StatusCode> {
-    organization_user(&org, &headers)?;
-    check_origin(&state, &headers)?;
+) -> Result<(StatusCode, Json<Connection>), crate::queries::ApiError> {
+    organization_user(&org, &headers)
+        .map_err(|s| crate::queries::error(s, "Organization access denied."))?;
+    check_origin(&state, &headers)
+        .map_err(|s| crate::queries::error(s, "Request origin denied."))?;
     let name = input.name.trim();
     if name.is_empty() || name.chars().count() > 100 || !valid_dsn(&input.dsn) {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(crate::queries::error(
+            StatusCode::BAD_REQUEST,
+            "Enter a connection name and a valid PostgreSQL URL.",
+        ));
+    }
+    if !probe(&input.dsn).await {
+        return Err(crate::queries::error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Cannot connect to PostgreSQL. Check the credentials, hostname, and network access.",
+        ));
     }
     let row = state
         .database
         .query_one(
-            "INSERT INTO connections (organization_id, name, dsn) VALUES ($1, $2, $3) RETURNING id",
+            "INSERT INTO connections (organization_id, name, dsn, status) VALUES ($1, $2, $3, 'ready') RETURNING id",
             &[&org, &name, &input.dsn],
         )
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|_| crate::queries::error(StatusCode::INTERNAL_SERVER_ERROR,"Could not save the connection."))?;
     Ok((
         StatusCode::CREATED,
         Json(Connection {
             id: row.get(0),
             name: name.to_owned(),
+            status: "ready".into(),
         }),
     ))
 }
 
-pub async fn test(
-    State(state): State<AppState>,
-    Path((org, id)): Path<(String, i64)>,
-    headers: HeaderMap,
-) -> Result<Json<TestResult>, StatusCode> {
-    organization_user(&org, &headers)?;
-    check_origin(&state, &headers)?;
-    let row = state
-        .database
-        .query_opt(
-            "SELECT dsn FROM connections WHERE organization_id = $1 AND id = $2",
-            &[&org, &id],
-        )
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let dsn: String = row.get(0);
-    let reachable = tokio::time::timeout(Duration::from_secs(4), async {
-        let (client, driver) = tokio_postgres::connect(&dsn, NoTls).await?;
+async fn probe(dsn: &str) -> bool {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let (client, driver) = tokio_postgres::connect(dsn, NoTls).await?;
         tokio::select! {
             result = client.simple_query("SELECT 1") => result.map(|_| true),
             result = driver => result.map(|()| false),
         }
     })
     .await
-    .is_ok_and(|result| matches!(result, Ok(true)));
-    Ok(Json(TestResult { reachable }))
+    .is_ok_and(|result| matches!(result, Ok(true)))
+}
+
+pub async fn monitor(database: std::sync::Arc<Client>) {
+    loop {
+        if let Ok(rows) = database
+            .query("SELECT id,dsn FROM connections ORDER BY id", &[])
+            .await
+        {
+            for row in rows {
+                let id: i64 = row.get(0);
+                let dsn: String = row.get(1);
+                let status = if probe(&dsn).await {
+                    "ready"
+                } else {
+                    "unreachable"
+                };
+                if let Err(error) = database
+                    .execute(
+                        "UPDATE connections SET status=$2 WHERE id=$1",
+                        &[&id, &status],
+                    )
+                    .await
+                {
+                    eprintln!("Could not update connection status: {error}");
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+pub async fn detail(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, i64)>,
+    headers: HeaderMap,
+) -> Result<Json<Connection>, StatusCode> {
+    organization_user(&org, &headers)?;
+    let row = state
+        .database
+        .query_opt(
+            "SELECT id,name,status FROM connections WHERE organization_id=$1 AND id=$2",
+            &[&org, &id],
+        )
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(Connection {
+        id: row.get(0),
+        name: row.get(1),
+        status: row.get(2),
+    }))
 }

@@ -16,7 +16,23 @@ mod preflight;
 ///
 /// # Errors
 /// Returns configuration, signal, or worker errors after draining the other workers.
-pub async fn run_many(mut configs: Vec<Config>, limits: super::ProcessLimits) -> Result<()> {
+pub async fn run_many(configs: Vec<Config>, limits: super::ProcessLimits) -> Result<()> {
+    let shutdown = super::shutdown::listen().context("installing worker shutdown handlers")?;
+    run_many_until(configs, limits, shutdown).await
+}
+
+/// Run workers until the caller requests a graceful drain.
+///
+/// # Errors
+/// Returns the same configuration, publication, or storage failures as `run_many`.
+pub async fn run_many_until<S>(
+    mut configs: Vec<Config>,
+    limits: super::ProcessLimits,
+    shutdown: S,
+) -> Result<()>
+where
+    S: Future<Output = std::io::Result<()>>,
+{
     ensure!(!configs.is_empty(), "at least one query configuration is required");
     for config in &configs {
         config.validate()?;
@@ -30,7 +46,7 @@ pub async fn run_many(mut configs: Vec<Config>, limits: super::ProcessLimits) ->
         queries.push((config, settings));
     }
     let (stop, receiver) = watch::channel(false);
-    let shutdown = super::shutdown::listen().context("installing worker shutdown handlers")?;
+
     let mut pending = Tasks::default();
     for (config, settings) in queries {
         let receiver = receiver.clone();

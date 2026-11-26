@@ -70,7 +70,6 @@ table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8
 th { background: #171c29; color: var(--muted); font-size: 0.75rem; font-weight: 500; }
 td, th { padding: 1rem 1.25rem; border-bottom: 1px solid var(--line); }
 tbody tr:last-child td { border-bottom: 0; }
-td:last-child { text-align: right; }
 .status { font-size: 0.75rem; border: 1px solid #414961; background: #20263a; padding: 0.25rem 0.5rem; border-radius: 4px; color: #ccd3ff; text-transform: capitalize; }
 .form-page { max-width: 560px; }
 .query-editor { max-width: 900px; }
@@ -96,10 +95,13 @@ td:last-child { text-align: right; }
   .auth-card { padding: 1.5rem; margin-top: 5vh; }
 }
 
-.validation-panel { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-.validation-form { display: flex; align-items: end; gap: 1rem; max-width: 560px; }
-.validation-form label { flex: 1; }
-.validation-form button { min-height: 42px; }
-@media (max-width: 720px) {
-  .validation-form { align-items: stretch; flex-direction: column; }
-}
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.query-error { white-space: pre-wrap; overflow-wrap: anywhere; }
+.query-results { margin: 1.5rem 0 2rem; }
+
+.query-connection { margin-top: .3rem; font-size: .8rem; }
+.query-connection a { color: var(--muted); }
+.query-connection a:hover { color: var(--accent); }
+
+.connection-status.ready { color: #86d6a4; background: #86d6a412; border: 1px solid #86d6a433; }
+.connection-status.unreachable { color: #f4a5a5; }

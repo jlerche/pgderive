@@ -1,7 +1,9 @@
 //! Pgderive control plane HTTP API.
 mod connections;
+mod execution;
+mod jobs;
 mod queries;
-mod validation;
+mod results;
 
 use std::sync::Arc;
 
@@ -9,7 +11,7 @@ use axum::{
     Json, Router,
     extract::Path,
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::get,
 };
 use serde::Serialize;
 
@@ -59,9 +61,21 @@ async fn organization_context(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dsn = std::env::var("PGDERIVE_DATABASE_URL")?;
+    let mode = std::env::args().nth(1);
+    if mode.as_deref() == Some("worker") {
+        return jobs::supervise(&dsn).await.map_err(Into::into);
+    }
+    if mode.as_deref() == Some("query") {
+        let query_number = std::env::args()
+            .nth(2)
+            .ok_or("query ID is required")?
+            .parse()?;
+        return jobs::run(&dsn, query_number).await.map_err(Into::into);
+    }
     let origin = std::env::var("PGDERIVE_ORIGIN")?;
     let database = Arc::new(connections::initialize(&dsn).await?);
     database.batch_execute(queries::SCHEMA).await?;
+    tokio::spawn(connections::monitor(database.clone()));
     let app = Router::new()
         .route(
             "/api/v1/organizations/{organization_id}",
@@ -72,16 +86,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(connections::list).post(connections::create),
         )
         .route(
-            "/api/v1/organizations/{organization_id}/connections/{id}/test",
-            post(connections::test),
+            "/api/v1/organizations/{organization_id}/connections/{id}",
+            get(connections::detail),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/connections/{id}/publications",
+            get(queries::publications),
         )
         .route(
             "/api/v1/organizations/{organization_id}/queries",
             get(queries::list).post(queries::create),
         )
         .route(
-            "/api/v1/organizations/{organization_id}/queries/{id}/validate",
-            post(validation::validate),
+            "/api/v1/organizations/{organization_id}/queries/{id}",
+            get(queries::detail),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/queries/{id}/results",
+            get(results::get),
         )
         .with_state(AppState { database, origin });
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3001").await?;

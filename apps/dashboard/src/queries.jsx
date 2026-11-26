@@ -1,135 +1,123 @@
 import React, { useState } from "react";
-import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { request } from "./request.js";
-import { useMounted, useResource } from "./resources.js";
+import { useMounted, useResource, useLiveResource } from "./resources.js";
 
-export function Queries() {
+export function Queries({ connectionId = null }) {
   const { organizationId, base } = useOutletContext();
-  const { items, error } = useResource(`/api/v1/organizations/${organizationId}/queries`);
-  return (
-    <>
-      <div className="page-heading"><div><h1>Queries</h1><p>Manage SQL queries for your organization.</p></div>
-        <Link className="button" to={base + "/queries/new"}>New query</Link>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {!items && !error && <p role="status">Loading queries…</p>}
-      {items?.length === 0 && <div className="empty-state"><h2>Create your first query</h2><p>Choose a connection and save your SQL as a draft.</p><Link to={base + "/queries/new"}>New query →</Link></div>}
-      {items?.length > 0 && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Status</th></tr></thead>
-        <tbody>{items.map((query) => <tr key={query.id}><td><Link to={base + "/queries/" + query.id}>{query.name}</Link></td><td><span className="status">{query.state}</span></td></tr>)}</tbody>
-      </table></div>}
-    </>
-  );
+  const { value: allItems, error } = useLiveResource(`/api/v1/organizations/${organizationId}/queries`);
+  const items = allItems?.filter((query) => connectionId == null || String(query.connection_id) === String(connectionId));
+  return <>
+    <div className="page-heading"><div>{connectionId ? <h2>Queries</h2> : <h1>Queries</h1>}</div>
+      <Link className="button" to={base + "/queries/new" + (connectionId ? "?connection=" + connectionId : "")}>New query</Link></div>
+    {error && <p role="alert">{error}</p>}
+    {!items && !error && <p role="status">Loading queries…</p>}
+    {items?.length === 0 && <div className="empty-state"><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={base + "/queries/new" + (connectionId ? "?connection=" + connectionId : "")}>New query →</Link></div>}
+    {items?.length > 0 && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Status</th></tr></thead>
+      <tbody>{items.map((query) => <tr key={query.id}><td><Link to={base + "/queries/" + query.id}>{query.name}</Link><ConnectionLink query={query} base={base} /></td><td><span className="status">{query.state}</span></td></tr>)}</tbody>
+    </table></div>}
+  </>;
 }
 
 export function NewQuery() {
+  const { organizationId } = useOutletContext();
+  const { items: connections, error } = useResource(`/api/v1/organizations/${organizationId}/connections`);
+  return <QueryForm key={organizationId} connections={connections} loadError={error} />;
+}
+
+function QueryForm({ connections, loadError }) {
   const { organizationId, base } = useOutletContext();
-  const { items: connections, error: loadError } = useResource(`/api/v1/organizations/${organizationId}/connections`);
   const navigate = useNavigate();
   const mounted = useMounted();
+  const [search] = useSearchParams();
+  const [selected, setSelected] = useState(search.get("connection") || "");
+  const connectionId = selected || String(connections?.[0]?.id || "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-
-  async function save(event) {
+  async function create(event) {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
-    setPending(true);
-    setError("");
+    setPending(true); setError("");
     try {
       const query = await request(`/api/v1/organizations/${organizationId}/queries`, {
         ...fields, connection_id: Number(fields.connection_id),
-      }, { 400: "Enter a query name and SQL within the form limits.", 404: "The selected connection is unavailable." });
+      });
       if (mounted.current) navigate(base + "/queries/" + query.id);
-    } catch (failure) { setError(failure.message); }
-    finally { setPending(false); }
+    } catch (failure) { if (mounted.current) setError(failure.message); }
+    finally { if (mounted.current) setPending(false); }
   }
-
-  return (
-    <div className="form-page query-editor">
-      <Link className="back-link" to={base + "/queries"}>← Queries</Link>
-      <h1>New query</h1>
-      <p className="muted">Save a draft to review before validation and activation.</p>
-      {loadError && <p role="alert">{loadError}</p>}
-      {!connections && !loadError && <p role="status">Loading connections…</p>}
-      {connections?.length === 0 && <div className="empty-state"><h2>Add a connection first</h2><p>A query needs a PostgreSQL connection.</p><Link className="button" to={base + "/connections/new"}>Add connection</Link></div>}
-      {connections?.length > 0 && <form onSubmit={save}>
+  return <div className="form-page query-editor">
+    <Link className="back-link" to={base + "/queries"}>← Queries</Link>
+    <h1>New query</h1><p className="muted">pgderive will build the initial result and keep it up to date as your data changes.</p>
+    {loadError && <p role="alert">{loadError}</p>}
+    {!connections && !loadError && <p role="status">Loading connections…</p>}
+    {connections?.length === 0 && <div className="empty-state"><h2>Add a connection first</h2><p>A query needs a PostgreSQL connection.</p><Link className="button" to={base + "/connections/new"}>Add connection</Link></div>}
+    {connections?.length > 0 && <form onSubmit={create}>
+      <fieldset disabled={pending}>
         <div className="form-columns">
           <label>Query name<input name="name" maxLength={100} placeholder="Product totals" required /></label>
-          <label>Connection<select name="connection_id" required>{connections.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>
+          <label>Connection<select name="connection_id" value={connectionId} onChange={(event) => { setSelected(event.target.value); setError(""); }} required>{connections.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>
         </div>
-        <label>SQL<textarea name="sql" rows={12} maxLength={65536} spellCheck={false} placeholder="SELECT …" required /></label>
-        <div className="form-actions"><button disabled={pending}>{pending ? "Saving…" : "Save draft"}</button><Link to={base + "/queries"}>Cancel</Link></div>
-      </form>}
-      {error && <p role="alert">{error}</p>}
-    </div>
-  );
+        <Publication key={connectionId} path={`/api/v1/organizations/${organizationId}/connections/${connectionId}/publications`} />
+        <label>SQL<textarea name="sql" rows={12} maxLength={65536} spellCheck={false} placeholder="SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id" required /></label>
+      </fieldset>
+      {error && <p role="alert" className="query-error">{error}</p>}
+      <div className="form-actions"><button disabled={pending}>{pending ? "Creating query…" : "Create query"}</button><Link to={base + "/queries"}>Cancel</Link></div>
+    </form>}
+  </div>;
+}
+
+function Publication({ path }) {
+  const { items, error } = useResource(path);
+  return <label>Source publication
+    <select name="publication" required disabled={!items?.length}>
+      {!items?.length && <option value="">{error ? "Could not load publications" : items ? "No publications available" : "Loading…"}</option>}
+      {items?.map((name) => <option key={name} value={name}>{name}</option>)}
+    </select>
+    <span className="muted">Choose the PostgreSQL publication containing this query’s source tables.</span>
+    {error && <span role="alert">Check that the connection can reach PostgreSQL.</span>}
+    {items?.length === 0 && <span role="alert">Set up a publication with REPLICA IDENTITY FULL on its tables before creating a query.</span>}
+  </label>;
 }
 
 export function QueryDetail() {
   const { organizationId, base } = useOutletContext();
   const { queryId } = useParams();
-  const { items, error } = useResource(`/api/v1/organizations/${organizationId}/queries`);
-  const query = items?.find(({ id }) => String(id) === queryId);
-  return (
-    <>
-      <Link className="back-link" to={base + "/queries"}>← Queries</Link>
-      {error && <p role="alert">{error}</p>}
-      {!items && !error && <p role="status">Loading query…</p>}
-      {items && !query && <h1>Query unavailable</h1>}
-      {query && <>
-        <div className="page-heading"><h1>{query.name}</h1><span className="status">{query.state}</span></div>
-        <p className="muted">Validate this draft against its source database before activation.</p>
-        <h2>SQL</h2><pre className="sql-panel">{query.sql}</pre>
-        <DraftValidation key={organizationId + ":" + queryId} organizationId={organizationId} queryId={queryId} />
-      </>}
-    </>
-  );
+  const path = `/api/v1/organizations/${organizationId}/queries/${queryId}`;
+  const { value: query, error } = useLiveResource(path);
+  return <>
+    <Link className="back-link" to={base + "/queries"}>← Queries</Link>
+    {error && <p role="alert">{error}</p>}
+    {!query && !error && <p role="status">Loading query…</p>}
+    {query && <>
+      <div className="page-heading"><h1>{query.name}</h1><span className="status">{query.state}</span></div>
+      <ConnectionLink query={query} base={base} />
+      {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
+      {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
+      {query.state === "failed" && <p role="alert">{query.error}</p>}
+      {query.state === "running" && <p className="muted">Maintaining results as source transactions commit.</p>}
+      {query.state === "running" && <QueryResults key={path} path={path + "/results"} />}
+      <h2>SQL</h2><pre className="sql-panel">{query.sql}</pre>
+    </>}
+  </>;
 }
 
-function DraftValidation({ organizationId, queryId }) {
-  const [pending, setPending] = useState(false);
-  const [report, setReport] = useState(null);
-  const [error, setError] = useState("");
-  const mounted = useMounted();
+function QueryResults({ path }) {
+  const { value: result, error } = useLiveResource(path);
+  return <section className="query-results"><h2>Results</h2>
+    <p className="muted">Sample of the latest committed result, refreshed automatically. Up to 100 rows.</p>
+    {error && <p role="alert">{error}</p>}
+    {!result && !error && <p role="status">Loading results…</p>}
+    {result?.ready && <>
+      {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>
+        <thead><tr>{result.columns.map((column) => <th key={column.name}>{column.name}</th>)}</tr></thead>
+        <tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.name}>{row[column.name] == null ? <span className="muted">NULL</span> : String(row[column.name])}</td>)}</tr>)}</tbody>
+      </table></div>}
+      {result.has_more && <p className="muted">Showing the first 100 rows.</p>}
+    </>}
+  </section>;
+}
 
-  async function validate(event) {
-    event.preventDefault();
-    const publication = new FormData(event.currentTarget).get("publication").trim();
-    setPending(true);
-    setReport(null);
-    setError("");
-    try {
-      const result = await request(
-        `/api/v1/organizations/${organizationId}/queries/${queryId}/validate`,
-        { publication },
-        { 400: "Enter an existing publication name.", 404: "This query is unavailable." },
-      );
-      if (mounted.current) setReport(result);
-    } catch (failure) {
-      if (mounted.current) setError(failure.message);
-    } finally {
-      if (mounted.current) setPending(false);
-    }
-  }
-
-  return (
-    <section className="validation-panel">
-      <h2>Source validation</h2>
-      <p className="muted">Choose an existing publication containing the source tables for this query.</p>
-      <form onSubmit={validate} className="validation-form">
-        <label>Publication<input name="publication" placeholder="pgderive_demo" maxLength={63} required disabled={pending}
-          onChange={() => { setReport(null); setError(""); }} /></label>
-        <button disabled={pending}>{pending ? "Validating…" : "Validate draft"}</button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-      {report && <div role={report.valid ? "status" : "alert"}>
-        <h3>{report.valid ? "Validation passed" : "Validation failed"}</h3>
-        <p>{report.message}</p>
-      </div>}
-      {report?.valid && report.columns.length > 0 && <div className="table-wrap">
-        <table><thead><tr><th>Result column</th><th>PostgreSQL type</th></tr></thead>
-          <tbody>{report.columns.map((column, index) => <tr key={index}><td>{column.name}</td><td>{column.type}</td></tr>)}</tbody>
-        </table>
-      </div>}
-    </section>
-  );
+function ConnectionLink({ query, base }) {
+  return <div className="query-connection"><Link to={base + "/connections/" + query.connection_id}>{query.connection_name}</Link></div>;
 }

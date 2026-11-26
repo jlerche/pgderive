@@ -29,6 +29,9 @@ shutil.copy2(binary, executable)
 (output / "runtime-libraries.log").write_text(copy_libraries(binary, root))
 (root / "etc").mkdir(exist_ok=True)
 (root / "etc/nsswitch.conf").write_text("hosts: files dns\n")
+certs = root / "etc/ssl/certs"
+certs.mkdir(parents=True)
+shutil.copyfile("/etc/ssl/certs/ca-certificates.crt", certs / "ca-certificates.crt")
 (output / "Dockerfile").write_text(
     'FROM scratch\nCOPY rootfs/ /\nUSER 10001:10001\nSTOPSIGNAL SIGINT\n'
     'ENTRYPOINT ["/usr/local/bin/pgderive-api"]\n'
@@ -45,6 +48,13 @@ services:
   envoy:
     ports: !override
       - "127.0.0.1::8080"
+  worker:
+    build: !reset null
+    image: "$coverage_image"
+    volumes:
+      - "$evidence/profiles:/coverage"
+    environment:
+      LLVM_PROFILE_FILE: /coverage/worker-%p.profraw
   api:
     build: !reset null
     image: "$coverage_image"
@@ -74,10 +84,12 @@ for ((attempt = 0; attempt < 30; attempt++)); do
     fi
     sleep 1
 done
+export PGDERIVE_TEST_SOURCE_CONTAINER=$("${compose[@]}" ps -q source-db)
+export PGDERIVE_TEST_WORKER_CONTAINER=$("${compose[@]}" ps -q worker)
 python3 scripts/check_control_plane.py
 source_state=$("${compose[@]}" exec -T source-db psql -U postgres -d pgderive_fixture -Atc     "SELECT (SELECT count(*) FROM public.orders), (SELECT count(*) FROM pg_replication_slots)")
 printf '%s\n' "$source_state" > "$evidence/source-state.txt"
-test "$source_state" = "1|0"
-"${compose[@]}" stop api
+[[ "$source_state" =~ ^1\|[1-9][0-9]*$ ]]
+"${compose[@]}" stop worker api
 cp "$evidence"/profiles/*.profraw "$CARGO_TARGET_DIR/"
 cargo llvm-cov report --fail-under-lines 80 | tee "$evidence/coverage.txt"
