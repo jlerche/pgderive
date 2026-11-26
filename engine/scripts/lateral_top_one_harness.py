@@ -8,7 +8,7 @@ from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
 from worker_harness import History, run_modes
 
-MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on', 'tree-on', 'all', 'distinct')
+MODES = ('one', 'two', 'page', 'cross-page', 'left-on', 'inner-on', 'tree-on', 'all', 'distinct', 'distinct-page')
 
 
 class LatestStatus(SqlFixture):
@@ -17,9 +17,9 @@ class LatestStatus(SqlFixture):
         self.orders, self.statuses = self.name + '.auction', self.name + '.bid'
         self.on = mode in ('left-on', 'inner-on', 'tree-on')
         self.region = self.name + '.region' if mode == 'tree-on' else None
-        self.distinct = mode == 'distinct'
+        self.distinct = mode in ('distinct', 'distinct-page')
         self.limit = None if mode in ('all', 'distinct') else 1 if mode == 'one' or self.on else 2
-        self.offset = 1 if mode in ('page', 'cross-page') else 0
+        self.offset = 1 if mode in ('page', 'cross-page', 'distinct-page') else 0
         self.join = {'cross-page': 'CROSS', 'inner-on': 'INNER'}.get(mode, 'LEFT')
         self.sql(f"""ALTER TABLE {self.statuses} ADD COLUMN status text COLLATE "C",
                 ADD COLUMN seen timestamp(3), ADD COLUMN eligible boolean;
@@ -51,7 +51,10 @@ class LatestStatus(SqlFixture):
         offset_clause = f' OFFSET {self.offset}' if self.offset else ''
         ordered = ''
         if self.limit is not None:
-            ordered = f'ORDER BY s.seen DESC NULLS LAST, s.id DESC LIMIT {self.limit}{offset_clause}'
+            keys = 's.seen DESC NULLS LAST, s.id DESC'
+            if self.distinct:
+                keys = 'seen DESC NULLS LAST, status DESC NULLS LAST, amount DESC NULLS LAST'
+            ordered = f'ORDER BY {keys} LIMIT {self.limit}{offset_clause}'
         condition = '' if self.join == 'CROSS' else ' ON true'
         if self.on:
             condition = ' ON p.amount <= a.ceiling'
@@ -87,10 +90,11 @@ class LatestStatus(SqlFixture):
             key = order['group_id']
             candidates = [s for s in statuses
                           if key is not None and s['auction'] == key and s['eligible'] is True]
+            if self.distinct:
+                candidates = list({(s['status'], s['seen'], s['price']): s for s in candidates}.values())
             winners = candidates
             if self.limit is not None:
-                winners = sorted(candidates, key=lambda s: (s['seen'] is not None, s['seen'], s['id']),
-                                 reverse=True)[self.offset:self.offset + self.limit]
+                winners = sorted(candidates, key=self.sort_key, reverse=True)[self.offset:self.offset + self.limit]
             if self.on:
                 ceiling = order['ceiling']
                 winners = [s for s in winners if ceiling is not None and s['price'] is not None
@@ -98,9 +102,14 @@ class LatestStatus(SqlFixture):
             if not winners and self.join == 'LEFT':
                 bag[order['category'], None, None, None] += 1
             values = [(winner['status'], winner['seen'], winner['price']) for winner in winners]
-            for payload in set(values) if self.distinct else values:
+            for payload in values:
                 bag[(order['category'], *payload)] += 1
         self.verify_memory(bag)
+
+    def sort_key(self, row):
+        if self.distinct:
+            return tuple((row[field] is not None, row[field]) for field in ('seen', 'status', 'price'))
+        return row['seen'] is not None, row['seen'], row['id']
 
 
 def qualify(output, command, mode):
@@ -108,7 +117,8 @@ def qualify(output, command, mode):
     a, b = fixture.orders, fixture.statuses
     with fixture.managed():
         if fixture.limit is not None:
-            fixture.rejected(command, 'ambiguous-cutoff', fixture.query.replace(', s.id DESC', ''))
+            tie_break = ', status DESC NULLS LAST, amount DESC NULLS LAST' if fixture.distinct else ', s.id DESC'
+            fixture.rejected(command, 'ambiguous-cutoff', fixture.query.replace(tie_break, ''))
             error = (output / 'ambiguous-cutoff' / 'stderr.log').read_text()
             assert 'correlated row cutoff requires ORDER BY' in error, error
         if mode == 'two':
@@ -119,11 +129,16 @@ def qualify(output, command, mode):
             fixture.rejected(command, 'excessive-page', fixture.query.replace('OFFSET 1', 'OFFSET 1023'))
             error = (output / 'excessive-page' / 'stderr.log').read_text()
             assert 'LIMIT + OFFSET <= 1024' in error, error
-        if fixture.distinct:
-            ordered = fixture.query.replace(') p ON', 'ORDER BY s.status LIMIT 1) p ON')
-            fixture.rejected(command, 'distinct-cutoff', ordered)
-            error = (output / 'distinct-cutoff' / 'stderr.log').read_text()
-            assert 'lateral DISTINCT requires a plain unordered SELECT' in error, error
+        if mode == 'distinct':
+            distinct_on = fixture.query.replace('SELECT DISTINCT s.status', 'SELECT DISTINCT ON (s.status) s.status')
+            fixture.rejected(command, 'distinct-on', distinct_on)
+            error = (output / 'distinct-on' / 'stderr.log').read_text()
+            assert 'lateral DISTINCT ON is unsupported' in error, error
+        if mode == 'distinct-page':
+            hidden = fixture.query.replace('ORDER BY seen', 'ORDER BY s.auction, seen')
+            fixture.rejected(command, 'hidden-order-key', hidden)
+            error = (output / 'hidden-order-key' / 'stderr.log').read_text()
+            assert 'lateral DISTINCT ORDER BY requires visible output labels' in error, error
         cutoff_update = ''
         if fixture.region:
             cutoff_update = (f'; UPDATE {fixture.region} SET ceiling=60 WHERE customer=2'
