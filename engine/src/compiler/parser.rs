@@ -177,6 +177,9 @@ fn query_visible(select: &pg::SelectStmt, visible: usize) -> Result<Parsed> {
         return Ok(parsed);
     }
     validate_query(select)?;
+    if let Some(lateral) = subquery::lateral::parse(select, visible)? {
+        return Ok(Parsed::Partition(lateral));
+    }
     if let Some(lookup) = lookup::parse(select)? {
         return Ok(Parsed::Lookup(lookup));
     }

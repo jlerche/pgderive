@@ -212,12 +212,7 @@ fn correlated_cutoff(
     select: &pg::SelectStmt,
     correlation: &correlation::Correlation,
 ) -> Result<bool> {
-    ensure!(
-        correlation.pairs.iter().all(|(outer, inner)| {
-            super::scalar_input::column(outer) && super::scalar_input::column(inner)
-        }),
-        "correlated nonaggregate scalar subquery requires column equalities"
-    );
+    validate_column_equalities(correlation)?;
     if select.sort_clause.is_empty()
         && select.limit_count.is_none()
         && select.limit_offset.is_none()
@@ -240,14 +235,29 @@ fn correlated_cutoff(
             && !bounds.with_ties,
         "correlated scalar cutoff requires ORDER BY and LIMIT 1 without DISTINCT, OFFSET or WITH TIES"
     );
+    validate_order_columns(select)?;
+    Ok(true)
+}
+
+pub(super) fn validate_column_equalities(correlation: &correlation::Correlation) -> Result<()> {
+    ensure!(
+        correlation.pairs.iter().all(|(outer, inner)| {
+            super::scalar_input::column(outer) && super::scalar_input::column(inner)
+        }),
+        "correlated cutoff requires column equalities"
+    );
+    Ok(())
+}
+
+pub(super) fn validate_order_columns(select: &pg::SelectStmt) -> Result<()> {
     for sort in &select.sort_clause {
         let (expression, _, _) = super::super::partition::sort_expression(sort)?;
         ensure!(
             super::scalar_input::column(expression),
-            "correlated scalar ORDER BY requires columns"
+            "correlated cutoff ORDER BY requires columns"
         );
     }
-    Ok(true)
+    Ok(())
 }
 
 // Internal labels are assigned only after ordinary SQL alias/ordinal resolution.
