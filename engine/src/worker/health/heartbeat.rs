@@ -129,7 +129,7 @@ impl Owner {
     }
 }
 
-pub(super) fn ownership(pid: &str, scope: &str) -> String {
+pub(in crate::worker) fn ownership(pid: &str, scope: &str) -> String {
     format!(
         "EXISTS(SELECT 1 FROM pg_catalog.pg_locks WHERE locktype='advisory' AND pid={pid} AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()) AND objsubid=1 AND classid=((pg_catalog.hashtextextended({scope},0)>>32)&4294967295)::oid AND objid=(pg_catalog.hashtextextended({scope},0)&4294967295)::oid AND granted)"
     )

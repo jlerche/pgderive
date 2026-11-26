@@ -8,6 +8,11 @@ use tokio::{
     time::sleep,
 };
 
+struct Managed {
+    process: Child,
+    generation: i64,
+}
+
 pub async fn supervise(dsn: &str) -> Result<()> {
     if let Ok(template) = std::env::var("PGDERIVE_LOCAL_OBJECT_CREDENTIALS") {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -28,7 +33,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
     anyhow::ensure!(locked, "Another query supervisor is already running");
     for attempt in 0..30 {
         let ready: bool = database
-            .query_one("SELECT count(*)=3 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by')", &[])
+            .query_one("SELECT count(*)=5 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by','desired_state','generation')", &[])
             .await?
             .get(0);
         if ready {
@@ -37,48 +42,64 @@ pub async fn supervise(dsn: &str) -> Result<()> {
         anyhow::ensure!(attempt < 29, "API schema did not become ready");
         sleep(Duration::from_secs(1)).await;
     }
-    let mut children: BTreeMap<i64, Child> = BTreeMap::new();
+    let mut children: BTreeMap<i64, Managed> = BTreeMap::new();
     loop {
         tokio::select! {
             () = sleep(Duration::from_secs(1)) => {},
             signal = tokio::signal::ctrl_c() => { signal?; break; }
         }
         let mut completed = Vec::new();
-        for (id, child) in &mut children {
-            if child.try_wait()?.is_some() {
-                completed.push(*id);
+        for (id, managed) in &mut children {
+            if managed.process.try_wait()?.is_some() {
+                completed.push((*id, managed.generation));
             }
         }
-        for id in completed {
+        for (id, generation) in completed {
             children.remove(&id);
-            database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Check worker logs before restarting.') WHERE id=$1", &[&id]).await?;
+            database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Retry after checking source access.') WHERE id=$1 AND generation=$2 AND desired_state='running'", &[&id,&generation]).await?;
         }
-        let rows = database.query("SELECT id FROM maintained_queries WHERE state IN ('provisioning','running') ORDER BY id", &[]).await?;
+        let rows=database.query("SELECT * FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' ORDER BY id",&[]).await?;
         for row in rows {
-            let id: i64 = row.get(0);
-            if children.contains_key(&id) {
+            let id: i64 = row.get("id");
+            let generation: i64 = row.get("generation");
+            let desired: String = row.get("desired_state");
+            if let Some(managed) = children.get_mut(&id) {
+                if desired == "paused" || generation != managed.generation {
+                    drop(managed.process.stdin.take());
+                }
                 continue;
             }
-            let child = Command::new(std::env::current_exe()?)
+            if desired == "paused" {
+                confirm_pause(&database, dsn, id, generation).await?;
+                continue;
+            }
+            let process = Command::new(std::env::current_exe()?)
                 .arg("query")
                 .arg(id.to_string())
+                .arg(generation.to_string())
                 .stdin(Stdio::piped())
                 .kill_on_drop(true)
                 .spawn()?;
-            children.insert(id, child);
+            children.insert(
+                id,
+                Managed {
+                    process,
+                    generation,
+                },
+            );
         }
     }
     // Let engines drain committed publication before process exit.
     for child in children.values_mut() {
-        drop(child.stdin.take());
+        drop(child.process.stdin.take());
     }
     for child in children.values_mut() {
-        let _ = tokio::time::timeout(Duration::from_secs(15), child.wait()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(15), child.process.wait()).await;
     }
     Ok(())
 }
 
-pub async fn run(dsn: &str, id: i64) -> Result<()> {
+pub async fn run(dsn: &str, id: i64, generation: i64) -> Result<()> {
     let database = execution::connect(dsn).await?;
     let locked: bool = database
         .query_one("SELECT pg_try_advisory_lock($1)", &[&id])
@@ -88,11 +109,16 @@ pub async fn run(dsn: &str, id: i64) -> Result<()> {
         return Ok(());
     }
     let row = database.query_one(execution::LOAD, &[&id]).await?;
-    let result = run_owned(&database, &row, dsn).await;
+    if row.get::<_, i64>("generation") != generation
+        || row.get::<_, String>("desired_state") != "running"
+    {
+        return Ok(());
+    }
+    let result = run_owned(&database, &row, dsn, generation).await;
     if let Err(error) = &result {
         eprintln!("Query {id} failed: {error:#}");
         // Engine errors can contain endpoint internals. Keep those in operator logs.
-        database.execute("UPDATE maintained_queries SET state='failed',error='Could not start or maintain this query. Check source permissions, replication settings, and worker logs.' WHERE id=$1", &[&id]).await?;
+        database.execute("UPDATE maintained_queries SET state='failed',error='Could not start or maintain this query. Check source permissions, replication settings, and worker logs.' WHERE id=$1 AND generation=$2 AND desired_state='running'", &[&id,&generation]).await?;
     }
     result
 }
@@ -101,6 +127,7 @@ async fn run_owned(
     database: &tokio_postgres::Client,
     row: &tokio_postgres::Row,
     dsn: &str,
+    generation: i64,
 ) -> Result<()> {
     let id: i64 = row.get("id");
     let source_dsn: String = row.get("dsn");
@@ -118,20 +145,24 @@ async fn run_owned(
             "CREATE SCHEMA IF NOT EXISTS pgderive_storage_{connection}"
         ))
         .await?;
-    maintain(database, id, &execution::config(row, dsn)?).await
+    maintain(database, id, generation, &execution::config(row, dsn)?).await
 }
 
 async fn maintain(
     database: &tokio_postgres::Client,
     id: i64,
+    generation: i64,
     config: &pgderive::Config,
 ) -> Result<()> {
-    database
+    let updated = database
         .execute(
-            "UPDATE maintained_queries SET state='provisioning',error=NULL WHERE id=$1",
-            &[&id],
+            "UPDATE maintained_queries SET state='provisioning',error=NULL WHERE id=$1 AND generation=$2 AND desired_state='running'",
+            &[&id,&generation],
         )
         .await?;
+    if updated == 0 {
+        return Ok(());
+    }
     let shutdown = async {
         let mut byte = [0];
         let received = tokio::io::stdin().read(&mut byte).await?;
@@ -152,7 +183,7 @@ async fn maintain(
             () = sleep(Duration::from_secs(1)) => {
                 // Losing the control connection fences this process rather than allowing
                 // an unobserved worker to continue after its supervisor lease is lost.
-                database.execute("UPDATE maintained_queries SET heartbeat=now() WHERE id=$1", &[&id]).await?;
+                database.execute("UPDATE maintained_queries SET heartbeat=now() WHERE id=$1 AND generation=$2", &[&id,&generation]).await?;
                 let status = tokio::time::timeout(Duration::from_secs(3), pgderive::worker::status(config)).await;
                 match status {
                     Ok(Ok(status)) => {
@@ -161,13 +192,39 @@ async fn maintain(
                             && status["worker_attempt"]["diagnostics"]["phase"] == "running";
                         let observed = if running { "running" } else { "provisioning" };
                         let observation = crate::observations::summary(&status);
-                        database.execute("UPDATE maintained_queries SET state=$2,error=NULL,heartbeat=now(),operational=$3,observed_at=clock_timestamp() WHERE id=$1", &[&id,&observed,&observation]).await?;
+                        database.execute("UPDATE maintained_queries SET state=$2,error=NULL,heartbeat=now(),operational=$3,observed_at=clock_timestamp() WHERE id=$1 AND generation=$4 AND desired_state='running'", &[&id,&observed,&observation,&generation]).await?;
                     }
                     _ => {
-                        database.execute("UPDATE maintained_queries SET state='provisioning',heartbeat=now() WHERE id=$1", &[&id]).await?;
+                        database.execute("UPDATE maintained_queries SET state='provisioning',heartbeat=now() WHERE id=$1 AND generation=$2 AND desired_state='running'", &[&id,&generation]).await?;
                     }
                 }
             }
         }
     }
+}
+
+async fn confirm_pause(
+    database: &tokio_postgres::Client,
+    dsn: &str,
+    id: i64,
+    generation: i64,
+) -> Result<()> {
+    let row = database.query_one(execution::LOAD, &[&id]).await?;
+    let config = execution::config(&row, dsn)?;
+    let observed = tokio::time::timeout(Duration::from_secs(3), async {
+        if pgderive::worker::is_active(&config).await? {
+            return Ok::<_, anyhow::Error>(None);
+        }
+        let status = pgderive::worker::status(&config).await?;
+        if status["health"]["observation"]["slot"]["active"] == true {
+            return Ok(None);
+        }
+        let snapshot = Some(crate::observations::summary(&status));
+        Ok(Some(snapshot))
+    })
+    .await;
+    if let Ok(Ok(Some(snapshot))) = observed {
+        database.execute("UPDATE maintained_queries SET state='paused',error=NULL,operational=COALESCE($3,operational),observed_at=CASE WHEN $3::jsonb IS NULL THEN observed_at ELSE clock_timestamp() END WHERE id=$1 AND generation=$2 AND desired_state='paused'",&[&id,&generation,&snapshot]).await?;
+    }
+    Ok(())
 }

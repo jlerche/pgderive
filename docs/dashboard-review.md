@@ -1,0 +1,70 @@
+# Dashboard review implementation status
+
+This tracks the supplied November 25 review. Work continues on
+`jacob/dashboard-signup`; completed slices remain there until explicitly merged.
+
+## Completed
+
+- Explicit status labels, meaningful colours/dots and reduced-motion-safe spinners.
+- Bundled Geist and Geist Mono fonts, colour tokens, dark SPA 404 routing while
+  reserved API/internal paths remain protected.
+- Object-name breadcrumbs and page titles; removed redundant detail back links.
+- Separate Overview, Results and SQL query views.
+- Real engine heartbeat/ownership/slot health, durable LSNs and logical time.
+- Exact bounded row counts with their own source snapshot LSN/timestamp,
+  destination-table copy, publication and created-at/by context.
+- Typed result headers, numeric alignment and precision-preserving digit grouping.
+- PostgreSQL-aware CodeMirror editor with line numbers, highlighting, bracket
+  matching, undo/completion and Command/Control+Enter creation.
+- Automatic connection checks and timestamped setup observations; safe endpoint,
+  PG version, WAL configuration, permissions and publication details.
+- Tenant/connection-scoped source slot activity and retained-WAL observations.
+- Connection detail views and no repeated connection subtitle inside its own list.
+
+## Completed in this slice
+
+- Pause, resume and retry through persisted desired state and worker generations.
+- Pause drains the real engine and requires observed absence of its ownership
+  lease and an inactive or absent assigned replication slot before confirming paused. Paused results remain available; slots remain
+  retained and source WAL can continue accumulating.
+- Resume/retry keep the same SQL and durable progress. They do not rebuild
+  incompatible source semantics or replace a query definition.
+
+## Partial
+
+- Operational freshness: real observations expire, but physical WAL distance is
+  not query time lag. Source commit wall-clock timestamps, throughput counters,
+  rate sparklines and history are not yet collected. A bootstrap boundary is not
+  labeled as a source transaction commit.
+- Failures: inline creation errors and a stopped-query panel exist. Structured
+  categories, source locations/underlining and supported-SQL documentation links
+  remain to be built. Retry does not make incompatible engine state compatible.
+- Results: snapshot timestamps/sample size are visible. Changed-row highlighting,
+  copy/export and proven key markers remain. Bag semantics mean keys cannot be
+  inferred merely from a displayed column name.
+- Navigation/polish: breadcrumbs/titles/tokens are present. Favicon, skeletons,
+  avatar/account menu, mobile hamburger navigation and consistent neutral link
+  styling remain.
+
+## Remaining functional slices
+
+1. Query edit/rebuild, explicit restart and delete with engine-owned cleanup;
+   connection edit/delete with safe handling of assigned queries.
+2. Operator query list: search/state filters, connection column, last observation,
+   counts/created dates and accessible row navigation.
+3. Connection field-based entry and DSN paste toggle, verified TLS throughout
+   API/preflight/worker/result paths, and secret storage suitable for deployment.
+4. Publication source-table discovery and context-specific setup SQL guidance.
+5. Readable organization slugs, settings, member/invitation management and API keys.
+6. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
+   value proposition and actual terms/privacy destinations.
+7. Result export/change feedback and additional operational telemetry above.
+
+## Deliberate product decisions
+
+- Validation stays automatic during creation; the separate Validate step from
+  the review conflicts with the user's explicit product direction.
+- Connection checks stay automatic; no separate Test-before-save gate.
+- Do not add placeholder navigation or nonfunctional lifecycle controls.
+- Email/password remains the current auth scope. OIDC SSO is planned as a free
+  feature, not implemented by these dashboard slices.

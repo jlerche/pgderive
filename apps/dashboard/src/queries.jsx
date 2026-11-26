@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { QueryActions } from "./query-actions.jsx";
 import { OperationalOverview, timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
 import { isNumeric, resultValue } from "./result-values.js";
@@ -110,16 +111,18 @@ export function QueryDetail() {
     {error && <p role="alert">{error}</p>}
     {!query && !error && <p role="status">Loading query…</p>}
     {query && <>
-      <div className="page-heading"><h1>{query.name}</h1><StatusBadge state={query.state} /></div>
+      <div className="page-heading"><h1>{query.name}</h1><div className="query-header-actions"><StatusBadge state={query.state} /><QueryActions key={path} query={query} path={path} /></div></div>
       <ConnectionLink query={query} base={base} />
       {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
       {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
-      {query.state === "failed" && <p role="alert">{query.error}</p>}
+      {query.state === "failed" && <section className="query-failure" role="alert"><h2>Query stopped</h2><p>{query.error}</p><p className="field-help">Fix the source or permission issue, then retry. Retry uses the existing SQL and durable progress; incompatible query state requires a rebuild.</p></section>}
+      {query.state === "pausing" && <p role="status">Finishing in-flight work and confirming the worker has stopped. If the source is unavailable, pause confirmation may take longer.</p>}
+      {query.state === "paused" && <p className="muted">Paused. Existing results and the replication slot are retained. PostgreSQL may continue retaining WAL until you resume.</p>}
       {query.state === "running" && <p className="muted">The query worker is running. Overview shows source progress and engine health.</p>}
       <nav className="detail-tabs" aria-label="Query sections">{["overview", "results", "sql"].map((item) =>
         <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
       {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
-      {view === "results" && (query.state === "running" ? <QueryResults key={path} path={path + "/results"} /> : <p>Results are unavailable while the worker is {query.state}.</p>)}
+      {view === "results" && <><p className="field-help">{query.state !== "running" ? "The worker is not running. This view shows the last committed snapshot when one is available." : ""}</p><QueryResults key={path} path={path + "/results"} /></>}
       {view === "sql" && <><h2>SQL</h2><pre className="sql-panel">{query.sql}</pre></>}
     </>}
   </>;
@@ -131,6 +134,7 @@ function QueryResults({ path }) {
     <p className="muted">Sample of the latest committed result, refreshed automatically. Up to 100 rows.</p>
     {error && <p role="alert">{error}</p>}
     {!result && !error && <p role="status">Loading results…</p>}
+    {result && !result.ready && <p>No committed result is available yet.</p>}
     {result?.ready && <>
       <p className="field-help">{result.rows.length} sample rows · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
       {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>

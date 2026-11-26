@@ -152,6 +152,30 @@ pub async fn validate_draft(
     Ok(columns)
 }
 
+/// Observe whether a live source session owns the query's engine lease.
+/// This is a point-in-time observation, independent of publication progress.
+///
+/// # Errors
+/// Returns configuration, tenant ownership, or source connection failures.
+pub async fn is_active(config: &Config) -> Result<bool> {
+    config.validate()?;
+    let settings = config.worker.as_ref().context("configuration requires a worker section")?;
+    let session = Session::connect(config).await?;
+    super::tenant::verify(&*session.client, &settings.catalog_schema, &settings.tenant_id).await?;
+    let scope = format!("pgderive-worker:{}:{}", settings.catalog_schema, settings.query_id);
+    let owned = super::health::ownership("owner.pid", "$1");
+    Ok(session
+        .client
+        .query_one(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity owner WHERE {owned})"
+            ),
+            &[&scope],
+        )
+        .await?
+        .try_get(0)?)
+}
+
 /// Inspect journaled query activation and source progress without changing state.
 ///
 /// # Errors

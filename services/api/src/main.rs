@@ -4,6 +4,7 @@ mod connection_slots;
 mod connections;
 mod execution;
 mod jobs;
+mod lifecycle;
 mod observations;
 mod queries;
 mod results;
@@ -14,7 +15,7 @@ use axum::{
     Json, Router,
     extract::Path,
     http::{HeaderMap, StatusCode},
-    routing::get,
+    routing::{get, post},
 };
 use serde::Serialize;
 
@@ -73,7 +74,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .nth(2)
             .ok_or("query ID is required")?
             .parse()?;
-        return jobs::run(&dsn, query_number).await.map_err(Into::into);
+        let generation = std::env::args()
+            .nth(3)
+            .ok_or("query generation is required")?
+            .parse()?;
+        return jobs::run(&dsn, query_number, generation)
+            .await
+            .map_err(Into::into);
     }
     let origin = std::env::var("PGDERIVE_ORIGIN")?;
     let database = Arc::new(connections::initialize(&dsn).await?);
@@ -107,6 +114,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}",
             get(queries::detail),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/queries/{id}/actions",
+            post(lifecycle::change),
         )
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}/output",

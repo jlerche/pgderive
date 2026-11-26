@@ -114,8 +114,26 @@ with the worker, preserving the engine's loopback-only HTTP fixture policy.
 Only the local sample credentials are copied into a private tmpfs credential
 file. Real deployments need HTTPS object storage, TLS database connections,
 secret management, and persistent infrastructure. Query editing, deletion,
-and operator retries are subsequent slices.
+and explicit rebuild/restart are subsequent slices.
 
 Dashboard navigation uses organization-specific URLs under `/org/{id}/`.
 Connections and queries have separate list, creation, and query detail pages.
 Sign-in, signup, and organization creation use their own routes.
+
+
+### Query lifecycle
+
+Query detail supports pause, resume, and retry through organization-scoped POST
+`/api/v1/organizations/{org}/queries/{id}/actions`. Requests include an action and
+the current generation; stale/invalid transitions return 409. Pause is asynchronous:
+the supervisor closes the engine control pipe, drains committed publication, and
+confirms no engine ownership lease or active assigned replication connection remains
+before reporting Paused. If source state cannot be observed, it stays Pausing.
+Resume and retry fence older attempts with a new generation and preserve SQL and
+durable progress. Retry does not bypass incompatible semantic state or rebuild it.
+
+Paused queries preserve committed results, the source slot and durable state.
+Source changes are consumed after resume. PostgreSQL can continue retaining WAL
+while paused; this does not solve WAL-retention policy. Source rows are never
+reset by these controls. The [review checklist](docs/dashboard-review.md) records
+completed, partial, remaining and deliberately omitted review requests.

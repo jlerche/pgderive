@@ -206,6 +206,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     assert request(owner, results)["measured_at"]
     source_sql(f"UPDATE public.orders SET amount=220 WHERE id={product}")
     eventually(lambda: total(220), "incremental update")
+    check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers, product, results, output)
     # Persisted desired state resumes through a real worker-container restart.
     worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
     subprocess.check_call(["docker", "stop", worker], stdout=subprocess.DEVNULL)
@@ -219,6 +220,11 @@ def check_queries(owner, outsider, path, other, owner_headers):
     eventually(lambda: total(250), "CDC after worker restart")
     source_sql(f"DELETE FROM public.orders WHERE id={product}")
     eventually(lambda: all(r["product_id"] != str(product) for r in request(owner, results)["rows"]), "incremental delete")
+    early = request(owner,own,status=202,body={**query,"name":"Paused before bootstrap"})
+    request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"pause","generation":early["generation"]})
+    eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "paused", "pause during provisioning")
+    request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"resume","generation":early["generation"]})
+    eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "running", "resume provisioning")
     # Source access can pass compilation but lack destination-schema privileges.
     readonly = request(owner, path + "/connections", status=201, body={
         "name": "Read-only source", "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_readonly:local_readonly@"),
@@ -228,6 +234,12 @@ def check_queries(owner, outsider, path, other, owner_headers):
     unavailable = request(owner, f"{own}/{failed['id']}/results")
     assert not unavailable["ready"], unavailable
     assert not request(owner, f"{own}/{failed['id']}/output")["ready"]
+    source_sql("GRANT CREATE ON DATABASE pgderive_fixture TO pgderive_readonly")
+    retry = request(owner, f"{own}/{failed['id']}/actions", status=202, body={"action":"retry","generation":failed["generation"]})
+    assert retry["generation"] == failed["generation"] + 1, retry
+    request(owner, f"{own}/{failed['id']}/actions", status=409, body={"action":"retry","generation":failed["generation"]})
+    eventually(lambda: request(owner, f"{own}/{failed['id']}")["state"] == "running", "retry after correcting source permission")
+    assert request(owner, f"{own}/{failed['id']}/results")["ready"]
     health = request(owner, path + "/connections", status=201, body={
         "name": "Health monitor", "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_health:local_health@"),
     })
@@ -236,6 +248,42 @@ def check_queries(owner, outsider, path, other, owner_headers):
     source_sql("ALTER ROLE pgderive_health LOGIN")
     eventually(lambda: request(owner, f"{path}/connections/{health['id']}")["status"] == "ready", "connection health recovery")
     print("Verified automatic connection onboarding/status, query provisioning, live results, source changes, restart, failures, and org isolation.")
+
+
+def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers, product, results, output):
+    endpoint = detail + "/actions"
+    pause = {"action":"pause", "generation":saved["generation"]}
+    request(browser(), endpoint, status=401, body=pause)
+    request(outsider, endpoint, status=403, body=pause, headers=owner_headers)
+    request(outsider, f"{foreign}/{saved['id']}/actions", status=404, body=pause)
+    request(owner, endpoint, status=403, body=pause, headers={"Origin":"https://example.com"})
+    request(owner, endpoint, status=409, body={**pause,"generation":0})
+    request(owner, endpoint, status=409, body={**pause,"action":"resume"})
+    request(owner, endpoint, status=409, body={**pause,"action":"retry"})
+    request(owner, endpoint, status=202, body=pause)
+    request(owner, endpoint, status=409, body=pause)
+    eventually(lambda: request(owner,detail)["state"] == "paused", "graceful pause")
+    paused = request(owner,detail)
+    assert paused["generation"] == saved["generation"], paused
+    assert not paused["operational"]["owner_live"], paused
+    assert not paused["operational"]["slot_active"], paused
+    end = request(owner,results)["end_lsn"]
+    assert request(owner,output)["ready"], "Paused results must remain readable"
+    source_sql(f"UPDATE public.orders SET amount=230 WHERE id={product}")
+    time.sleep(2)
+    sample = request(owner,results)
+    assert {"product_id":str(product),"total":"220"} in sample["rows"], sample
+    assert sample["end_lsn"] == end, sample
+    worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
+    subprocess.check_call(["docker","restart",worker],stdout=subprocess.DEVNULL)
+    time.sleep(2)
+    assert request(owner,detail)["state"] == "paused", "Restart must preserve pause intent"
+    assert request(owner,results)["end_lsn"] == end
+    resume = request(owner,endpoint,status=202,body={"action":"resume","generation":paused["generation"]})
+    assert resume["generation"] == paused["generation"] + 1, resume
+    request(owner,endpoint,status=409,body={"action":"resume","generation":paused["generation"]})
+    eventually(lambda: request(owner,detail)["state"] == "running", "resume from durable progress")
+    eventually(lambda: {"product_id":str(product),"total":"230"} in request(owner,results)["rows"], "catch up paused source update")
 
 
 def check_slots(owner, outsider, path, other, connection, query, saved, observed, owner_headers):

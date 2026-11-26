@@ -180,3 +180,9 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .publication-list li { font-size: .85rem; padding: .5rem .75rem; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 4px; }
 .slot-name { color: var(--muted); font-size: .7rem; margin-top: .4rem; overflow-wrap: anywhere; }
 @media (max-width: 720px) { .connection-properties { grid-template-columns: 1fr 1fr; } }
+
+.query-header-actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.query-actions { display: grid; gap: .5rem; max-width: 340px; }
+.query-actions [role="alert"] { font-size: .8rem; }
+.query-failure { border-left: 3px solid var(--danger); padding: .7rem 1rem; background: var(--surface-panel); margin-top: 1.5rem; }
+.query-failure h2 { margin-top: 0; }

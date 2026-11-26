@@ -1,6 +1,8 @@
 import React from "react";
 
 const states = {
+  paused: { label: "Paused", tone: "neutral" },
+  pausing: { label: "Pausing", tone: "progress", busy: true },
   running: { label: "Running", tone: "success" },
   ready: { label: "Ready", tone: "success" },
   provisioning: { label: "Provisioning", tone: "progress", busy: true },

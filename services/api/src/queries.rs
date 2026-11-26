@@ -24,6 +24,10 @@ pub const SCHEMA: &str = "
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operational jsonb;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS observed_at timestamptz;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS created_by text;
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS desired_state text NOT NULL DEFAULT 'running' CHECK(desired_state IN ('running','paused'));
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 1 CHECK(generation>0);
+    ALTER TABLE maintained_queries DROP CONSTRAINT IF EXISTS maintained_queries_state_check;
+    ALTER TABLE maintained_queries ADD CONSTRAINT maintained_queries_state_check CHECK(state IN ('provisioning','running','failed','pausing','paused'));
     CREATE INDEX IF NOT EXISTS maintained_queries_organization ON maintained_queries(organization_id, id);";
 
 #[derive(Deserialize)]
@@ -43,6 +47,7 @@ pub struct Query {
     sql: String,
     publication: String,
     state: String,
+    generation: i64,
     error: Option<String>,
     created_at: String,
     created_by: Option<String>,
@@ -69,11 +74,12 @@ fn query(row: &Row) -> Query {
         sql: row.get("sql_text"),
         publication: row.get("publication"),
         state: row.get("observed_state"),
+        generation: row.get("generation"),
         error: row.get("error"),
     }
 }
 const SELECT: &str = "SELECT *, (to_jsonb(created_at)#>>'{}') AS created_at_text,
-    EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, CASE WHEN state <> 'failed' AND
+    EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, CASE WHEN state IN ('running','provisioning') AND
     COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
     FROM maintained_queries WHERE organization_id=$1";
 
