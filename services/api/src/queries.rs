@@ -27,7 +27,9 @@ pub const SCHEMA: &str = "
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS desired_state text NOT NULL DEFAULT 'running' CHECK(desired_state IN ('running','paused'));
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 1 CHECK(generation>0);
     ALTER TABLE maintained_queries DROP CONSTRAINT IF EXISTS maintained_queries_state_check;
-    ALTER TABLE maintained_queries ADD CONSTRAINT maintained_queries_state_check CHECK(state IN ('provisioning','running','failed','pausing','paused'));
+    ALTER TABLE maintained_queries ADD CONSTRAINT maintained_queries_state_check CHECK(state IN ('provisioning','running','failed','pausing','paused','rebuilding','deleting'));
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operation text NOT NULL DEFAULT 'run' CHECK(operation IN ('run','rebuild','delete'));
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS pending_definition jsonb;
     CREATE INDEX IF NOT EXISTS maintained_queries_organization ON maintained_queries(organization_id, id);";
 
 #[derive(Deserialize)]
@@ -48,6 +50,8 @@ pub struct Query {
     publication: String,
     state: String,
     generation: i64,
+    operation: String,
+    pending_definition: Option<serde_json::Value>,
     error: Option<String>,
     created_at: String,
     created_by: Option<String>,
@@ -75,6 +79,8 @@ fn query(row: &Row) -> Query {
         publication: row.get("publication"),
         state: row.get("observed_state"),
         generation: row.get("generation"),
+        operation: row.get("operation"),
+        pending_definition: row.get("pending_definition"),
         error: row.get("error"),
     }
 }
@@ -175,7 +181,7 @@ pub async fn create(
     Ok((StatusCode::ACCEPTED, Json(query(&row))))
 }
 
-async fn inspect(dsn: &str, sql: &str, publication: &str) -> Result<(), String> {
+pub async fn inspect(dsn: &str, sql: &str, publication: &str) -> Result<(), String> {
     let (mut client, driver) = tokio_postgres::connect(dsn, NoTls).await.map_err(|_| {
         "Cannot connect to the source. Check the connection credentials and network access."
             .to_owned()

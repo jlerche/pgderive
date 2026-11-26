@@ -39,7 +39,15 @@ pub fn config(row: &tokio_postgres::Row, metadata_dsn: &str) -> Result<pgderive:
     let connection: i64 = row.get("connection_id");
     let dsn: String = row.get("dsn");
     let org: String = row.get("organization_id");
-    let sql: String = row.get("sql_text");
+    let sql: String = if row.get::<_, &str>("operation") == "rebuild" {
+        row.get::<_, Option<Value>>("pending_definition")
+            .context("missing rebuild definition")?["sql"]
+            .as_str()
+            .context("missing replacement SQL")?
+            .to_owned()
+    } else {
+        row.get("sql_text")
+    };
     let publication: String = row.get("publication");
     Ok(serde_json::from_value(json!({
         "postgres":postgres(&dsn)?,

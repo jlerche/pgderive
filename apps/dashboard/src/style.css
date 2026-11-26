@@ -182,7 +182,9 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 @media (max-width: 720px) { .connection-properties { grid-template-columns: 1fr 1fr; } }
 
 .query-header-actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
-.query-actions { display: grid; gap: .5rem; max-width: 340px; }
+.query-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
 .query-actions [role="alert"] { font-size: .8rem; }
 .query-failure { border-left: 3px solid var(--danger); padding: .7rem 1rem; background: var(--surface-panel); margin-top: 1.5rem; }
 .query-failure h2 { margin-top: 0; }
+
+.danger-button { background: var(--danger); color: #101119; border-color: var(--danger); }

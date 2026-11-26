@@ -128,30 +128,30 @@ def qualify(output, binary):
         rejected(binary,fixture,'restart',config)
         command(fixture,binary,'rebuild',config)
         verify(fixture,labels)
-        # An incompatible public layout keeps the prior view/pointer when consumers exist.
+        # A changed public layout publishes a fresh typed table. Dependencies
+        # retain the old OID and can block its retirement, never force CASCADE.
         old_generation = command(fixture,binary,'status',config)['lifecycle']['active']
         fixture.query = fixture.query.replace('"row count"', '"new count"')
         config = configured(fixture)
         rejected(binary,fixture,'rebuild',config)
         pending = command(fixture,binary,'status',config)
-        assert pending['lifecycle']['phase'] == 'Building'
-        assert pending['lifecycle']['active'] == old_generation
-        rejected(binary,fixture,'restart',config)
+        assert pending['lifecycle']['phase'] == 'Active'
+        assert pending['lifecycle']['active']['query'] != old_generation['query']
+        assert pending['lifecycle']['retired'][0]['query'] == old_generation['query']
+        assert fixture.sql(f"SELECT '{fixture.name}.groups'::regclass::oid").strip() != oid
+        assert fixture.sql(f"SELECT count(*) FROM {fixture.name}.consumer").strip().isdigit()
+        labels[1] = 'new count'
+        verify(fixture,labels)
+        # A pending retirement keeps the original replacement signature fenced.
         original = config.read_text()
         config.write_text(original.replace('new count', 'different count'))
         rejected(binary,fixture,'rebuild',config)
         config.write_text(original)
         fixture.sql(f'DROP VIEW {fixture.name}.consumer')
-        # Incompatible native schemas require an explicit consumer resnapshot.
-        rejected(binary,fixture,'rebuild',config)
-        command(fixture,binary,'drop',config)
-        recreated_schema = output/'schema-recreated'
-        recreated_schema.mkdir()
-        replacement = Worker(binary+['query','create'],config,recreated_schema,fixture.environment)
-        fixture.workers.append(replacement)
-        replacement.event('ready')
-        replacement.finish(graceful=True)
-        labels[1] = 'new count'
+        command(fixture,binary,'rebuild',config)
+        complete = command(fixture,binary,'status',config)
+        assert complete['lifecycle']['active'] == pending['lifecycle']['active']
+        assert complete['lifecycle']['retired'] == []
         verify(fixture,labels)
         command(fixture,binary,'drop',config)
         assert command(fixture,binary,'status',config)['state'] == 'dropped'
@@ -170,7 +170,7 @@ def qualify(output, binary):
         worker.finish(graceful=True)
         command(fixture,binary,'drop',config)
         (output/'qualification.json').write_text(json.dumps({'rebuild':True,'missing_sink_output_rejected':True,'native_mv':True,
-            'memory_oracle':True,'cold_restart':True,'dependent_view_oid_preserved':True,'reader_pin_release_gc':True})+'\n')
+            'memory_oracle':True,'cold_restart':True,'dependent_view_oid_preserved':True,'typed_schema_replacement':True,'blocked_retirement_retry':True,'reader_pin_release_gc':True})+'\n')
         fixture.sql(f'DROP PUBLICATION {fixture.name}; DROP SCHEMA {fixture.name} CASCADE')
     except BaseException:
         fixture.preserve()

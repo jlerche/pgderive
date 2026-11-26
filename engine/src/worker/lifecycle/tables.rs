@@ -4,7 +4,7 @@ use crate::{
     catalog::Binding,
     worker::{Settings, admin::quote},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use tokio_postgres::Transaction;
 
 async fn binding(sql: &Transaction<'_>, settings: &Settings, query: &str) -> Result<Binding> {
@@ -74,15 +74,15 @@ pub(super) async fn cutover(
             .await?
             .context("cutover destination ownership missing")?;
     }
-    ensure!(
-        prior.sink.columns == next.sink.columns && prior.sink.primary_key == next.sink.primary_key,
-        "result schema changed; drop and recreate explicitly, and resnapshot logical-replication consumers"
-    );
-    // Destination contents are user-visible results, not engine recovery state.
-    sql.batch_execute(&format!(
-        "DELETE FROM {target}; INSERT INTO {target} SELECT * FROM {staging}; DELETE FROM {staging}"
-    ))
-    .await?;
+    if prior.sink.columns == next.sink.columns && prior.sink.primary_key == next.sink.primary_key {
+        // Compatible layouts preserve the destination OID and external dependencies.
+        sql.batch_execute(&format!("DELETE FROM {target}; INSERT INTO {target} SELECT * FROM {staging}; DELETE FROM {staging}")).await?;
+    } else {
+        // Typed replacement keeps both tables journaled until retirement succeeds.
+        // External consumers must rediscover/resnapshot a changed result schema.
+        let temporary = quote(&format!("swap_{}", new.sink));
+        sql.batch_execute(&format!("ALTER TABLE {target} RENAME TO {temporary}; ALTER TABLE {staging} RENAME TO {}; ALTER TABLE {schema}.{temporary} RENAME TO {}", quote(&old.sink), quote(&new.sink))).await?;
+    }
     sql.execute(
         &format!("DELETE FROM {schema}.pgderive_sink_ownership WHERE query_id=$1 OR query_id=$2"),
         &[&old.query, &new.query],

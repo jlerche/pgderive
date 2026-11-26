@@ -137,3 +137,16 @@ Source changes are consumed after resume. PostgreSQL can continue retaining WAL
 while paused; this does not solve WAL-retention policy. Source rows are never
 reset by these controls. The [review checklist](docs/dashboard-review.md) records
 completed, partial, remaining and deliberately omitted review requests.
+
+Query edit/rebuild records a pending definition separately from the last completed
+SQL and generation. Automatic validation runs before stopping maintenance. The
+supervisor drains the previous worker, calls the engine's journaled rebuild, then
+commits the new name/SQL and resumes. Connection and publication remain fixed.
+Compatible output layouts retain the destination OID; changed layouts atomically
+replace the typed table, requiring downstream consumers to rediscover/resnapshot.
+A failed rebuild may have completed cutover while retirement remains pending;
+retry retains exactly that pending definition. Delete also drains the worker and
+uses engine removal for all generations, slots, results and memberships before
+removing the control-plane record. Physical object reclamation respects engine
+reader roots and GC rules. Cleanup failures retain a retryable query record;
+source tables and other queries are never removed.
