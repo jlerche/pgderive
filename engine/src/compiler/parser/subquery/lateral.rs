@@ -1,7 +1,9 @@
 //! Decorrelate equality-keyed lateral row selection into partitioned `TopK`.
 use super::{ast, correlation, scalar_input};
 use crate::compiler::left_join::Kind;
-use crate::compiler::parser::{Parsed, native_join::Tree, node, optional, partition, query, table};
+use crate::compiler::parser::{
+    Parsed, native_join, native_join::Tree, node, optional, partition, query,
+};
 use anyhow::{Context, Result, ensure};
 use pg_query::{NodeEnum, protobuf as pg};
 
@@ -11,6 +13,15 @@ pub(in crate::compiler::parser) fn parse(
 ) -> Result<Option<partition::Parsed>> {
     let [from] = select.from_clause.as_slice() else { return Ok(None) };
     let NodeEnum::JoinExpr(join) = node(from)? else { return Ok(None) };
+    let Some(source) = tree(join, &mut 0, 1)? else { return Ok(None) };
+    partition::parse_from(select, visible, partition::Source::Join(source), None).map(Some)
+}
+
+pub(in crate::compiler::parser) fn tree(
+    join: &pg::JoinExpr,
+    sources: &mut usize,
+    depth: usize,
+) -> Result<Option<Tree>> {
     let NodeEnum::RangeSubselect(rhs) = node(optional(join.rarg.as_deref())?)? else {
         return Ok(None);
     };
@@ -26,8 +37,10 @@ pub(in crate::compiler::parser) fn parse(
     if correlation.pairs.is_empty() {
         return Ok(None);
     }
-    let source = lower(join, rhs, inner, correlation)?;
-    partition::parse_from(select, visible, partition::Source::Join(source), None).map(Some)
+    let left = native_join::tree(optional(join.larg.as_deref())?, sources, depth)?;
+    *sources += 1;
+    ensure!(*sources <= 16, "join source occurrence limit exceeded");
+    lower(join, rhs, inner, correlation, left).map(Some)
 }
 
 fn lower(
@@ -35,6 +48,7 @@ fn lower(
     rhs: &pg::RangeSubselect,
     mut inner: pg::SelectStmt,
     correlation: correlation::Correlation,
+    left: Tree,
 ) -> Result<Tree> {
     let kind = join_kind(join)?;
     let on = join.quals.clone().filter(|value| !super::super::lookup::on_true(value));
@@ -57,7 +71,7 @@ fn lower(
     ordered.correlation_keys = (start..end).collect();
     ordered.require_unique_cutoff = true;
     Ok(Tree::LateralTop {
-        left: table(optional(join.larg.as_deref())?)?,
+        left: Box::new(left),
         right: Box::new(Parsed::Ordered(ordered)),
         alias: alias.aliasname.clone(),
         condition: ast::logical(equalities, true).context("missing lateral correlation key")?,

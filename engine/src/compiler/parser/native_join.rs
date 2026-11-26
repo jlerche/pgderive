@@ -22,7 +22,7 @@ pub(in crate::compiler) enum Tree {
         condition: Option<Box<Node>>,
     },
     LateralTop {
-        left: Table,
+        left: Box<Self>,
         right: Box<super::Parsed>,
         alias: String,
         condition: Box<Node>,
@@ -80,6 +80,9 @@ pub(super) fn tree(value: &Node, sources: &mut usize, depth: usize) -> Result<Tr
             Ok(Tree::Source(super::table(value)?))
         }
         NodeEnum::JoinExpr(join) => {
+            if let Some(lateral) = super::subquery::lateral::tree(join, sources, depth + 1)? {
+                return Ok(lateral);
+            }
             ensure!(
                 matches!(
                     pg::JoinType::try_from(join.jointype)?,

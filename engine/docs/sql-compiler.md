@@ -788,9 +788,10 @@ deletes and cold restart.
 
 ## Equality-correlated lateral top N and pagination
 
-A native left source can use CROSS, INNER, or LEFT JOIN LATERAL
+A supported join tree on the left can use CROSS, INNER, or LEFT JOIN LATERAL
 to project several columns from each of the first N rows of a native
-right source. The right SELECT uses
+right source. The correlation and ON predicates can reference the visible
+columns of the left tree. The right SELECT uses
 indexable column equality correlations, optional bounded local predicates,
 column ordering, and a positive literal LIMIT with an optional nonnegative
 literal OFFSET, with OFFSET NULL treated as zero. LIMIT plus OFFSET is capped
@@ -809,7 +810,8 @@ right columns. ON tests only selected rows. Rejected rows do not pull replacemen
 into the page. LEFT JOIN null-extends when every selected row fails ON. The outer
 WHERE consumes the joined result. Hidden correlation columns are unavailable to
 SQL consumers. WITH TIES, DISTINCT, and grouped right queries remain excluded.
-The live reports check limits one and two, an offset page, and post-cutoff ON,
+The live reports check limits one and two, an offset page, post-cutoff ON,
+and a lookup after an ordinary join to a customer policy table,
 including
 PostgreSQL metadata and exact binary output, duplicate left and right outputs,
 cutoff changes, and cold restart.
