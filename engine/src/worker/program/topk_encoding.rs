@@ -4,7 +4,7 @@ use crate::{
     compiler::{ColumnRef, value::Value},
     transaction::Row,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::fmt::Write;
 
 fn scalar(oid: u32, text: &str) -> Result<String> {
@@ -21,8 +21,8 @@ fn scalar(oid: u32, text: &str) -> Result<String> {
         Value::Text(value)
         | Value::Bytea(value)
         | Value::Jsonb(value)
-        | Value::Float8(value)
         | Value::TextArray(value) => value,
+        Value::Float8(value) => float8_order_key(&value)?,
         Value::Uuid(value) => {
             let mut text = String::new();
             for byte in value {
@@ -36,6 +36,17 @@ fn scalar(oid: u32, text: &str) -> Result<String> {
             format!("{}{key:032x}", category + 1)
         }
     })
+}
+
+fn float8_order_key(value: &str) -> Result<String> {
+    let number = value.parse::<f64>()?;
+    ensure!(!number.is_nan(), "NaN is outside the float8 ordering domain");
+    // SQL treats signed zeros as peers. Keep their original text in identity.
+    let sign = 1_u64 << 63;
+    let bits = number.to_bits();
+    let bits = if bits == sign { 0 } else { bits };
+    let ordered = if bits & sign == 0 { bits ^ sign } else { !bits };
+    Ok(format!("{ordered:016x}"))
 }
 
 fn append(
@@ -83,6 +94,13 @@ pub(super) fn peer_key(spec: &Spec, row: &Row) -> Result<String> {
 pub(super) fn encoding(spec: &Spec, row: &Row) -> Result<String> {
     let mut token = peer_key(spec, row)?;
     for column in &spec.identity {
+        if column.oid == 701 {
+            // Keep the pre-existing raw float identity codec and distinguish
+            // signed zeros even when this column also appears in ORDER BY.
+            let value = row.get(&column.name).context("missing top-k identity field")?;
+            append_scalar(&mut token, 25, value.as_deref(), false, true)?;
+            continue;
+        }
         if spec.order.iter().any(|order| order.column == *column) {
             continue;
         }
