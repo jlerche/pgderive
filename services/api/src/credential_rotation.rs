@@ -73,7 +73,7 @@ pub async fn rotate(
     tx.execute("UPDATE connections SET credential=$3,revision=revision+1,status='ready',checked_at=clock_timestamp(),diagnostics=$4,diagnostics_at=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE clock_timestamp() END,credentials_updated_at=clock_timestamp() WHERE organization_id=$1 AND id=$2", &[&org,&id,&credential,&probe.diagnostics]).await.map_err(failure)?;
     // Existing supervisor generation fencing drains each old process before
     // launching its replacement. No bootstrap, slot deletion or rebuild occurs.
-    tx.execute("UPDATE maintained_queries SET generation=generation+1,state='restarting',error=NULL WHERE organization_id=$1 AND connection_id=$2 AND desired_state='running' AND state<>'failed'", &[&org,&id]).await.map_err(failure)?;
+    tx.execute("UPDATE maintained_queries SET generation=generation+1,state='restarting',error=NULL,error_diagnostic=NULL WHERE organization_id=$1 AND connection_id=$2 AND desired_state='running' AND state<>'failed'", &[&org,&id]).await.map_err(failure)?;
     let row = tx
         .query_one(&format!("{} AND id=$2", connections::SELECT), &[&org, &id])
         .await

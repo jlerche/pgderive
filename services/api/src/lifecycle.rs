@@ -70,7 +70,7 @@ pub async fn change(
     } else {
         ""
     };
-    let row=state.database.query_opt(&format!("UPDATE maintained_queries SET desired_state=$3,state=CASE WHEN $4='provisioning' AND operation<>'run' THEN CASE WHEN operation='delete' THEN 'deleting' ELSE 'rebuilding' END ELSE $4 END,error=NULL,generation=generation+$6::bigint,operation=CASE WHEN $7='' THEN operation ELSE $7 END WHERE organization_id=$1 AND id=$2 AND generation=$5 AND {allowed} RETURNING generation,state"),&[&org,&id,&desired,&observed,&input.generation,&i64::from(advance),&operation]).await
+    let row=state.database.query_opt(&format!("UPDATE maintained_queries SET desired_state=$3,state=CASE WHEN $4='provisioning' AND operation<>'run' THEN CASE WHEN operation='delete' THEN 'deleting' ELSE 'rebuilding' END ELSE $4 END,error=NULL,error_diagnostic=NULL,generation=generation+$6::bigint,operation=CASE WHEN $7='' THEN operation ELSE $7 END WHERE organization_id=$1 AND id=$2 AND generation=$5 AND {allowed} RETURNING generation,state"),&[&org,&id,&desired,&observed,&input.generation,&i64::from(advance),&operation]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not update query state."))?;
     if let Some(row) = row {
         return Ok((

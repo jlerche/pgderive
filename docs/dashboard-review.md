@@ -93,9 +93,12 @@ This tracks the supplied November 25 review. Work continues on
   not query time lag. Source commit wall-clock timestamps, throughput counters,
   rate sparklines and history are not yet collected. A bootstrap boundary is not
   labeled as a source transaction commit.
-- Failures: inline creation errors and a stopped-query panel exist. Structured
-  categories, source locations/underlining and supported-SQL documentation links
-  remain to be built. Retry does not make incompatible engine state compatible.
+- Failures: creation/rebuild and worker failures carry typed categories, stable
+  codes, safe guidance and PostgreSQL SQLSTATE when available. Original submitted
+  SQL positions are mapped to Unicode-safe editor underlines; compiler and
+  internal-query errors do not invent spans. SQL/source contract links open the
+  bundled canonical guide. Compiler-specific spans remain unavailable. Retry does
+  not make incompatible engine state compatible.
 - Results: bounded sample copy/JSON/CSV export and full-tuple multiset change
   feedback are implemented. Sample changes do not claim source operations or row
   identity. Cached exact row counts now appear on query and connection-scoped
@@ -116,12 +119,11 @@ This tracks the supplied November 25 review. Work continues on
 ## Work remaining to close the review
 
 The two broad functional groups above overlap with the partial areas. Budget
-roughly **3–4 more focused slices** after cached list counts, depending on how the engine
+roughly **2–3 more focused slices** after structured diagnostics, depending on how the engine
 telemetry work divides:
 
 - Auth-page copy and real terms/privacy destinations (business/legal content).
 - Supported key/identity markers when backed by proven engine metadata.
-- Structured query failure categories, SQL locations and support-contract links.
 - Source commit-time/throughput telemetry and useful history/sparklines.
 - Navigation/loading/account/mobile polish still listed above.
 

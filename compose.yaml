@@ -43,7 +43,9 @@ services:
       - auth
 
   dashboard:
-    build: ./apps/dashboard
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
 
   api:
     build:

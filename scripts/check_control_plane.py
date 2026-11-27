@@ -11,6 +11,7 @@ from control_plane_http import browser, request, register, eventually
 from check_organizations import check_organizations
 from check_api_keys import check_api_keys
 from check_auth_recovery import check_auth_recovery
+from check_query_errors import check_query_errors
 
 
 def check_connections(owner, outsider, path, suffix, owner_headers):
@@ -421,6 +422,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     request(owner,connection_detail,status=409,body={"name":"Cannot retarget","dsn":fixture,"revision":assigned["revision"]})
     renamed = request(owner,connection_detail,body={"name":"Renamed maintained source","revision":assigned["revision"]})
     assert renamed["query_count"] == 1
+    check_query_errors(owner, path, connection["id"])
     detail = f"{own}/{saved['id']}"
     assert request(owner,detail)["connection_name"] == renamed["name"]
     results = detail + "/results"
@@ -534,6 +536,7 @@ def check_query_rebuild_delete(owner, outsider, own, foreign, original, owner_he
     request(owner,endpoint,status=409,body={**replacement,"generation":0})
     accepted = request(owner,endpoint,status=202,body=replacement)
     assert not request(owner,detail+"/output")["ready"], "Old generation count must not survive rebuild request"
+    assert request(owner,detail)["error_diagnostic"] is None, "New operations clear prior diagnostics"
     request(owner,endpoint,status=409,body=replacement)
     request(owner,detail+"/actions",status=409,body={"action":"pause","generation":accepted["generation"]})
     eventually(lambda: request(owner,detail)["state"] == "running", "compatible rebuild resumes")

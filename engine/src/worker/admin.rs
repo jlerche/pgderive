@@ -100,7 +100,7 @@ pub async fn validate(config: &Config) -> Result<Value> {
     compiled
         .sink(&source, &settings.sink_table, settings.sink_output, &settings.sink_key)?
         .validate()?;
-    let plan = program::plan(&source, &compiled)?;
+    let plan = program::plan(&source, &compiled).context(super::QueryValidation)?;
     tx.commit().await?;
     Ok(json!({"version":1,"query_id":settings.query_id,"valid":true,
         "identity_scope":"configured-slot-alias","plan_identity":plan.identity(),
@@ -143,11 +143,13 @@ pub async fn validate_draft(
         ensure!(readable, "source role needs SELECT access to all published tables");
     }
     let definition = super::QueryDefinition { sql: query.into() };
-    let (compiled, columns) = definition.describe(&tx, &source).await?;
+    let (compiled, columns) =
+        definition.describe(&tx, &source).await.context(super::QueryValidation)?;
     compiled
-        .sink(&source, "validation_result", crate::catalog::SinkOutput::Postgres, &[])?
-        .validate()?;
-    program::plan(&source, &compiled)?;
+        .sink(&source, "validation_result", crate::catalog::SinkOutput::Postgres, &[])
+        .and_then(|sink| sink.validate())
+        .context(super::QueryValidation)?;
+    program::plan(&source, &compiled).context(super::QueryValidation)?;
     tx.commit().await?;
     Ok(columns)
 }

@@ -1,14 +1,14 @@
 //! Native result metadata resolved at initialization; no `PostgreSQL` presentation view.
 use super::{admin::quote, spec::QueryDefinition};
 use crate::catalog::ResultColumn;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use tokio_postgres::{Column, GenericClient};
 
 pub(super) async fn columns(
     sql: &(impl GenericClient + Sync),
     query: &QueryDefinition,
 ) -> Result<(Vec<ResultColumn>, Vec<serde_json::Value>)> {
-    let statement = sql.prepare(&query.sql).await?;
+    let statement = sql.prepare(&query.sql).await.context(super::SubmittedSql)?;
     let query = pg_query::parse(&query.sql)?.deparse()?;
     let mut description = Vec::new();
     let mut columns = Vec::new();

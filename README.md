@@ -426,3 +426,28 @@ disables exports until refresh succeeds. Samples also age locally: exports disab
 when the last successful request is at least ten seconds old, even if a pending
 request has not failed yet. Download/copy actions capture one sample
 response; they never mix rows from different refreshes.
+
+### Query error diagnostics
+
+Automatic creation/rebuild preflight returns a `diagnostic` alongside the human
+message: category, stable code, guidance, optional PostgreSQL SQLSTATE/position,
+and an in-app documentation URL. Categories distinguish query rejection, source
+setup, connection, permissions and timeout problems. Rejection never persists a
+new query or replaces a running definition. Worker failures persist matching
+structured diagnostics; retries and new operations clear them. Generic worker
+exit reports stay generic when there is no trustworthy underlying cause.
+
+A SQL position is supplied only for PostgreSQL `Original` positions from preparing
+the exact submitted SQL. Internal catalog/rewritten SQL positions and runtime
+positions are not presented as user-query locations. The engine compiler currently
+does not expose exact source spans, so its rejections have no underline. The
+editor converts PostgreSQL's one-based Unicode character position to UTF-16
+without splitting surrogate pairs, and clears diagnostics when SQL is edited.
+No message-text parsing guesses an error category or SQL span. Source/internal
+errors do not echo arbitrary engine context or PostgreSQL detail/hint/query fields.
+
+`/support/sql` serves a selected set of canonical engine support contracts, built
+from `engine/docs` by the dashboard prebuild step. Markdown renders as text (raw
+HTML is disabled) and only included-document/fragment links are navigable. Error
+links open a separate tab to preserve unsaved SQL. No private GitHub URL is used.
+The generated bundle under `apps/dashboard/src/generated` is ignored by Git.

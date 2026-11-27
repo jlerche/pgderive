@@ -28,3 +28,16 @@ engine/docs/*
 !engine/docs/*.json
 !engine/queries/
 !engine/queries/**
+
+!engine/docs/*.md
+!apps/
+apps/*
+!apps/dashboard/
+apps/dashboard/*
+!apps/dashboard/package.json
+!apps/dashboard/package-lock.json
+!apps/dashboard/index.html
+!apps/dashboard/support-docs.mjs
+!apps/dashboard/nginx.conf
+!apps/dashboard/src/
+!apps/dashboard/src/**

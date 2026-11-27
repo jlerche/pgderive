@@ -22,6 +22,7 @@ pub const SCHEMA: &str = "
         created_at timestamptz NOT NULL DEFAULT now()
     );
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operational jsonb;
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS error_diagnostic jsonb;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS output_count jsonb;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS observed_at timestamptz;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS created_by text;
@@ -55,6 +56,7 @@ pub struct Query {
     operation: String,
     pending_definition: Option<serde_json::Value>,
     error: Option<String>,
+    error_diagnostic: Option<serde_json::Value>,
     created_at: String,
     created_by: Option<String>,
     destination_table: String,
@@ -87,6 +89,7 @@ fn query(row: &Row) -> Query {
         operation: row.get("operation"),
         pending_definition: row.get("pending_definition"),
         error: row.get("error"),
+        error_diagnostic: row.get("error_diagnostic"),
     }
 }
 const SELECT: &str = "SELECT *, {COUNT_AGE}, (to_jsonb(created_at)#>>'{}') AS created_at_text,
@@ -203,13 +206,8 @@ pub async fn create(
     .await
     {
         Ok(Ok(())) => {}
-        Ok(Err(message)) => return Err(error(StatusCode::UNPROCESSABLE_ENTITY, &message)),
-        Err(_) => {
-            return Err(error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "The source did not respond in time. Check connectivity and locks.",
-            ));
-        }
+        Ok(Err(diagnostic)) => return Err(diagnostic.response()),
+        Err(_) => return Err(crate::query_errors::timeout().response()),
     }
     let row = transaction.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, NULL::double precision AS count_age_seconds, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_endpoint",
         &[&org,&input.connection_id,&name,&input.sql,&input.publication,&user]).await
@@ -223,15 +221,18 @@ pub async fn create(
     Ok((StatusCode::ACCEPTED, Json(query(&row))))
 }
 
-pub async fn inspect(dsn: &str, sql: &str, publication: &str) -> Result<(), String> {
-    let mut client = crate::execution::connect(dsn).await.map_err(|_| {
-        "Cannot connect to the source. Check the connection credentials and network access."
-            .to_owned()
-    })?;
+pub async fn inspect(
+    dsn: &str,
+    sql: &str,
+    publication: &str,
+) -> Result<(), crate::query_errors::Diagnostic> {
+    let mut client = crate::execution::connect(dsn)
+        .await
+        .map_err(|_| crate::query_errors::connection())?;
     pgderive::worker::validate_draft(&mut client, sql, publication)
         .await
         .map(|_| ())
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|error| crate::query_errors::classify(&error, true))
 }
 
 pub async fn publications(

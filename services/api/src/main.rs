@@ -12,6 +12,7 @@ mod observations;
 mod output_counts;
 mod queries;
 mod query_edit;
+mod query_errors;
 mod results;
 mod sources;
 

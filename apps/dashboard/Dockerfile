@@ -1,11 +1,13 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY apps/dashboard/package.json apps/dashboard/package-lock.json ./
 RUN npm ci
-COPY index.html ./
-COPY src ./src
+COPY apps/dashboard/index.html apps/dashboard/support-docs.mjs ./
+COPY apps/dashboard/src ./src
+COPY engine/docs /contracts
+ENV PGDERIVE_SQL_DOCS_DIR=/contracts
 RUN npm test && npm run build
 
 FROM nginx:alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY apps/dashboard/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html

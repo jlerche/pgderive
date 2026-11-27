@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter, Link, Navigate, Outlet, Route, Routes,
@@ -22,6 +22,8 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
 
+const SqlSupport = lazy(() => import("./sql-support.jsx"));
+
 function App() {
   const session = useRef(null);
   const sessionKey = session.current;
@@ -37,7 +39,7 @@ function App() {
   const location = useLocation();
   useEffect(() => {
     if (location.pathname.startsWith("/org/")) return;
-    const title = location.pathname.startsWith("/invitations") ? "Invitations" : { "/sign-in": "Sign in", "/sign-up": "Create account", "/forgot-password": "Reset password", "/reset-password": "Choose a new password", "/verify-email": "Verify email", "/organizations/new": "Create organization", "/": "Dashboard" }[location.pathname] || "Page not found";
+    const title = location.pathname.startsWith("/support/sql") ? "SQL support" : location.pathname.startsWith("/invitations") ? "Invitations" : { "/sign-in": "Sign in", "/sign-up": "Create account", "/forgot-password": "Reset password", "/reset-password": "Choose a new password", "/verify-email": "Verify email", "/organizations/new": "Create organization", "/": "Dashboard" }[location.pathname] || "Page not found";
     document.title = title + " · Pgderive";
   }, [location.pathname]);
 
@@ -83,10 +85,11 @@ function App() {
   const home = organizations === null ? null : organizations.length
     ? organizationUrl(organizations[0].slug) + "/queries" : "/organizations/new";
 
-  if (user === undefined) return <div className="loading" role="status">Loading Pgderive…</div>;
+  if (user === undefined && !location.pathname.startsWith("/support/sql")) return <div className="loading" role="status">Loading Pgderive…</div>;
 
   return (
     <Routes>
+      <Route path="/support/sql/:document?" element={<Suspense fallback={<p role="status">Loading SQL support…</p>}><SqlSupport /></Suspense>} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-email" element={<VerificationPage user={user} />} />

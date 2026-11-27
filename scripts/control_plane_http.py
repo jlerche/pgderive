@@ -26,7 +26,7 @@ def request(client, path, status=200, body=None, headers=None, origin=True):
         payload = result.read()
         if result.code != status:
             raise RuntimeError(f"{path}: expected HTTP {status}, got {result.code}: {payload!r}")
-        return json.loads(payload) if 200 <= status < 300 else None
+        return json.loads(payload) if payload and (200 <= status < 300 or result.headers.get_content_type() == "application/json") else None
 
 
 def register(client, suffix):

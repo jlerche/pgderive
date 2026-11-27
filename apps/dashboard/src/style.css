@@ -229,3 +229,12 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .sample-change-status { min-height: 1.5em; font-size: .875rem; color: var(--muted); }
 .sample-row-added td { background: rgba(129, 140, 248, .12); }
 .sample-row-added td:first-child { box-shadow: inset 3px 0 #818cf8; }
+
+.cm-sql-error-line { background: rgba(248, 113, 113, .06); }
+.cm-sql-error-mark { text-decoration: underline wavy var(--error, #f87171); text-underline-offset: .25em; }
+.query-error strong { display: block; }
+.query-error p { margin: .5rem 0; }
+.support-contract { max-width: 72rem; padding: 2rem; margin: auto; line-height: 1.7; }
+.support-contract pre { overflow: auto; padding: 1rem; background: var(--surface-raised); }
+.support-contract table { font-size: .85rem; }
+.support-contract img { max-width: 100%; }
