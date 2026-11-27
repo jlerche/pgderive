@@ -41,6 +41,7 @@ struct Relation {
     schema: String,
     table: String,
     columns: Vec<String>,
+    float_columns: Vec<usize>,
 }
 
 impl Relation {
@@ -53,6 +54,9 @@ impl Relation {
             .zip(tuple.tuple_data())
             .map(|(name, value)| Self::value(name, value, prior))
             .collect::<Result<Vec<_>>>()?;
+        for index in &self.float_columns {
+            crate::source::validate_wire_value(701, values[*index])?;
+        }
         let bytes = values.iter().try_fold(0_usize, |total, value| {
             total.checked_add(value.map_or(0, str::len)).context("row byte count overflow")
         })?;
@@ -133,9 +137,17 @@ impl Decoder {
     }
 
     fn relation(&mut self, message: &RelationBody) -> Result<()> {
-        if let Some(contract) = &self.contract {
+        let float_columns = if let Some(contract) = &self.contract {
             contract.check_relation(message)?;
-        }
+            message
+                .columns()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, column)| (column.type_id() == 701).then_some(index))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let columns = message
             .columns()
             .iter()
@@ -147,6 +159,7 @@ impl Decoder {
                 schema: message.namespace()?.to_owned(),
                 table: message.name()?.to_owned(),
                 columns,
+                float_columns,
             },
         );
         Ok(())

@@ -125,7 +125,9 @@ impl SnapshotReader {
                 .iter()
                 .enumerate()
                 .map(|(index, column)| {
-                    Ok((column.name.clone(), row.try_get::<_, Option<String>>(index + 1)?))
+                    let value = row.try_get::<_, Option<String>>(index + 1)?;
+                    super::validate_wire_value(column.oid, value.as_deref())?;
+                    Ok((column.name.clone(), value))
                 })
                 .collect::<Result<std::collections::BTreeMap<_, _>>>()?
                 .into();

@@ -21,6 +21,7 @@ fn scalar(oid: u32, text: &str) -> Result<String> {
         Value::Text(value)
         | Value::Bytea(value)
         | Value::Jsonb(value)
+        | Value::Float8(value)
         | Value::TextArray(value) => value,
         Value::Uuid(value) => {
             let mut text = String::new();

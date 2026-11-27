@@ -14,16 +14,43 @@ fn enforce_transaction_boundaries() -> anyhow::Result<()> {
 }
 
 fn insert(tag: u8) -> anyhow::Result<postgres_replication::protocol::LogicalReplicationMessage> {
+    insert_value(tag, b"1")
+}
+
+fn insert_value(
+    tag: u8,
+    value: &[u8],
+) -> anyhow::Result<postgres_replication::protocol::LogicalReplicationMessage> {
     let mut bytes = vec![b'I'];
     bytes.extend(1_u32.to_be_bytes());
     bytes.push(b'N');
     bytes.extend(1_u16.to_be_bytes());
     bytes.push(tag);
     if matches!(tag, b't' | b'b') {
-        bytes.extend(1_i32.to_be_bytes());
-        bytes.push(b'1');
+        bytes.extend(i32::try_from(value.len())?.to_be_bytes());
+        bytes.extend(value);
     }
     Ok(postgres_replication::protocol::LogicalReplicationMessage::parse(&bytes.into())?)
+}
+
+#[test]
+fn float8_nan_poisoning_prevents_partial_commit() -> anyhow::Result<()> {
+    let mut decoder = with_relation();
+    decoder
+        .relations
+        .get_mut(&1)
+        .ok_or_else(|| anyhow::anyhow!("missing fixture relation"))?
+        .float_columns
+        .push(0);
+    decoder.begin(1)?;
+    decoder.message(&insert_value(b't', b"-0")?, 10)?;
+    let error = decoder
+        .message(&insert_value(b't', b"NaN")?, 10)
+        .err()
+        .ok_or_else(|| anyhow::anyhow!("accepted lossy float8 payload"))?;
+    assert!(error.to_string().contains("requires binary source transport"));
+    assert!(decoder.commit("0/1".into(), "0/2".into()).is_err());
+    Ok(())
 }
 
 fn with_relation() -> Decoder {
@@ -34,6 +61,7 @@ fn with_relation() -> Decoder {
             schema: "source".into(),
             table: "rows".into(),
             columns: vec!["id".into()],
+            float_columns: Vec::new(),
         },
     );
     decoder
