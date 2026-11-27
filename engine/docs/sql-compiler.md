@@ -813,12 +813,18 @@ indexable column equality correlations, optional bounded local predicates,
 column ordering, and a positive literal LIMIT with an optional nonnegative
 literal OFFSET, with OFFSET NULL treated as zero. LIMIT plus OFFSET is capped
 at 1,024 per key. The equality
-keys and ordering columns together must prove a unique occurrence. The first
+keys and ordering columns together must prove a unique occurrence for an
+ordinary cutoff or a positive OFFSET. The first
 OFFSET matches are skipped within each key before the page is selected. An
 empty page contributes no rows to a cross or inner join. A left join yields one
 NULL-extended row per left occurrence, including when the key has matches
 but the offset skips them all.
 Identical visible payloads from different matches retain their multiplicity.
+FETCH FIRST with WITH TIES retains every row that matches the cutoff row on
+the user ORDER BY keys within that correlation key, including NULL peers.
+With offset zero it accepts nonunique orderings. The 1,024-row limit applies
+to the requested prefix. The existing ordered selection budgets also apply
+to any extra peer rows.
 
 The compiler uses partitioned TopK before the ordinary indexed join.
 Predicates in the lateral WHERE run before selection. INNER and LEFT JOIN
@@ -826,7 +832,7 @@ accept ON true or bounded total comparisons over the left row and exposed
 right columns. ON tests only selected rows. Rejected rows do not pull replacements
 into the page. LEFT JOIN null-extends when every selected row fails ON. The outer
 WHERE consumes the joined result. Hidden correlation columns are unavailable to
-SQL consumers. WITH TIES remains excluded.
+SQL consumers.
 The live reports check limits one and two, an offset page, post-cutoff ON,
 and a lookup after an ordinary join to a customer policy table,
 including

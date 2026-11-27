@@ -116,9 +116,8 @@ fn validate_cutoff(inner: &pg::SelectStmt) -> Result<()> {
         !inner.sort_clause.is_empty()
             && bounds.limit.is_some_and(|limit| {
                 limit > 0 && limit.checked_add(bounds.offset).is_some_and(|end| end <= 1024)
-            })
-            && !bounds.with_ties,
-        "lateral cutoff requires ORDER BY, positive LIMIT and LIMIT + OFFSET <= 1024 without WITH TIES"
+            }),
+        "lateral cutoff requires ORDER BY, positive LIMIT and LIMIT + OFFSET <= 1024"
     );
     super::scalar::validate_order_columns(inner)
 }
