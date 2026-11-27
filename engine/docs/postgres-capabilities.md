@@ -79,6 +79,11 @@ score projection using `GREATEST(FLOAT8 '0', LEAST(FLOAT8 '1', score))`.
 The report keeps its raw score and ordering. For this SQL expression a NULL
 score yields the upper bound under PostgreSQL's scalar extrema rules.
 
+Compatibility backlog B15 and D3 qualify an alert audit with a default for
+a missing threshold. `COALESCE(a.threshold, FLOAT8 '0.05')` can supply the
+effective threshold in both the projection and comparison. Float8 COALESCE
+accepts explicitly typed float8 operands and bare NULLs.
+
 ## Relational capabilities
 
 All maintenance and finalization below run locally.

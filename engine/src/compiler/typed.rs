@@ -189,7 +189,12 @@ pub(super) fn bind(
                 .into_iter()
                 .map(|value| control::coerce(value, candidate))
                 .collect::<Result<Vec<_>>>()?;
-            let oid = types::common(&arguments.iter().map(Typed::oid).collect::<Vec<_>>())?;
+            let types = arguments.iter().map(Typed::oid).collect::<Vec<_>>();
+            let oid = if types.contains(&701) && types.iter().all(|oid| matches!(oid, 0 | 701)) {
+                701
+            } else {
+                types::common(&types)?
+            };
             Ok(Typed { oid, value: Value::Coalesce(arguments) })
         }
         NodeEnum::FuncCall(function) => functions::bind(function, resolve, depth),
@@ -337,7 +342,8 @@ pub(super) fn computed(
     }
     ensure!(
         (matches!(typed.oid, 701 | 1009) && typed.as_column().is_some())
-            || (typed.oid == 701 && matches!(typed.value, Value::MinMax { .. }))
+            || (typed.oid == 701
+                && matches!(typed.value, Value::MinMax { .. } | Value::Coalesce(_)))
             || matches!(
                 typed.oid,
                 16 | 17 | 20 | 21 | 23 | 25 | 1043 | 1700 | 2950 | 1082 | 1114 | 1184 | 1186 | 3802
