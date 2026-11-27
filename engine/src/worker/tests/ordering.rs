@@ -446,6 +446,9 @@ fn distinct_on_matches_bound_prefix_and_admission_rules() -> Result<()> {
          JOIN source.auction a ON b.auction=a.id ORDER BY b.auction",
         "SELECT DISTINCT ON (b.auction) b.price FROM source.bid b \
          LEFT JOIN source.auction a ON b.auction=a.id ORDER BY b.auction,b.id,a.id",
+        "SELECT DISTINCT ON (b.auction) b.price FROM source.bid b \
+         LEFT JOIN source.auction a ON b.auction=a.id \
+         JOIN source.bid c ON c.auction=a.id ORDER BY b.auction,b.id,a.id,c.id",
         "SELECT DISTINCT ON (auction) price FROM (SELECT auction,price FROM source.bid) b",
     ] {
         assert!(compile(sql, &native).is_err(), "{sql}");
