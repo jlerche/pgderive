@@ -13,6 +13,7 @@
     21,
     23,
     25,
+    701,
     1009,
     1043,
     1082,
@@ -25,7 +26,6 @@
   ],
   "unsupported_source_type_oids": [
     700,
-    701,
     1007
   ],
   "scalar_functions": [
@@ -1431,11 +1431,6 @@
     {
       "oid": 700,
       "sql_type": "real",
-      "error_contains": "unsupported source column contract"
-    },
-    {
-      "oid": 701,
-      "sql_type": "double precision",
       "error_contains": "unsupported source column contract"
     },
     {

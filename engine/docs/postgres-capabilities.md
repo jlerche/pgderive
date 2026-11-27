@@ -25,6 +25,7 @@ PostgreSQL computation fallback, or placement report.
 | Family | Implemented path and limits |
 | --- | --- |
 | Native scalar source codecs | Boolean, integral, text/varchar, UUID, date, timestamps, full interval and bounded exact numeric; source modifiers and environment captured |
+| Native float8 projection | Direct double precision output through snapshot, CDC, joins and cold restart. Round-trip text preserves finite values, signed zeros and infinities. Source NaN is rejected because text transport loses its binary payload. PostgreSQL float8 comparison, ordering, arithmetic, aggregates and source primary keys remain outside this slice. |
 | Native bytea projection and expressions | Direct column output with exact bytes, NULLs and duplicates through snapshot, CDC, retractions and restart. Snapshot and replication use canonical hex transport. Local encode/decode support constant hex format. Scalar comparison and concatenation operate on native bytea. Ordered selection uses unsigned lexicographic byte order. INNER JOIN on opposite-side bytea columns uses exact-key probes. See `scripts/bytea_projection_harness.py` and `scripts/bytea_ordering_harness.py`. |
 | Native text[] projection | Canonical array text preserves rank, lower bounds, NULL elements and exact send bytes through retractions and restart. Cardinality and single-element subscripting are evaluated locally. See `scripts/text_array_projection_harness.py` and `scripts/text_array_operations_harness.py`. |
 | Native JSONB projection | Direct opaque columns preserve canonical text and exact binary output through snapshot, CDC, retractions and restart. JSONB payloads also survive ordered cutoffs on supported non-JSONB keys. Field and element extraction with -> and ->> runs locally, including filters and groups on extracted text. See `scripts/jsonb_projection_harness.py` and `scripts/jsonb_extraction_harness.py`. |
@@ -49,6 +50,13 @@ bounded parser/context guards. M4 adds computed grouped aggregate arguments and 
 keys. M6 admits computed window inputs/keys and side-local integral outer/existence
 ON expressions within its explicit domain. The current composition matrix extends
 computed DISTINCT and grouping after restricted existence.
+
+The float8 projection contract requires registered publications to keep NaN
+out of float8 columns. Snapshot reads check projected values and registered
+CDC checks all float8 values in published row images before committing a
+source transaction. The native qualification query adapts the Reflex Engine
+scoring input report by binding its report date and naming duplicate output
+labels explicitly. See `queries/application/reflex-exposures.sql`.
 
 ## Relational capabilities
 

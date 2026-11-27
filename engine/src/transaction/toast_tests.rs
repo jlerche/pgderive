@@ -36,6 +36,7 @@ fn decoder() -> Decoder {
             schema: "source".into(),
             table: "rows".into(),
             columns: vec!["id".into(), "text".into(), "other".into()],
+            float_columns: Vec::new(),
         },
     );
     decoder

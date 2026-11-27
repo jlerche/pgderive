@@ -9,6 +9,7 @@ pub enum Value {
     // including proper prefixes, as well as exact equality.
     Bytea(String),
     Jsonb(String),
+    Float8(String),
     TextArray(String),
     Integer(i64),
     Numeric(crate::numeric::Numeric),
@@ -27,6 +28,7 @@ pub fn decode(oid: u32, text: &str) -> Result<Value> {
         17 => Ok(Value::Bytea(text.into())),
         1009 => Ok(Value::TextArray(text.into())),
         3802 => Ok(Value::Jsonb(text.into())),
+        701 => Ok(Value::Float8(text.into())),
         20 | 21 | 23 => Ok(Value::Integer(text.parse()?)),
         1700 => Ok(Value::Numeric(crate::numeric::Numeric::parse(text)?)),
         25 | 1043 | 705 => Ok(Value::Text(text.into())),
@@ -99,6 +101,7 @@ impl Value {
             Self::Text(value)
             | Self::Bytea(value)
             | Self::Jsonb(value)
+            | Self::Float8(value)
             | Self::TextArray(value) => value,
             Self::Timestamp(value) => value.text(oid)?,
             Self::Uuid(bytes) => uuid_text(bytes)?,

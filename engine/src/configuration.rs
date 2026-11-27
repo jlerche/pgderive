@@ -141,7 +141,7 @@ impl Config {
         .with_port(pg.port)
         .with_tls(tls)
         .with_options(
-            "-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601 -c bytea_output=hex",
+            "-c DateStyle=ISO,MDY -c TimeZone=UTC -c IntervalStyle=iso_8601 -c bytea_output=hex -c extra_float_digits=3",
         )
     }
 }
