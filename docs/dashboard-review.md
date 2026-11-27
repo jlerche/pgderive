@@ -67,6 +67,13 @@ This tracks the supplied November 25 review. Work continues on
   paused queries stay paused and failures require Retry. In-use endpoint/role/TLS
   changes remain deliberately blocked.
 
+- Readable organization slugs in creation, settings and dashboard URLs; immutable
+  organization IDs still own API and engine data. General, Members and Invitations
+  settings views use Better Auth's server-side authorization. Admin/member role
+  changes, member removal/leave, 48-hour SMTP invitations, resend/cancel and
+  verified-email accept/decline are implemented. Local Mailpit captures mail.
+  Ownership transfer and organization deletion stay unavailable.
+
 ## Partial
 
 - Operational freshness: real observations expire, but physical WAL distance is
@@ -86,8 +93,8 @@ This tracks the supplied November 25 review. Work continues on
 
 ## Remaining functional slices
 
-1. Readable organization slugs, settings, member/invitation management and API keys.
-2. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
+1. Organization API keys.
+2. Auth error mapping and origin UX, password-reset mail and verification UX beyond invitation onboarding, auth-page
    value proposition and actual terms/privacy destinations.
 3. Result export/change feedback, cached list row counts, and additional
    operational telemetry above.

@@ -253,3 +253,43 @@ fields. Verify decryption before committing the conversion. Old backups, WAL and
 disk pages can still contain pre-cutover plaintext; retire those according to your
 retention policy and rotate previously stored PostgreSQL passwords. No legacy
 schema reader or automatic migration adapter is included in the application.
+
+### Organizations, members and invitations
+
+Dashboard workspaces use `/org/<slug>` URLs. Creation suggests a readable slug
+from the organization name; users can edit it before creating the organization.
+The server enforces unique 3–63 character lowercase slugs with single hyphens.
+Settings can change the organization name and slug; renaming changes workspace
+links but never the immutable organization ID used by APIs, connections, engine
+state or workers. Old ID-based dashboard routes and old slugs are not aliases.
+
+Settings has separate General, Members and Invitations views. Better Auth's
+server-side organization authorization controls all operations: owners/admins
+manage settings, admin/member roles, removals and invitations; members can read
+the member list and continue to work with connections and queries. Non-owners
+can leave. Removal/leave revokes subsequent Envoy-protected API access, including
+for an already signed-in session. Organization membership is checked from the
+auth database for each protected request. Ownership transfer and owner removal
+are unavailable in this slice, and organization deletion is disabled so it
+cannot orphan running queries or durable state.
+
+Invitations are delivered through SMTP and expire after 48 hours. Admins can
+resend or cancel; recipients can accept or decline from the email link or the
+Your invitations page. Acceptance requires a signed-in account with a **verified,
+matching email address**. Email verification is sent from that page and returns
+the recipient to the invitation. Canceled, expired, declined or consumed
+invitations cannot grant membership. Email/password remains the auth scope;
+planned free OIDC SSO is unchanged.
+
+Local Compose captures invitation and verification mail in Mailpit at
+[localhost:8025](http://localhost:8025) (`PGDERIVE_MAIL_PORT` overrides the port).
+SMTP is exposed only inside the Compose network; the inbox is bound to localhost
+and uses disposable tmpfs storage. It never relays mail externally. For a deployed
+auth service, supply `SMTP_HOST`, `SMTP_PORT` (587 by default), `SMTP_USER`,
+`SMTP_PASSWORD` and `MAIL_FROM`. TLS certificate validation is enabled; port 465
+uses implicit TLS, other ports require STARTTLS. `SMTP_ALLOW_INSECURE=true` is
+accepted only when `BETTER_AUTH_URL` is localhost for the local mail capture.
+Failed delivery returns an error rather than claiming an invitation was sent;
+any already-created pending invitation can be resent. Invitation links and SMTP
+credentials are not logged. Password reset and general email-verification UX
+outside invitation onboarding remain separate follow-up work.
