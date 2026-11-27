@@ -44,14 +44,17 @@ class Exposures(SqlFixture):
     def read_rows(self, fields, table):
         return json.loads(self.sql(f"SELECT COALESCE(json_agg(json_build_array({fields})), '[]') FROM {table}"))
 
-    def verify(self):
-        self.verify_sql(expected(self, LABELS))
-        assert binary_difference(self) == '0', 'Reflex exposure send bytes differ'
+    def verify_native(self, labels):
+        self.verify_sql(expected(self, labels))
+        assert binary_difference(self) == '0', 'Reflex report send bytes differ'
         attributes = """SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation)
             ORDER BY attnum) FROM pg_attribute WHERE attrelid='%s'::regclass
             AND attnum>0 AND NOT attisdropped"""
         assert self.sql(attributes % (self.name + '.groups')) == self.sql(
             attributes % (self.name + '.pgderive_native_oracle'))
+
+    def verify(self):
+        self.verify_native(LABELS)
         events = {key: (name, confidence) for key, name, confidence, day in
                   self.read_rows('id,name,confidence::text,start_date::text', self.events)
                   if day is not None and day <= '2024-01-31'}
