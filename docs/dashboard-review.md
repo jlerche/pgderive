@@ -45,7 +45,7 @@ This tracks the supplied November 25 review. Work continues on
 - Connection edit supports renaming in use and automatic validation of a replacement
   URL when unused. Stored credentials never return to the form. Connection deletion
   is blocked until assigned queries (including paused/failed ones) are removed.
-  In-use credential rotation remains a follow-up with TLS/secret management.
+  Password rotation is now supported separately for the same source role.
 
 - Separate connection fields and a paste-URL mode, shared between creation and
   replacement. Field entry defaults to certificate/hostname-verified TLS; URLs
@@ -59,6 +59,13 @@ This tracks the supplied November 25 review. Work continues on
   internal engine schemas hidden. Copyable, safely quoted publication and replica
   identity SQL reflects selected tables and catalog state; DDL is never applied
   automatically. Discovery alone does not qualify engine compatibility.
+
+- Encrypted source credential storage with a deployment-provided private key file,
+  authenticated organization/connection binding, fail-closed reads, and a random
+  persistent local Compose key outside PostgreSQL. Password rotation validates
+  automatically, atomically fences active generations and resumes durable state;
+  paused queries stay paused and failures require Retry. In-use endpoint/role/TLS
+  changes remain deliberately blocked.
 
 ## Partial
 
@@ -79,11 +86,10 @@ This tracks the supplied November 25 review. Work continues on
 
 ## Remaining functional slices
 
-1. Deployment-ready secret storage and safe in-use credential rotation.
-2. Readable organization slugs, settings, member/invitation management and API keys.
-3. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
+1. Readable organization slugs, settings, member/invitation management and API keys.
+2. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
    value proposition and actual terms/privacy destinations.
-4. Result export/change feedback, cached list row counts, and additional
+3. Result export/change feedback, cached list row counts, and additional
    operational telemetry above.
 
 ## Deliberate product decisions

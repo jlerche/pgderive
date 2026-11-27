@@ -61,6 +61,13 @@ services:
   envoy:
     ports: !override
       - "127.0.0.1::8080"
+  credential-key:
+    build: !reset null
+    image: "$coverage_image"
+    volumes:
+      - "$evidence/profiles:/coverage"
+    environment:
+      LLVM_PROFILE_FILE: /coverage/key-%p.profraw
   worker:
     build: !reset null
     image: "$coverage_image"
@@ -117,7 +124,7 @@ chmod 1777 "$evidence/profiles"
 compose=(docker compose -p "pgderive-control-plane-check-$$" -f compose.yaml -f "$evidence/compose.yaml")
 cleanup() {
     "${compose[@]}" logs --no-color > "$evidence/compose.log" || true
-    "${compose[@]}" down > "$evidence/cleanup.log" 2>&1
+    "${compose[@]}" down --volumes > "$evidence/cleanup.log" 2>&1
     cleanup_image
 }
 trap cleanup EXIT
@@ -131,6 +138,8 @@ for ((attempt = 0; attempt < 30; attempt++)); do
     fi
     sleep 1
 done
+export PGDERIVE_TEST_API_CONTAINER=$("${compose[@]}" ps -q api)
+export PGDERIVE_TEST_CONTROL_CONTAINER=$("${compose[@]}" ps -q control-db)
 export PGDERIVE_TEST_SOURCE_CONTAINER=$("${compose[@]}" ps -q source-db)
 export PGDERIVE_TEST_WORKER_CONTAINER=$("${compose[@]}" ps -q worker)
 export PGDERIVE_TEST_TLS_SOURCE_CONTAINER=$("${compose[@]}" ps -q tls-source-db)

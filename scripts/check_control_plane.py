@@ -74,9 +74,108 @@ def check_connections(owner, outsider, path, suffix, owner_headers):
     check_queries(owner, outsider, path, other, owner_headers)
     check_tls(owner, own, path)
     check_sources(owner, outsider, path, other, owner_headers)
+    check_credential_rotation(owner, outsider, path, other, owner_headers)
     eventually(lambda: request(owner, f"{own}/{partial['id']}")["diagnostics"], "metadata recovery")
     request(outsider, own, status=403, headers=owner_headers)
     assert all(row["id"] != saved["id"] for row in request(outsider, other))
+
+
+def control_sql(sql):
+    return subprocess.check_output(["docker","exec","-i",os.environ["PGDERIVE_TEST_CONTROL_CONTAINER"],"psql","-U","pgderive_control","-d","pgderive_control","-At","-v","ON_ERROR_STOP=1"],input=sql.encode()).decode().strip()
+
+
+def check_credential_rotation(owner, outsider, path, other, owner_headers):
+    suffix=uuid.uuid4().hex[:12]
+    role="rotation_"+suffix
+    old="old_"+suffix
+    new="new_"+suffix+"@:/?#% secret"
+    source_sql(f"CREATE ROLE {role} LOGIN REPLICATION PASSWORD '{old}'; GRANT pgderive_fixture TO {role}")
+    dsn=f"postgresql://{role}:{old}@source-db:5432/pgderive_fixture"
+    conn=request(owner,path+"/connections",status=201,body={"name":"Rotation fixture","dsn":dsn})
+    endpoint=f"{path}/connections/{conn['id']}"
+    rotate=endpoint+"/credentials"
+    payload={"password":new,"revision":conn["revision"]}
+    request(browser(),rotate,status=401,body=payload)
+    request(outsider,rotate,status=403,body=payload,headers=owner_headers)
+    request(outsider,f"{other}/{conn['id']}/credentials",status=404,body=payload)
+    request(owner,rotate,status=403,body=payload,headers={"Origin":"https://example.com"})
+    request(owner,rotate,status=400,body={**payload,"password":""})
+    request(owner,rotate,status=400,body={**payload,"password":"x"*1025})
+    request(owner,rotate,status=422,body={**payload,"dsn":dsn})
+    request(owner,rotate,status=409,body={**payload,"revision":0})
+    request(owner,rotate,status=422,body=payload)
+    assert request(owner,endpoint)["revision"]==conn["revision"]
+    query={"connection_id":conn["id"],"name":"Rotation totals","publication":"pgderive_demo","sql":"SELECT product_id,sum(amount) AS total FROM public.orders GROUP BY product_id"}
+    active=request(owner,path+"/queries",status=202,body=query)
+    paused=request(owner,path+"/queries",status=202,body={**query,"name":"Paused rotation totals"})
+    active_path=f"{path}/queries/{active['id']}"
+    paused_path=f"{path}/queries/{paused['id']}"
+    def running(url):
+        value=request(owner,url)
+        assert value["state"]!="failed",value
+        return value if value["state"]=="running" else None
+    before=eventually(lambda:running(active_path),"rotation initial worker")
+    settled=eventually(lambda:running(paused_path),"rotation second worker")
+    request(owner,paused_path+"/actions",status=202,body={"action":"pause","generation":settled["generation"]})
+    eventually(lambda:request(owner,paused_path)["state"]=="paused","rotation paused query")
+    # Do not accept another credential change while an operation is pending.
+    worker=os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
+    subprocess.check_call(["docker","stop",worker],stdout=subprocess.DEVNULL)
+    request(owner,active_path+"/actions",status=202,body={"action":"restart","generation":before["generation"]})
+    request(owner,rotate,status=409,body=payload)
+    subprocess.check_call(["docker","start",worker],stdout=subprocess.DEVNULL)
+    before=eventually(lambda:running(active_path),"rotation after pending operation")
+    request(owner,rotate,status=422,body={**payload,"password":"invalid-rotation-password"})
+    assert request(owner,active_path)["generation"]==before["generation"]
+    assert request(owner,active_path)["state"]=="running"
+    assert request(owner,endpoint)["revision"]==conn["revision"]
+    sample=request(owner,active_path+"/results")
+    frozen=request(owner,paused_path+"/results")
+    frozen_generation=request(owner,paused_path)["generation"]
+    saved_cipher=control_sql(f"SELECT encode(credential,'hex') FROM connections WHERE id={conn['id']}")
+    assert old.encode().hex() not in saved_cipher and len(saved_cipher)>58
+    assert control_sql("SELECT count(*) FROM information_schema.columns WHERE table_name='connections' AND column_name='dsn'")=="0"
+    source_sql(f"ALTER ROLE {role} PASSWORD '{new}'")
+    rotated=request(owner,rotate,body=payload)
+    assert rotated["revision"]==conn["revision"]+1 and rotated["endpoint"]==conn["endpoint"]
+    assert rotated["credentials_updated_at"]!=conn["credentials_updated_at"]
+    assert new not in json.dumps(rotated) and "credential" not in rotated
+    request(owner,rotate,status=409,body=payload)
+    after=eventually(lambda:running(active_path),"password rotation resumes active query")
+    assert after["generation"]==before["generation"]+1
+    assert after["operational"]["slot_name"]==before["operational"]["slot_name"]
+    assert request(owner,active_path+"/results")["end_lsn"]==sample["end_lsn"],"Rotation must resume, not bootstrap"
+    assert request(owner,paused_path)["state"]=="paused" and request(owner,paused_path)["generation"]==frozen_generation
+    assert request(owner,paused_path+"/results")["end_lsn"]==frozen["end_lsn"]
+    product=int(uuid.uuid4().hex[:10],16)
+    source_sql(f"INSERT INTO public.orders VALUES ({product},{product},315)")
+    expected={"product_id":str(product),"total":"315"}
+    eventually(lambda:expected in request(owner,active_path+"/results")["rows"],"CDC with rotated password")
+    request(owner,paused_path+"/actions",status=202,body={"action":"resume","generation":frozen_generation})
+    eventually(lambda:running(paused_path),"paused query resumes with new password")
+    eventually(lambda:expected in request(owner,paused_path+"/results")["rows"],"paused rotation catch-up")
+    subprocess.check_call(["docker","restart",worker],stdout=subprocess.DEVNULL)
+    eventually(lambda:running(active_path),"rotated password survives worker restart")
+    eventually(lambda:running(paused_path),"rotated paused password survives restart")
+    for url in [active_path,paused_path]:
+        current=request(owner,url)
+        request(owner,url+"/actions",status=202,body={"action":"delete","generation":current["generation"]})
+    eventually(lambda:all(q["id"] not in [active["id"],paused["id"]] for q in request(owner,path+"/queries")),"rotation fixture cleanup")
+    # Altering authenticated ciphertext fails closed, without exposing plaintext.
+    fresh_cipher=control_sql(f"SELECT encode(credential,'hex') FROM connections WHERE id={conn['id']}")
+    assert fresh_cipher!=saved_cipher
+    control_sql(f"UPDATE connections SET credential=set_byte(credential,15,get_byte(credential,15)#1) WHERE id={conn['id']}")
+    request(owner,endpoint+"/sources",status=500)
+    api=os.environ["PGDERIVE_TEST_API_CONTAINER"]
+    rejected=subprocess.run(["docker","exec",api,"/usr/local/bin/pgderive-api"],capture_output=True,timeout=15)
+    assert rejected.returncode!=0 and b"credential authentication failed" in rejected.stderr
+    missing=subprocess.run(["docker","exec","-e","PGDERIVE_CREDENTIAL_KEY_FILE=/unavailable-key",api,"/usr/local/bin/pgderive-api"],capture_output=True,timeout=15)
+    assert missing.returncode!=0 and b"cannot open credential key file" in missing.stderr
+    control_sql(f"UPDATE connections SET credential=decode('{fresh_cipher}','hex') WHERE id={conn['id']}")
+    assert request(owner,endpoint+"/sources")["tables"]
+    request(owner,endpoint+"/delete",body={"revision":rotated["revision"]})
+    source_sql(f"DELETE FROM public.orders WHERE id={product}; DROP OWNED BY {role}; DROP ROLE {role}")
+    print("Verified encrypted storage, tamper rejection, scoped password rotation, generation fencing, durable slot/progress preservation, paused-query resume, CDC and worker restart with rotated credentials.")
 
 
 def check_sources(owner, outsider, org_path, other, owner_headers):

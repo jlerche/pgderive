@@ -17,18 +17,28 @@ const SCHEMA: &str = "
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         organization_id text NOT NULL,
         name text NOT NULL,
-        dsn text NOT NULL
+        credential bytea NOT NULL,
+        endpoint jsonb NOT NULL
     );
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'checking';
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics jsonb;
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS checked_at timestamptz;
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics_at timestamptz;
     ALTER TABLE connections ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1 CHECK(revision>0);
+    ALTER TABLE connections ADD COLUMN IF NOT EXISTS credentials_updated_at timestamptz NOT NULL DEFAULT clock_timestamp();
     CREATE INDEX IF NOT EXISTS connections_organization ON connections(organization_id, id);";
 
 pub async fn initialize(dsn: &str) -> anyhow::Result<Client> {
     let client = crate::execution::connect(dsn).await?;
+    let plaintext: bool = client.query_one("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='connections' AND column_name='dsn')", &[]).await?.get(0);
+    anyhow::ensure!(
+        !plaintext,
+        "Plaintext connection schema detected. Stop the API and workers and seal existing credentials before starting this version; see README."
+    );
     client.batch_execute(SCHEMA).await?;
+    for row in client.query("SELECT credential,organization_id AS credential_org,id AS credential_id FROM connections", &[]).await? {
+        crate::credentials::source(&row)?;
+    }
     Ok(client)
 }
 
@@ -49,23 +59,24 @@ pub struct Connection {
     diagnostics: Option<Value>,
     checked_at: Option<String>,
     diagnostics_at: Option<String>,
+    credentials_updated_at: String,
 }
 
 pub const SELECT: &str = "SELECT *, (SELECT count(*) FROM maintained_queries q WHERE q.connection_id=connections.id AND q.organization_id=connections.organization_id) AS query_count,CASE WHEN checked_at IS NULL THEN 'checking' WHEN checked_at<clock_timestamp()-interval '90 seconds' THEN 'stale' ELSE status END AS observed_status,
-    to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text FROM connections WHERE organization_id=$1";
+    to_jsonb(credentials_updated_at)#>>'{}' AS credentials_updated_at_text,to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text FROM connections WHERE organization_id=$1";
 
 pub fn connection(row: &Row) -> Connection {
-    let dsn: String = row.get("dsn");
     Connection {
         id: row.get("id"),
         name: row.get("name"),
         revision: row.get("revision"),
         query_count: row.get("query_count"),
         status: row.get("observed_status"),
-        endpoint: endpoint(&dsn),
+        endpoint: row.get("endpoint"),
         diagnostics: row.get("diagnostics"),
         checked_at: row.get("checked_at_text"),
         diagnostics_at: row.get("diagnostics_at_text"),
+        credentials_updated_at: row.get("credentials_updated_at_text"),
     }
 }
 
@@ -123,11 +134,34 @@ pub async fn create(
             "Cannot connect to PostgreSQL. Check the credentials, hostname, and network access.",
         ));
     }
+    let id: i64 = state
+        .database
+        .query_one(
+            "SELECT nextval(pg_get_serial_sequence('connections','id'))",
+            &[],
+        )
+        .await
+        .map_err(|_| {
+            crate::queries::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not allocate connection.",
+            )
+        })?
+        .get(0);
+    let credential = crate::credentials::vault()
+        .and_then(|vault| vault.seal(&org, id, &input.dsn))
+        .map_err(|_| {
+            crate::queries::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not encrypt credentials.",
+            )
+        })?;
+    let endpoint = endpoint(&input.dsn);
     let row = state
         .database
         .query_one(
-            "INSERT INTO connections (organization_id, name, dsn, status,diagnostics,checked_at,diagnostics_at) VALUES ($1, $2, $3, 'ready',$4,clock_timestamp(),CASE WHEN $4::jsonb IS NOT NULL THEN clock_timestamp() END) RETURNING *,0::bigint AS query_count,status AS observed_status,to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text",
-            &[&org, &name, &input.dsn,&probe.diagnostics],
+            "INSERT INTO connections (organization_id, name, credential, status,diagnostics,checked_at,diagnostics_at,id,endpoint) OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, 'ready',$4,clock_timestamp(),CASE WHEN $4::jsonb IS NOT NULL THEN clock_timestamp() END,$5,$6) RETURNING *,0::bigint AS query_count,status AS observed_status,to_jsonb(credentials_updated_at)#>>'{}' AS credentials_updated_at_text,to_jsonb(checked_at)#>>'{}' AS checked_at_text,to_jsonb(diagnostics_at)#>>'{}' AS diagnostics_at_text",
+            &[&org, &name, &credential,&probe.diagnostics,&id,&endpoint],
         )
         .await
         .map_err(|_| crate::queries::error(StatusCode::INTERNAL_SERVER_ERROR,"Could not save the connection."))?;
@@ -137,12 +171,15 @@ pub async fn create(
 pub async fn monitor(database: std::sync::Arc<Client>) {
     loop {
         if let Ok(rows) = database
-            .query("SELECT id,dsn,revision FROM connections ORDER BY id", &[])
+            .query("SELECT id,credential,revision,organization_id AS credential_org,id AS credential_id FROM connections ORDER BY id", &[])
             .await
         {
             for row in rows {
                 let id: i64 = row.get(0);
-                let dsn: String = row.get(1);
+                let Ok(dsn) = crate::credentials::source(&row) else {
+                    eprintln!("Cannot authenticate encrypted credential for connection {id}");
+                    continue;
+                };
                 let revision: i64 = row.get(2);
                 let probe = connection_diagnostics::probe(&dsn).await;
                 let status = if probe.reachable {

@@ -200,3 +200,56 @@ executes this DDL. Run it in the selected database as the table owner/admin afte
 reviewing locks and WAL implications for existing replication consumers. Existing
 publications are never overwritten. Filtered, column-limited, schema-wide or
 all-table publications are flagged; use a dedicated full-table publication.
+
+### Connection credential storage and password rotation
+
+Saved source URLs are encrypted with AES-256-GCM using `ring`. Each write gets a
+fresh OS-random 96-bit nonce; the authenticated context binds the ciphertext to
+its organization and connection ID. PostgreSQL holds only the encrypted envelope
+and a separate safe endpoint summary. No stored URL or password is returned by
+connection or query APIs, loaded into edit forms, or passed in process arguments.
+API SQL access and worker engine configuration decrypt through the same vault.
+
+`PGDERIVE_CREDENTIAL_KEY_FILE` is required for both API and worker processes. It
+must point to a regular file containing exactly 32 random bytes, readable by the
+service UID and inaccessible to group/other users (0400 or 0600). Missing, invalid
+or incorrect keys fail closed; API startup authenticates all saved credentials.
+The key is loaded once per process, and must be the same across API and workers.
+There is no environment-variable key, compiled-in default or plaintext fallback.
+
+Local Compose initializes a random key in the **non-database** `credential-keys`
+volume, owned by UID 10001 and mounted read-only in API/workers. The root-only
+initialization container never overwrites an existing key. Keep this volume when
+restarting the local stack. PostgreSQL still uses disposable tmpfs storage.
+For deployments, mount a separately managed secret file rather than using the
+local initializer; provision it with your infrastructure secret manager. Back up
+and restore that key separately from encrypted database backups. Losing it loses
+access to saved credentials; replacing the file alone does not re-encrypt data.
+KMS envelope wrapping and online encryption-key rotation are not implemented.
+Terminate HTTPS before sending connection passwords outside localhost.
+
+Edit a connection to rotate its **password for the same PostgreSQL role**. Change
+that password in PostgreSQL first, then save it in Pgderive. Automatic SELECT 1
+preflight must succeed before saving. Under one connection/query locking
+transaction, Pgderive replaces the ciphertext, increments the connection revision
+and requests new generations for active queries. Existing supervisor fencing
+drains old workers and resumes their durable state with the new credentials.
+This preserves results, physical slots and source progress rather than rebuilding.
+Paused queries stay paused and read the new credentials when resumed; failed
+queries remain failed and require Retry. Pending lifecycle/rebuild/delete
+operations must finish first. Invalid passwords or stale revisions preserve both
+saved credentials and desired query state. This endpoint never changes source
+host, port, database, role or TLS policy, and never issues ALTER ROLE itself.
+
+This is a hard schema cutover: runtime processes reject the old plaintext `dsn`
+column. Existing development records must be sealed offline while API/workers
+are stopped, preserving connection IDs and query state, then the plaintext column
+must be removed before restarting. The preview stack was converted without
+resetting its databases. For an operator performing that cutover, `credential`
+is bytea `[0x01, nonce(12), AES-256-GCM ciphertext, tag(16)]`; AAD is the compact
+UTF-8 JSON array `["pgderive/connection/v1", organization_id, connection_id]`.
+Store `endpoint` as the engine's safe endpoint JSON and preserve all other record
+fields. Verify decryption before committing the conversion. Old backups, WAL and
+disk pages can still contain pre-cutover plaintext; retire those according to your
+retention policy and rotate previously stored PostgreSQL passwords. No legacy
+schema reader or automatic migration adapter is included in the application.

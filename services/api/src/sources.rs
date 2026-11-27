@@ -35,7 +35,7 @@ pub async fn get(
     let row = state
         .database
         .query_opt(
-            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2",
+            "SELECT credential,organization_id AS credential_org,id AS credential_id FROM connections WHERE organization_id=$1 AND id=$2",
             &[&org, &id],
         )
         .await
@@ -46,7 +46,12 @@ pub async fn get(
             )
         })?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "Connection not found."))?;
-    let dsn: String = row.get(0);
+    let dsn = crate::credentials::source(&row).map_err(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Stored credentials are unavailable.",
+        )
+    })?;
     match tokio::time::timeout(Duration::from_secs(6), inspect(&dsn, &filter)).await {
         Ok(Ok(value)) => Ok(Json(value)),
         _ => Err(error(

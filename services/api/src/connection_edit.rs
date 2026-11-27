@@ -25,11 +25,11 @@ pub struct Delete {
     revision: i64,
 }
 
-fn authorize(state: &AppState, org: &str, headers: &HeaderMap) -> Result<(), ApiError> {
+pub fn authorize(state: &AppState, org: &str, headers: &HeaderMap) -> Result<(), ApiError> {
     organization_user(org, headers).map_err(|s| error(s, "Organization access denied."))?;
     connections::check_origin(state, headers).map_err(|s| error(s, "Request origin denied."))
 }
-async fn database(state: &AppState) -> Result<Client, ApiError> {
+pub async fn database(state: &AppState) -> Result<Client, ApiError> {
     execution::connect(&state.database_url).await.map_err(|_| {
         error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -37,24 +37,24 @@ async fn database(state: &AppState) -> Result<Client, ApiError> {
         )
     })
 }
-fn failure(_: tokio_postgres::Error) -> ApiError {
+pub fn failure(_: tokio_postgres::Error) -> ApiError {
     error(
         StatusCode::CONFLICT,
         "The connection is busy or changed. Refresh and try again.",
     )
 }
-async fn locked(
+pub async fn locked(
     tx: &tokio_postgres::Transaction<'_>,
     org: &str,
     id: i64,
     revision: i64,
-) -> Result<(), ApiError> {
+) -> Result<tokio_postgres::Row, ApiError> {
     tx.batch_execute("SET LOCAL lock_timeout='2s'")
         .await
         .map_err(failure)?;
     let row = tx
         .query_opt(
-            "SELECT revision FROM connections WHERE organization_id=$1 AND id=$2 FOR UPDATE",
+            "SELECT *,organization_id AS credential_org,id AS credential_id FROM connections WHERE organization_id=$1 AND id=$2 FOR UPDATE",
             &[&org, &id],
         )
         .await
@@ -66,7 +66,7 @@ async fn locked(
             "The connection changed. Refresh and try again.",
         ));
     }
-    Ok(())
+    Ok(row)
 }
 async fn require_unused(
     tx: &tokio_postgres::Transaction<'_>,
@@ -115,7 +115,16 @@ pub async fn update(
                 "Cannot connect with the replacement URL. The existing connection was preserved.",
             ));
         }
-        tx.execute("UPDATE connections SET name=$3,dsn=$4,revision=revision+1,status='ready',checked_at=clock_timestamp(),diagnostics=$5,diagnostics_at=CASE WHEN $5::jsonb IS NULL THEN NULL ELSE clock_timestamp() END WHERE organization_id=$1 AND id=$2",&[&org,&id,&name,&dsn,&probe.diagnostics]).await.map_err(failure)?;
+        let credential = crate::credentials::vault()
+            .and_then(|vault| vault.seal(&org, id, &dsn))
+            .map_err(|_| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not encrypt credentials.",
+                )
+            })?;
+        let endpoint = connections::endpoint(&dsn);
+        tx.execute("UPDATE connections SET name=$3,credential=$4,endpoint=$6,revision=revision+1,status='ready',checked_at=clock_timestamp(),credentials_updated_at=clock_timestamp(),diagnostics=$5,diagnostics_at=CASE WHEN $5::jsonb IS NULL THEN NULL ELSE clock_timestamp() END WHERE organization_id=$1 AND id=$2",&[&org,&id,&name,&credential,&probe.diagnostics,&endpoint]).await.map_err(failure)?;
     } else {
         tx.execute(
             "UPDATE connections SET name=$3,revision=revision+1 WHERE organization_id=$1 AND id=$2",
