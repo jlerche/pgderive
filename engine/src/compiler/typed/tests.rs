@@ -414,11 +414,14 @@ fn text_concatenation_checks_combined_utf8_bytes() -> Result<()> {
 }
 
 #[test]
-fn numeric_extrema_resolve_common_types_and_preserve_equal_representations() -> Result<()> {
+fn scalar_extrema_resolve_common_types_and_preserve_equal_representations() -> Result<()> {
     let row = [("a".into(), Some("7".into())), ("b".into(), None)].into();
     for (sql, oid, expected) in [
         ("GREATEST(NULL, NULL)", 25, None),
         ("LEAST(NULL, NULL::smallint)", 21, None),
+        ("GREATEST(NULL, NULL::float8)", 701, None),
+        ("LEAST(NULL, FLOAT8 '0.45')", 701, Some("0.45")),
+        ("GREATEST(FLOAT8 '-0', FLOAT8 '0')", 701, Some("-0")),
         ("GREATEST(b, NULL::numeric)", 1700, None),
         ("GREATEST(NULL, a::smallint)", 21, Some("7")),
         ("LEAST(a::smallint, 8)", 23, Some("7")),
@@ -446,6 +449,7 @@ fn numeric_extrema_resolve_common_types_and_preserve_equal_representations() -> 
     for sql in [
         "GREATEST('a', 'b')",
         "LEAST(TRUE, 1)",
+        "LEAST(FLOAT8 '1', 1)",
         "LEAST('+NaN', 1.0)",
         "GREATEST(32768, '40000'::smallint)",
         "LEAST(7, 'bad')",

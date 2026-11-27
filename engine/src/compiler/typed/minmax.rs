@@ -1,4 +1,4 @@
-//! Eager numeric GREATEST and LEAST, preserving the first equal representation.
+//! Eager scalar GREATEST and LEAST, preserving the first equal representation.
 use super::{ColumnRef, Name, Typed, Value, types::numeric_common};
 use crate::{
     compiler::{expression::compare_order, value::Value as Native},
@@ -43,12 +43,7 @@ pub(super) fn bind(
     if types.iter().all(|oid| *oid == 0) {
         return Ok(Typed::null_text());
     }
-    ensure!(
-        types.iter().all(|oid| matches!(oid, 0 | 20 | 21 | 23 | 705 | 1700))
-            && types.iter().any(|oid| matches!(oid, 20 | 21 | 23 | 1700)),
-        "GREATEST/LEAST require integral or numeric arguments"
-    );
-    let oid = numeric_common(&types);
+    let oid = common_type(&types)?;
     let arguments = arguments
         .into_iter()
         .map(|input| match input.oid {
@@ -58,6 +53,22 @@ pub(super) fn bind(
         })
         .collect::<Result<_>>()?;
     Ok(Typed { oid, value: Value::MinMax { operation, arguments } })
+}
+
+fn common_type(types: &[u32]) -> Result<u32> {
+    if types.contains(&701) {
+        ensure!(
+            types.iter().all(|oid| matches!(oid, 0 | 701)),
+            "float8 GREATEST/LEAST require explicitly typed float8 operands or NULL"
+        );
+        return Ok(701);
+    }
+    ensure!(
+        types.iter().all(|oid| matches!(oid, 0 | 20 | 21 | 23 | 705 | 1700))
+            && types.iter().any(|oid| matches!(oid, 20 | 21 | 23 | 1700)),
+        "GREATEST/LEAST require integral or numeric arguments"
+    );
+    Ok(numeric_common(types))
 }
 
 pub(super) fn evaluate(
