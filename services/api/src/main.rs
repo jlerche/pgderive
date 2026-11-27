@@ -10,6 +10,7 @@ mod observations;
 mod queries;
 mod query_edit;
 mod results;
+mod sources;
 
 use std::sync::Arc;
 
@@ -105,6 +106,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}/delete",
             post(connection_edit::delete),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/connections/{id}/sources",
+            get(sources::get),
         )
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}/slots",

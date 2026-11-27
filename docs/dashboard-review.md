@@ -54,6 +54,12 @@ This tracks the supplied November 25 review. Work continues on
   result reads and workers; CDC uses the engine's existing verified connector.
   Private CA files are operator-configured, never browser-supplied paths.
 
+- Source-table/column discovery in the connection Sources view and selected
+  publication in New query, with visibility scoped to the connection role and
+  internal engine schemas hidden. Copyable, safely quoted publication and replica
+  identity SQL reflects selected tables and catalog state; DDL is never applied
+  automatically. Discovery alone does not qualify engine compatibility.
+
 ## Partial
 
 - Operational freshness: real observations expire, but physical WAL distance is
@@ -74,11 +80,10 @@ This tracks the supplied November 25 review. Work continues on
 ## Remaining functional slices
 
 1. Deployment-ready secret storage and safe in-use credential rotation.
-2. Publication source-table discovery and context-specific setup SQL guidance.
-3. Readable organization slugs, settings, member/invitation management and API keys.
-4. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
+2. Readable organization slugs, settings, member/invitation management and API keys.
+3. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
    value proposition and actual terms/privacy destinations.
-5. Result export/change feedback, cached list row counts, and additional
+4. Result export/change feedback, cached list row counts, and additional
    operational telemetry above.
 
 ## Deliberate product decisions

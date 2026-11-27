@@ -3,7 +3,7 @@ import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { auth } from "./auth.mjs";
 
 const authHandler = toNodeHandler(auth);
-const organizationCheck = /^\/internal\/check\/api\/v1\/organizations\/([a-zA-Z0-9_-]+)(?:\/(?:connections(?:\/[0-9]+(?:\/(?:publications|slots|delete))?)?|queries(?:\/[0-9]+(?:\/(?:results|output|actions|rebuild))?)?))?$/;
+const organizationCheck = /^\/internal\/check\/api\/v1\/organizations\/([a-zA-Z0-9_-]+)(?:\/(?:connections(?:\/[0-9]+(?:\/(?:publications|slots|delete|sources))?)?|queries(?:\/[0-9]+(?:\/(?:results|output|actions|rebuild))?)?))?$/;
 
 async function checkOrganization(request, response, organizationId) {
   const headers = fromNodeHeaders(request.headers);

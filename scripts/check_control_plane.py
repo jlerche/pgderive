@@ -73,9 +73,58 @@ def check_connections(owner, outsider, path, suffix, owner_headers):
     partial = check_partial_metadata(owner, own)
     check_queries(owner, outsider, path, other, owner_headers)
     check_tls(owner, own, path)
+    check_sources(owner, outsider, path, other, owner_headers)
     eventually(lambda: request(owner, f"{own}/{partial['id']}")["diagnostics"], "metadata recovery")
     request(outsider, own, status=403, headers=owner_headers)
     assert all(row["id"] != saved["id"] for row in request(outsider, other))
+
+
+def check_sources(owner, outsider, org_path, other, owner_headers):
+    fixture="postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture"
+    connection=request(owner,org_path+"/connections",status=201,body={"name":"Discovery fixture","dsn":fixture})
+    endpoint=f"{org_path}/connections/{connection['id']}/sources"
+    request(browser(),endpoint,status=401)
+    request(outsider,endpoint,status=403,headers=owner_headers)
+    request(outsider,f"{other}/{connection['id']}/sources",status=404)
+    request(owner,endpoint+"?q="+"x"*257,status=400)
+    catalog=request(owner,endpoint)
+    assert catalog["database"] == "pgderive_fixture" and catalog["observed_at"]
+    assert all(not t["schema"].startswith("pgderive_query_") for t in catalog["tables"]), "Engine-owned metadata must not be enumerated across tenants"
+    assert "local_fixture" not in json.dumps(catalog) and "dsn" not in catalog,catalog
+    orders=next(t for t in catalog["tables"] if t["schema"]=="public" and t["name"]=="orders")
+    assert orders["replica_identity"] == "f" and orders["column_count"]==3,orders
+    assert [c["name"] for c in orders["columns"]]==["id","product_id","amount"],orders
+    assert "pgderive_demo" in [p["name"] for p in orders["publications"]]
+    scope=request(owner,endpoint+"?publication=pgderive_demo")
+    assert all(any(p["name"]=="pgderive_demo" for p in t["publications"]) for t in scope["tables"])
+    schema="discovery_"+uuid.uuid4().hex[:12]
+    # The semicolon and quote are part of a real table identifier, not SQL text.
+    source_sql(f'CREATE SCHEMA {schema}; CREATE TABLE {schema}."odd""; DROP TABLE public.orders; --"(id bigint, amount numeric); CREATE TABLE {schema}.private_table(id bigint); CREATE UNLOGGED TABLE {schema}.scratch(id bigint); GRANT USAGE ON SCHEMA {schema} TO pgderive_fixture; GRANT SELECT ON {schema}."odd""; DROP TABLE public.orders; --",{schema}.scratch TO pgderive_fixture')
+    discovered=request(owner,endpoint+"?q="+schema)
+    assert {t["name"] for t in discovered["tables"]} == {'odd"; DROP TABLE public.orders; --',"scratch"},discovered
+    selected=[t for t in discovered["tables"] if t["name"].startswith("odd")]
+    assert selected[0]["replica_identity"] == "d",selected
+    publication=schema+"_source"
+    # Execute the exact production UI generator output through PostgreSQL.
+    node="import {publicationSetup} from './apps/dashboard/src/publication-setup.js'; let input=''; for await(const chunk of process.stdin) input+=chunk; const p=JSON.parse(input); process.stdout.write(JSON.stringify(publicationSetup(p.name,p.tables,p.existing)));"
+    plan=json.loads(subprocess.check_output(["node","--input-type=module","-e",node],input=json.dumps({"name":publication,"tables":selected,"existing":[p["name"] for p in discovered["publications"]]}),text=True))
+    assert plan.get("sql"),plan
+    source_sql(plan["sql"])
+    refreshed=request(owner,endpoint+"?publication="+publication)
+    assert len(refreshed["tables"])==1 and refreshed["tables"][0]["replica_identity"]=="f",refreshed
+    settings=next(p for p in refreshed["publications"] if p["name"]==publication)
+    assert all(settings[k] for k in ["insert","update","delete","truncate"]),settings
+    assert not settings["all_tables"] and not settings["schema_scope"] and not settings["filtered_tables"],settings
+    source_sql(f'CREATE PUBLICATION {schema}_filtered FOR TABLE {schema}."odd""; DROP TABLE public.orders; --" WHERE (id > 0)')
+    filtered=request(owner,endpoint+"?publication="+schema+"_filtered")
+    assert next(p for p in filtered["publications"] if p["name"]==schema+"_filtered")["filtered_tables"]
+    assert any(p["row_filter"] for p in filtered["tables"][0]["publications"]),filtered
+    # Generated DDL must never have interpreted the identifier as a DROP command.
+    source_sql("DO $$ BEGIN IF (SELECT count(*) FROM public.orders)<>1 THEN RAISE EXCEPTION 'source fixture changed'; END IF; END $$")
+    source_sql(f"DROP PUBLICATION {publication},{schema}_filtered; DROP SCHEMA {schema} CASCADE")
+    assert request(owner,endpoint+"?q="+schema)["tables"]==[]
+    request(owner,f"{org_path}/connections/{connection['id']}/delete",body={"revision":connection["revision"]})
+    print("Verified scoped source discovery, source permissions, hidden engine schemas, publication filtering, and execution of production-generated quoted setup SQL.")
 
 
 def check_tls(owner, connections, org_path):
@@ -106,6 +155,7 @@ def check_tls(owner, connections, org_path):
     assert holder.returncode == 0, "catalog lock cleanup failed"
     publications=request(owner,f"{connections}/{connection['id']}/publications")
     assert "pgderive_demo" in publications,publications
+    assert request(owner,f"{connections}/{connection['id']}/sources?publication=pgderive_demo")["tables"], "TLS source discovery"
     query=request(owner,org_path+"/queries",status=202,body={"name":"TLS totals","connection_id":connection["id"],"publication":"pgderive_demo","sql":"SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id"})
     detail=f"{org_path}/queries/{query['id']}"
     eventually(lambda: request(owner,detail)["state"] == "running", "TLS SQL/bootstrap/replication")

@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { SourceTables } from "./source-tables.jsx";
 import { QueryActions } from "./query-actions.jsx";
 import { OperationalOverview, timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
@@ -71,16 +72,22 @@ function QueryForm({ connections, loadError }) {
 }
 
 function Publication({ path }) {
+  const { base } = useOutletContext();
+  const [selected, setSelected] = useState("");
   const { items, error } = useResource(path);
-  return <label>Source publication
-    <select name="publication" required>
+  const publication = selected || items?.[0] || "";
+  return <div className="publication-picker"><label>Source publication
+    <select name="publication" value={publication} onChange={(event) => setSelected(event.target.value)} required>
       {!items?.length && <option value="">{error ? "Could not load publications" : items ? "No publications available" : "Loading…"}</option>}
       {items?.map((name) => <option key={name} value={name}>{name}</option>)}
     </select>
     <span className="muted">Choose the PostgreSQL publication containing this query’s source tables.</span>
     {error && <span role="alert">Check that the connection can reach PostgreSQL.</span>}
     {items?.length === 0 && <span role="alert">Set up a publication with REPLICA IDENTITY FULL on its tables before creating a query.</span>}
-  </label>;
+  </label>
+    <Link to={base + "/connections/" + path.split("/").at(-2) + "?view=sources"}>Source tables and publication setup →</Link>
+    {publication && <details><summary>View tables and columns in this publication</summary><SourceTables key={publication} path={path.replace(/publications$/, "sources") + "?publication=" + encodeURIComponent(publication)} setupLink={base + "/connections/" + path.split("/").at(-2) + "?view=sources"} /></details>}
+  </div>;
 }
 
 export function QueryDetail() {

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { SourceTables } from "./source-tables.jsx";
 import { ConnectionInput } from "./connection-input.jsx";
 import { ConnectionOverview, ConnectionSlots } from "./connection-details.jsx";
 import { timestamp } from "./operational.jsx";
@@ -71,7 +72,7 @@ export function ConnectionDetail() {
   const { organizationId, base } = useOutletContext();
   const { connectionId } = useParams();
   const [search] = useSearchParams();
-  const view = ["overview","queries","replication"].includes(search.get("view")) ? search.get("view") : "overview";
+  const view = ["overview","queries","sources","replication"].includes(search.get("view")) ? search.get("view") : "overview";
   const path = `/api/v1/organizations/${organizationId}/connections/${connectionId}`;
   const { value: connection, error } = useLiveResource(path);
   useDetailName(connection?.name);
@@ -81,9 +82,10 @@ export function ConnectionDetail() {
     {connection && <>
       <div className="page-heading"><h1>{connection.name}</h1><div className="query-header-actions"><StatusBadge state={connection.status} /><Link className="button secondary" to={base + "/connections/" + connection.id + "/edit"}>Edit</Link><Link className="button secondary" to={base + "/connections/" + connection.id + "/delete"}>Delete</Link></div></div>
       <p className="field-help">SQL connectivity last checked {timestamp(connection.checked_at)}. Status is refreshed automatically.</p>
-      <nav className="detail-tabs" aria-label="Connection sections">{["overview","queries","replication"].map((item) => <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "overview" ? "Overview" : item === "queries" ? "Queries" : "Replication"}</Link>)}</nav>
+      <nav className="detail-tabs" aria-label="Connection sections">{["overview","queries","sources","replication"].map((item) => <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "overview" ? "Overview" : item === "queries" ? "Queries" : item === "sources" ? "Sources" : "Replication"}</Link>)}</nav>
       {view === "overview" && <ConnectionOverview connection={connection} />}
       {view === "queries" && <Queries connectionId={connection.id} />}
+      {view === "sources" && <SourceTables key={path} path={path + "/sources"} setup />}
       {view === "replication" && <ConnectionSlots key={path} path={path} base={base} />}
     </>}
   </>;

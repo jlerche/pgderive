@@ -202,3 +202,12 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .connection-input { display: grid; gap: 1.2rem; }
 .input-mode { display: flex; gap: .5rem; }
 .input-mode [aria-pressed="true"] { border-color: var(--accent); background: var(--surface-selected); }
+
+.source-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.source-tables { margin: 1.2rem 0; }
+.source-tables input[type="checkbox"] { width: auto; }
+.source-columns { padding-left: 1.2rem; font-size: .8rem; }
+.publication-setup { margin-top: 2rem; max-width: 900px; }
+.setup-sql .sql-panel { white-space: pre-wrap; overflow-wrap: anywhere; }
+.setup-sql [role="status"] { margin-left: .75rem; }
+.publication-picker { display: grid; gap: .75rem; }
