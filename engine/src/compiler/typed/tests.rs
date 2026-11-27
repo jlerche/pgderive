@@ -622,6 +622,22 @@ fn boolean_common_results_and_all_unknown_controls() -> Result<()> {
 }
 
 #[test]
+fn float8_coalesce_preserves_selected_representation_and_type() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        ("COALESCE(NULL, FLOAT8 '0.05')", Some("0.05")),
+        ("COALESCE(FLOAT8 '-0', FLOAT8 '0.05')", Some("-0")),
+        ("COALESCE(NULL::float8, NULL)", None),
+    ] {
+        let value = expression(sql)?;
+        assert_eq!(value.oid(), 701, "{sql}");
+        assert_eq!(value.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    assert!(expression("COALESCE(NULL::float8, 1)").is_err());
+    Ok(())
+}
+
+#[test]
 fn uuid_common_results_use_native_input_and_typed_nulls() -> Result<()> {
     const RAW: &str = "{A0EE-BC99-9C0B-4EF8-BB6D-6BB9-BD38-0A11}";
     const UUID: &str = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
