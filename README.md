@@ -86,12 +86,27 @@ cannot establish health. Browser observations keep aging even when polling stops
 WAL distances include unrelated and engine writes and are not query time lag.
 Source commit wall-clock times and transaction/change rates are not collected.
 
-The output-count endpoint performs an exact `count(*)` against the owned result
-table with a three-second statement limit. The count and returned source end LSN
-share one repeatable-read snapshot. Overview refreshes it every 30 seconds once
-running; an unavailable count is never presented as zero. Results and SQL have
-separate linkable views. Result samples also include their snapshot timestamp and
-source position.
+Exact row counts are collected in the API background and cached in the control
+PostgreSQL database. Each bounded source read uses a three-second statement
+limit (one-second lock limit, five-second overall budget), reading count and
+source end LSN in one repeatable-read snapshot. The collector waits 30 seconds
+after a sequential pass; large fleets can take longer. A transaction-scoped
+advisory lock serializes collectors across API replicas. The query list, embedded
+connection query list and output-count endpoint only read cached metadata; polling
+or opening additional dashboards never triggers a source count.
+
+Counts include measurement time and source position. They become stale after
+90 seconds, including local aging if browser polling stops. Collection failure
+preserves the prior value and snapshot metadata with an explicit Unavailable / last
+known label; never-measured counts stay empty rather than appearing as zero.
+Zero remains a valid measured count. Publication is fenced by query generation
+and source-credential revision; lifecycle changes discard old-generation counts.
+Paused and failed queries with published results can still be measured; pending
+rebuild/deletion operations are not sampled. This is an observation of committed
+results, not the current source cardinality or a source freshness guarantee.
+
+Results and SQL have separate linkable views. Result samples include their
+snapshot timestamp and source position.
 
 It never reruns the customer's SELECT for previews. Results refresh automatically;
 numeric values are transmitted as text to preserve PostgreSQL precision.

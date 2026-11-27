@@ -22,6 +22,7 @@ pub const SCHEMA: &str = "
         created_at timestamptz NOT NULL DEFAULT now()
     );
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operational jsonb;
+    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS output_count jsonb;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS observed_at timestamptz;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS created_by text;
     ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS desired_state text NOT NULL DEFAULT 'running' CHECK(desired_state IN ('running','paused'));
@@ -58,6 +59,7 @@ pub struct Query {
     created_by: Option<String>,
     destination_table: String,
     operational: Option<serde_json::Value>,
+    output_count: serde_json::Value,
     observation_age_seconds: Option<f64>,
 }
 
@@ -72,6 +74,7 @@ fn query(row: &Row) -> Query {
         created_by: row.get("created_by"),
         destination_table: format!("{}.results", crate::execution::catalog(row.get("id"))),
         operational: row.get("operational"),
+        output_count: crate::output_counts::summary(row),
         observation_age_seconds: row.get("observation_age_seconds"),
         connection_name: row.get("connection_name"),
         connection_endpoint: row.get("connection_endpoint"),
@@ -86,10 +89,14 @@ fn query(row: &Row) -> Query {
         error: row.get("error"),
     }
 }
-const SELECT: &str = "SELECT *, (to_jsonb(created_at)#>>'{}') AS created_at_text,
+const SELECT: &str = "SELECT *, {COUNT_AGE}, (to_jsonb(created_at)#>>'{}') AS created_at_text,
     EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_endpoint, CASE WHEN state IN ('running','provisioning') AND
     COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
     FROM maintained_queries WHERE organization_id=$1";
+
+fn select() -> String {
+    SELECT.replace("{COUNT_AGE}", crate::output_counts::AGE)
+}
 
 pub async fn list(
     State(state): State<AppState>,
@@ -99,7 +106,7 @@ pub async fn list(
     organization_user(&org, &headers)?;
     let rows = state
         .database
-        .query(&format!("{SELECT} ORDER BY id"), &[&org])
+        .query(&format!("{} ORDER BY id", select()), &[&org])
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(rows.iter().map(query).collect()))
@@ -113,7 +120,7 @@ pub async fn detail(
     organization_user(&org, &headers)?;
     let row = state
         .database
-        .query_opt(&format!("{SELECT} AND id=$2"), &[&org, &id])
+        .query_opt(&format!("{} AND id=$2", select()), &[&org, &id])
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
@@ -204,7 +211,7 @@ pub async fn create(
             ));
         }
     }
-    let row = transaction.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_endpoint",
+    let row = transaction.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, NULL::double precision AS count_age_seconds, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_endpoint",
         &[&org,&input.connection_id,&name,&input.sql,&input.publication,&user]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not create query."))?;
     transaction.commit().await.map_err(|_| {

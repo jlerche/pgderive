@@ -31,7 +31,11 @@ pub async fn output(
     Path((org, id)): Path<(String, i64)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    respond(&state, &org, id, &headers, View::Count).await
+    organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
+    let row = state.database.query_opt(&format!("SELECT output_count,generation,{} FROM maintained_queries WHERE organization_id=$1 AND id=$2", crate::output_counts::AGE), &[&org,&id]).await
+        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not load output count."))?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND,"Query not found."))?;
+    Ok(Json(crate::output_counts::summary(&row)))
 }
 
 async fn respond(
@@ -63,6 +67,10 @@ async fn respond(
             "This result snapshot is temporarily unavailable. The last committed result remains in PostgreSQL.",
         )),
     }
+}
+
+pub async fn count_snapshot(dsn: &str, id: i64) -> anyhow::Result<Value> {
+    tokio::time::timeout(Duration::from_secs(5), read(dsn, id, View::Count)).await?
 }
 
 async fn read(dsn: &str, id: i64, view: View) -> anyhow::Result<Value> {

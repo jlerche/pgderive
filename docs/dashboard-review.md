@@ -98,8 +98,10 @@ This tracks the supplied November 25 review. Work continues on
   remain to be built. Retry does not make incompatible engine state compatible.
 - Results: bounded sample copy/JSON/CSV export and full-tuple multiset change
   feedback are implemented. Sample changes do not claim source operations or row
-  identity. Exact row counts remain on query details rather than performing a
-  count per list row. Proven key markers remain; bag semantics mean keys cannot
+  identity. Cached exact row counts now appear on query and connection-scoped
+  lists, with measurement time, stale/unavailable labels and local aging.
+  Background collection also supplies query details; list reads never count
+  source tables. Proven key markers remain; bag semantics mean keys cannot
   be inferred merely from a displayed column name.
 - Navigation/polish: breadcrumbs/titles/tokens are present. Favicon, skeletons,
   avatar/account menu, mobile hamburger navigation and consistent neutral link
@@ -114,12 +116,11 @@ This tracks the supplied November 25 review. Work continues on
 ## Work remaining to close the review
 
 The two broad functional groups above overlap with the partial areas. Budget
-roughly **4–5 more focused slices** after result sample tools, depending on how the engine
+roughly **3–4 more focused slices** after cached list counts, depending on how the engine
 telemetry work divides:
 
 - Auth-page copy and real terms/privacy destinations (business/legal content).
 - Supported key/identity markers when backed by proven engine metadata.
-- Cached list row counts without expensive count queries on every refresh.
 - Structured query failure categories, SQL locations and support-contract links.
 - Source commit-time/throughput telemetry and useful history/sparklines.
 - Navigation/loading/account/mobile polish still listed above.

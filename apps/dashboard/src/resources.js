@@ -52,3 +52,12 @@ export function useDetailName(name) {
     return () => setDetail((current) => current?.pathname === pathname ? null : current);
   }, [name, pathname, setDetail]);
 }
+
+export function useObservationClock() {
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(performance.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}

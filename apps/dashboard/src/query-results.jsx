@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useLiveResource, useMounted } from "./resources.js";
+import { useLiveResource, useMounted, useObservationClock } from "./resources.js";
 import { timestamp } from "./operational.jsx";
 import { isNumeric, resultValue } from "./result-values.js";
 import { sampleChanges, sampleCsv, sampleJson } from "./result-snapshots.js";
@@ -46,11 +46,7 @@ function SampleTools({ result, filename, stale }) {
 
 export function QueryResults({ path, queryId }) {
   const { value: result, error, requestedAt } = useLiveResource(path);
-  const [now, setNow] = useState(() => performance.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(performance.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useObservationClock();
   const stale = Boolean(error) || (result?.ready && (!Number.isFinite(requestedAt) || now - requestedAt >= 10000));
   const [comparison, setComparison] = useState({ result: null, changes: sampleChanges(null, null) });
   useEffect(() => {
