@@ -34,7 +34,12 @@ pub(super) fn parse(select: &pg::SelectStmt) -> Result<Option<Parsed>> {
     let visible = select.target_list.len();
     let targets = partition::parse_targets(select)?;
     let mut plain = select.clone();
-    let keys = if distinct_on { distinct_keys(select, &targets, &mut plain)? } else { Vec::new() };
+    let single_table = matches!(select.from_clause.as_slice(), [source] if matches!(source.node, Some(NodeEnum::RangeVar(_))));
+    let keys = if distinct_on {
+        distinct_keys(select, &targets, &mut plain, single_table)?
+    } else {
+        Vec::new()
+    };
     let order = select
         .sort_clause
         .iter()
@@ -42,8 +47,13 @@ pub(super) fn parse(select: &pg::SelectStmt) -> Result<Option<Parsed>> {
             let (expression, descending, nulls_first) = partition::sort_expression(value)?;
             let (unwrapped, collation) = sort_collation(expression)?;
             let expression = if distinct_on { expression } else { unwrapped };
-            let index =
-                include_target(expression, &targets, &mut plain, collation.is_some(), distinct_on)?;
+            let index = include_target(
+                expression,
+                &targets,
+                &mut plain,
+                collation.is_some(),
+                distinct_on && single_table,
+            )?;
             Ok(Order { index, descending, nulls_first, collation })
         })
         .collect::<Result<_>>()?;
@@ -54,8 +64,8 @@ pub(super) fn parse(select: &pg::SelectStmt) -> Result<Option<Parsed>> {
     let inner = query_visible(&plain, visible)?;
     if distinct_on {
         ensure!(
-            matches!(&inner, super::Parsed::Partition(value) if matches!(value.source, partition::Source::Native(_)) && value.expansion.is_none()),
-            "DISTINCT ON requires one publication table"
+            matches!(&inner, super::Parsed::Partition(value) if matches!(value.source, partition::Source::Native(_) | partition::Source::Join(_)) && value.expansion.is_none()),
+            "DISTINCT ON requires a native publication input"
         );
     }
     Ok(Some(Parsed {
@@ -74,13 +84,14 @@ fn distinct_keys(
     select: &pg::SelectStmt,
     targets: &[partition::Target],
     plain: &mut pg::SelectStmt,
+    single_table: bool,
 ) -> Result<Vec<usize>> {
     ensure!(
-        matches!(select.from_clause.as_slice(), [source] if matches!(source.node, Some(NodeEnum::RangeVar(_))))
+        (single_table || two_table_inner_join(select))
             && select.group_clause.is_empty()
             && select.having_clause.is_none()
             && select.window_clause.is_empty(),
-        "DISTINCT ON requires one publication table without grouping or windows"
+        "DISTINCT ON requires a publication table or two-table INNER JOIN without grouping or windows"
     );
     for value in &select.target_list {
         column(super::target(value)?).context("DISTINCT ON payload requires plain columns")?;
@@ -92,9 +103,19 @@ fn distinct_keys(
         .iter()
         .map(|value| {
             let (_, collation) = sort_collation(value)?;
-            include_target(value, targets, plain, collation.is_some(), true)
+            include_target(value, targets, plain, collation.is_some(), single_table)
         })
         .collect()
+}
+
+fn two_table_inner_join(select: &pg::SelectStmt) -> bool {
+    let [Node { node: Some(NodeEnum::JoinExpr(join)) }] = select.from_clause.as_slice() else {
+        return false;
+    };
+    join.jointype == i32::from(pg::JoinType::JoinInner)
+        && [join.larg.as_deref(), join.rarg.as_deref()].into_iter().all(|input| {
+            matches!(input.and_then(|value| value.node.as_ref()), Some(NodeEnum::RangeVar(_)))
+        })
 }
 
 fn include_target(

@@ -117,7 +117,7 @@ ADMIN = (
 )
 EXTRA = (
     'query-toast', 'query-ordered-state', 'query-expression', 'query-expression-calendar',
-    'correlated-top-one', 'correlated-grouped-scalar', 'lateral-top-one', 'reflex-exposures', 'reflex-ranking', 'reflex-alert-threshold',
+    'correlated-top-one', 'correlated-grouped-scalar', 'lateral-top-one', 'reflex-exposures', 'reflex-ranking', 'reflex-alert-threshold', 'reflex-company-winners',
     'query-native-join', 'query-topk', 'query-membership', 'query-storage-soak',
     'native-cross', 'nexmark-q6',
 )
@@ -149,7 +149,7 @@ OPERATION_SHARDS = {'query-rebuild-fault': 12, 'query-removal': 11,
                     'query-binding': 18, 'keyed-sink': 6}
 COMPOSITION_SHARDS = 80
 ERROR_ORDER_SHARDS = 8
-FULL_RESULT_COUNT = 962
+FULL_RESULT_COUNT = 963
 
 
 def suites():

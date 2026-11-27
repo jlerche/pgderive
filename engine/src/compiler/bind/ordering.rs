@@ -85,7 +85,7 @@ pub(super) fn apply(
         .filter(|column| seen.insert(column.name.clone()))
         .collect::<Vec<_>>();
     if !parsed.distinct_on.is_empty() {
-        distinct_on(ir, &parsed.distinct_on, &order, &identity)?;
+        distinct_on(ir, &parsed.distinct_on, &order, &identity, &facts)?;
     }
     ir.output.columns.truncate(parsed.visible);
     let keys = selection_keys(ir, parsed, &order, &facts)?;
@@ -151,7 +151,12 @@ fn distinct_on(
     indices: &[usize],
     order: &[Order],
     identity: &[crate::compiler::ColumnRef],
+    facts: &crate::compiler::properties::Properties,
 ) -> Result<()> {
+    if ir.sources.len() > 1 {
+        let names = order.iter().map(|value| value.column.name.clone()).collect::<Vec<_>>();
+        ensure!(facts.proves_key(&names), "joined DISTINCT ON requires a unique ORDER BY");
+    }
     let mut names = std::collections::BTreeSet::new();
     let mut keys = Vec::new();
     for index in indices {
