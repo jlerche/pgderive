@@ -7,6 +7,7 @@ import subprocess
 import time
 import urllib.request
 import uuid
+from datetime import datetime
 from control_plane_http import browser, request, register, eventually
 from check_organizations import check_organizations
 from check_api_keys import check_api_keys
@@ -456,19 +457,31 @@ def check_queries(owner, outsider, path, other, owner_headers):
     check_slots(owner, outsider, path, other, connection, query, saved, observed, owner_headers)
     initial_lsn = observed["end_lsn"]
     assert observed["commit_lsn"] is None, "Bootstrap boundary must not be labeled a source commit"
+    assert observed["source_commit_at"] is None, observed
     sample = request(owner, results)
     assert sample["ready"] and not sample["has_more"], sample
     assert {"product_id": "1", "total": "100"} in sample["rows"], sample
     assert [c["name"] for c in sample["columns"]] == ["product_id", "total"]
     # Mutate only newly allocated fixture rows, preserving any preview data.
     product = int(uuid.uuid4().hex[:10], 16)
+    before_insert = datetime.fromisoformat(source_sql("SELECT clock_timestamp()").strip())
     source_sql(f"INSERT INTO public.orders VALUES ({product},{product},9007199254740993)")
+    after_insert = datetime.fromisoformat(source_sql("SELECT clock_timestamp()").strip())
     def total(expected):
         return {"product_id": str(product), "total": str(expected)} in request(owner, results)["rows"]
     eventually(lambda: total(9007199254740993), "incremental insert and exact bigint display")
     eventually(lambda: (request(owner, detail)["operational"] or {}).get("end_lsn") != initial_lsn, "durable LSN advancement")
     eventually(lambda: request(owner, output)["row_count"] == "2", "cached count after publication")
-    eventually(lambda: (request(owner, detail)["operational"] or {}).get("commit_lsn"), "published source commit LSN")
+    published_at = eventually(
+        lambda: (request(owner, detail)["operational"] or {}).get("source_commit_at"),
+        "published source commit timestamp",
+    )
+    durable_commit = source_sql(
+        f"SELECT source_commit_at,commit_lsn FROM pgderive_query_{saved['id']}.pgderive_progress"
+    ).strip().split("|")
+    assert before_insert <= datetime.fromisoformat(published_at) <= after_insert, published_at
+    assert datetime.fromisoformat(published_at) == datetime.fromisoformat(durable_commit[0]), durable_commit
+    assert request(owner, detail)["operational"]["commit_lsn"] == durable_commit[1], durable_commit
     assert request(owner, results)["measured_at"]
     source_sql(f"UPDATE public.orders SET amount=220 WHERE id={product}")
     eventually(lambda: total(220), "incremental update")
@@ -641,8 +654,16 @@ def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers
     request(owner,endpoint,status=409,body={"action":"resume","generation":paused["generation"]})
     eventually(lambda: request(owner,detail)["state"] == "running", "resume from durable progress")
     eventually(lambda: {"product_id":str(product),"total":"230"} in request(owner,results)["rows"], "catch up paused source update")
-    current = request(owner,detail)
     sample = request(owner,results)
+
+    def published_sample():
+        current = request(owner, detail)
+        progress = current["operational"] or {}
+        if progress.get("end_lsn") == sample["end_lsn"] and progress.get("source_commit_at"):
+            return current
+        return None
+
+    current = eventually(published_sample, "published commit observation for the caught-up sample")
     slot = current["operational"]["slot_name"]
     restart = {"action":"restart","generation":current["generation"]}
     request(outsider,f"{foreign}/{saved['id']}/actions",status=404,body=restart)
@@ -652,6 +673,7 @@ def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers
     eventually(lambda: request(owner,detail)["state"] == "running", "explicit worker restart")
     restarted = request(owner,detail)
     assert restarted["operational"]["slot_name"] == slot, "Restart must preserve the physical slot"
+    assert restarted["operational"]["source_commit_at"] == current["operational"]["source_commit_at"], restarted
     assert request(owner,results)["rows"] == sample["rows"], "Restart preserves committed output"
     assert request(owner,results)["end_lsn"] == sample["end_lsn"], "Idle restart must not bootstrap another snapshot"
 

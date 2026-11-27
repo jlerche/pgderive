@@ -574,7 +574,15 @@ async fn publish(
         .publish_epoch(
             &mut open.session.client,
             open.query.plan(),
-            (time, &progress, &deltas, epoch.transactions()),
+            (
+                time,
+                &progress,
+                &deltas,
+                crate::catalog::epoch::SourceEpoch {
+                    transactions: epoch.transactions(),
+                    commit_time_micros: transaction.commit_time_micros,
+                },
+            ),
             measured,
         )
         .await?;

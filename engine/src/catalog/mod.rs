@@ -91,7 +91,15 @@ impl Catalog {
                 fence bigint NOT NULL CHECK(fence>0), commit_lsn pg_lsn NOT NULL,
                 end_lsn pg_lsn NOT NULL CHECK(end_lsn>=commit_lsn),
                 xid bigint CHECK(xid>=0 AND xid<=4294967295),
-                checkpoint_lsn pg_lsn NOT NULL,published_time bigint NOT NULL);
+                checkpoint_lsn pg_lsn NOT NULL,published_time bigint NOT NULL,
+                source_commit_at timestamptz);
+             DO $catalog$ BEGIN
+                IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
+                    WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass
+                    AND attname='source_commit_at' AND NOT attisdropped) THEN
+                    ALTER TABLE {0}.pgderive_progress ADD COLUMN source_commit_at timestamptz;
+                END IF;
+             END $catalog$;
              CREATE TABLE IF NOT EXISTS {0}.pgderive_sink_ownership (
                 sink_table text PRIMARY KEY,query_id text NOT NULL UNIQUE
                 REFERENCES {0}.pgderive_queries(query_id) ON DELETE CASCADE,

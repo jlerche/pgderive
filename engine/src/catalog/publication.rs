@@ -209,7 +209,7 @@ impl Writer {
         let locked = self.lock_boundary(&tx, &program.guard).await?;
         self.boundary.binding.source.lock_and_verify_layout(&tx).await?;
         let epoch = write::stage(&locked, checkpoint).await?;
-        let affected = tx.execute(&format!("UPDATE {}.pgderive_progress SET commit_lsn=$3::text::pg_lsn,end_lsn=$4::text::pg_lsn,checkpoint_lsn=$4::text::pg_lsn,published_time=$7,xid=$5 WHERE query_id=$1 AND fence=$2 AND end_lsn=$6::text::pg_lsn", self.catalog.schema),
+        let affected = tx.execute(&format!("UPDATE {}.pgderive_progress SET commit_lsn=$3::text::pg_lsn,end_lsn=$4::text::pg_lsn,checkpoint_lsn=$4::text::pg_lsn,published_time=$7,xid=$5,source_commit_at=NULL WHERE query_id=$1 AND fence=$2 AND end_lsn=$6::text::pg_lsn", self.catalog.schema),
             &[&self.catalog.query, &self.boundary.fence, &progress.commit.to_string(), &progress.end.to_string(), &i64::from(progress.xid), &self.boundary.end.to_string(), &i64::try_from(checkpoint.time)?]).await?;
         ensure!(affected == 1, "stale or incompatible publication worker");
         let membership = clock.lap();

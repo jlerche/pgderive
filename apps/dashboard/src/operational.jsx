@@ -43,6 +43,7 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
     <div className="operational-sections">
       <section><h2>Source progress</h2><dl className="details-grid">
         <Entry label="Engine phase" value={phases[observation?.phase] || "Not observed"} />
+        <Entry label="Last published source commit time" value={timestamp(observation?.source_commit_at)} />
         <Entry label="Last published source commit LSN" value={observation?.commit_lsn} mono />
         <Entry label="Published end LSN" value={observation?.end_lsn} mono />
         <Entry label="Checkpoint LSN" value={observation?.checkpoint_lsn} mono />

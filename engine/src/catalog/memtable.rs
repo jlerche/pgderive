@@ -8,11 +8,11 @@ impl Writer {
         &mut self,
         sql: &mut crate::catalog::Connection,
         plan: &Plan,
-        publication: (u64, &Progress, &Deltas, u64),
+        publication: (u64, &Progress, &Deltas, super::epoch::SourceEpoch),
         measured: bool,
     ) -> Result<super::Feedback> {
         let mut clock = crate::timing::Clock::new(true);
-        let (time, progress, deltas, transactions) = publication;
+        let (time, progress, deltas, source) = publication;
         ensure!(!self.uncertain, "uncertain publication requires recovery");
         ensure!(
             self.boundary.published_time.checked_add(1) == Some(time),
@@ -25,7 +25,7 @@ impl Writer {
         let boundary_guard = clock.lap();
         self.boundary.binding.source.lock_and_verify_layout(&tx).await?;
         let source_layout = clock.lap();
-        locked.record_epoch((time, progress, transactions), &program.epoch).await?;
+        locked.record_epoch((time, progress, source), &program.epoch).await?;
         let progress_time = clock.lap();
         let membership = boundary_guard + source_layout + progress_time;
         let mutations =

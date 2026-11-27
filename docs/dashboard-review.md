@@ -90,9 +90,11 @@ This tracks the supplied November 25 review. Work continues on
 ## Partial
 
 - Operational freshness: real observations expire, but physical WAL distance is
-  not query time lag. Source commit wall-clock timestamps, throughput counters,
-  rate sparklines and history are not yet collected. A bootstrap boundary is not
-  labeled as a source transaction commit.
+  not query time lag. Query Overview shows the PostgreSQL commit timestamp of
+  the final WAL-ordered transaction in the latest durable publication. It stays
+  fixed while idle and across checkpoints and worker restarts. Bootstrap and
+  publications recorded before timestamp collection have no commit time.
+  Throughput counters, rate sparklines and history remain.
 - Failures: creation/rebuild and worker failures carry typed categories, stable
   codes, safe guidance and PostgreSQL SQLSTATE when available. Original submitted
   SQL positions are mapped to Unicode-safe editor underlines; compiler and
@@ -124,7 +126,7 @@ telemetry work divides:
 
 - Auth-page copy and real terms/privacy destinations (business/legal content).
 - Supported key/identity markers when backed by proven engine metadata.
-- Source commit-time/throughput telemetry and useful history/sparklines.
+- Throughput telemetry and useful history/sparklines.
 - Navigation/loading/account/mobile polish still listed above.
 
 ## Deliberate product decisions

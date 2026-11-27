@@ -10,16 +10,23 @@ pub struct ReplayEpoch {
     pub progress: Progress,
     pub transactions: u64,
 }
+/// Source metadata for the complete transactions included in one published tick.
+pub struct SourceEpoch {
+    pub transactions: u64,
+    /// Final WAL-ordered commit, in `PostgreSQL` epoch microseconds.
+    pub commit_time_micros: Option<i64>,
+}
+
 impl super::validation::LockedBoundary<'_, '_> {
     pub(super) async fn record_epoch(
         &self,
-        publication: (u64, &Progress, u64),
+        publication: (u64, &Progress, SourceEpoch),
         statement: &Statement,
     ) -> Result<()> {
-        let (time, progress, transactions) = publication;
+        let (time, progress, source) = publication;
         let tx = self.transaction();
         let catalog = self.catalog();
-        ensure!(transactions > 0, "empty source epoch");
+        ensure!(source.transactions > 0, "empty source epoch");
         // One statement records the replay boundary and advances visible source
         // progress. Fencing/layout locks are already held by publish_epoch.
         let inserted = tx
@@ -32,7 +39,8 @@ impl super::validation::LockedBoundary<'_, '_> {
                     &progress.commit.to_string(),
                     &progress.end.to_string(),
                     &i64::from(progress.xid),
-                    &i64::try_from(transactions)?,
+                    &i64::try_from(source.transactions)?,
+                    &source.commit_time_micros,
                 ],
             )
             .await?;
@@ -103,7 +111,10 @@ pub(super) fn statement(schema: &str) -> String {
     format!(
         "/* pgderive:epoch */ WITH advanced AS (
                 UPDATE {schema}.pgderive_progress SET published_time=$2,
-                    commit_lsn=$4::text::pg_lsn,end_lsn=$5::text::pg_lsn,xid=$6
+                    commit_lsn=$4::text::pg_lsn,end_lsn=$5::text::pg_lsn,xid=$6,
+                    source_commit_at=(timestamp '2000-01-01'
+                        + pg_catalog.make_interval(days => ($8::bigint / 86400000000)::integer)
+                        + ($8 % 86400000000) * interval '1 microsecond') AT TIME ZONE 'UTC'
                 WHERE query_id=$1 RETURNING query_id
             ) INSERT INTO {schema}.pgderive_epoch_boundaries
                 (query_id,logical_time,previous_end_lsn,commit_lsn,end_lsn,xid,transactions)
