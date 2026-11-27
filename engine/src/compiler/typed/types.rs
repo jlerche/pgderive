@@ -89,6 +89,7 @@ pub(super) fn cast(
         "bool" => 16,
         "uuid" => 2950,
         "numeric" => 1700,
+        "float8" => 701,
         "text" => 25,
         "varchar" => 1043,
         "date" => 1082,
@@ -113,6 +114,10 @@ pub(super) fn cast(
     }
     if matches!(oid, 1082 | 1114 | 1184 | 1186) {
         return temporal_cast(input, oid, typmod);
+    }
+    if oid == 701 {
+        ensure!(matches!(input.oid, 0 | 705), "float8 casts require a string or NULL literal");
+        return Typed::contextual_literal(input, oid);
     }
     if matches!(oid, 20 | 21 | 23) && input.oid == 705 {
         return Typed::contextual_literal(input, oid);

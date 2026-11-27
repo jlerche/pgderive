@@ -4,7 +4,8 @@ from collections import Counter
 import json
 
 from reflex_exposures_harness import Exposures, QUERY
-from worker_harness import History, harness_arguments
+from worker_case_shard import select_cases
+from worker_harness import History, run_modes
 
 LABELS = ['opportunity_score', 'score_date', 'event_id', 'event_name', 'company_name',
           'company_id', 'event_strength', 'company_exposure', 'fundamental_inflection',
@@ -13,9 +14,10 @@ LABELS = ['opportunity_score', 'score_date', 'event_id', 'event_name', 'company_
 
 
 class Ranking(Exposures):
-    def __init__(self, output):
+    def __init__(self, output, minimum=None):
         super().__init__(output)
         self.scores = self.name + '.opportunity_scores'
+        self.minimum = minimum
         self.query = QUERY.with_name('reflex-ranking.sql').read_text().replace(
             'reflex.', self.name + '.').strip().removesuffix(';')
         self.sql(f"""ALTER TABLE {self.companies} ALTER COLUMN name TYPE text COLLATE "C";
@@ -40,6 +42,15 @@ class Ranking(Exposures):
                    ('s4','-5e-324','2024-01-31','e2','c2','subnormal'),
                    ('s5','-Infinity','2024-01-31','e2','c2','negative'),
                    ('other',NULL,'2024-02-01','e2','c2','other date')""")
+        if minimum is not None:
+            self.query = self.query.replace(
+                'ORDER BY', f"AND os.opportunity_score >= FLOAT8 '{minimum}'\nORDER BY")
+            self.sql(f"""UPDATE {self.scores}
+                SET opportunity_score=CASE id
+                    WHEN 's2' THEN '0.049999999999999996'::float8
+                    WHEN 's3' THEN '0.05'::float8
+                    WHEN 's4' THEN '0.05000000000000001'::float8
+                    ELSE opportunity_score END""")
 
     def verify(self):
         self.verify_native(LABELS)
@@ -54,6 +65,8 @@ class Ranking(Exposures):
         ranked = []
         for identity, score, day, event, company, *rest in scores:
             if day != '2024-01-31' or rest[-2] != 'fixture-v1' or event not in events or company not in companies:
+                continue
+            if self.minimum is not None and (score is None or float(score) < float(self.minimum)):
                 continue
             for exposed_event, exposed_company, exposure, evidence, status in exposures:
                 if (event, company) == (exposed_event, exposed_company):
@@ -70,10 +83,16 @@ class Ranking(Exposures):
         assert self.acknowledgement_ahead().strip() == '0'
 
 
-def qualify(output, command):
-    fixture = Ranking(output)
+def qualify(output, command, mode):
+    fixture = Ranking(output, minimum='0.05' if mode == 'threshold' else None)
     s, x, c, e = fixture.scores, fixture.exposures, fixture.companies, fixture.events
     with fixture.managed():
+        if fixture.minimum is not None:
+            for value, message in (('1e-400', 'float8 literal underflow'),
+                                   ('1e400', 'float8 literal must be finite')):
+                fixture.rejected(command, value, fixture.query.replace("FLOAT8 '0.05'", f"FLOAT8 '{value}'"))
+                error = (output / value / 'stderr.log').read_text()
+                assert message in error, error
         fixture.run_history(command, History(
             changes=[
                 f"DELETE FROM {x} WHERE id='x2'",
@@ -90,9 +109,9 @@ def qualify(output, command):
         ))
         (output / 'result.json').write_text(json.dumps({
             'native_binary_and_metadata': True, 'independent_oracle': True,
-            'cold_restart': True, 'transactions': 4,
+            'cold_restart': True, 'transactions': 4, 'mode': mode,
         }) + '\n')
 
 
 if __name__ == '__main__':
-    qualify(*harness_arguments())
+    run_modes(select_cases(('ranking', 'threshold')), qualify)
