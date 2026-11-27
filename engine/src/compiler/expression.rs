@@ -237,6 +237,9 @@ pub(super) fn case_match(test: &Scalar, candidate: Operand) -> Result<Scalar> {
     Ok(candidate)
 }
 fn comparison_oid(left: Option<u32>, right: Option<u32>, literals: [u32; 2]) -> Result<u32> {
+    if left == Some(701) && right == Some(701) {
+        return Ok(701);
+    }
     let oid = if [left, right].iter().flatten().any(|oid| matches!(oid, 1082 | 1114 | 1184)) {
         [1184, 1114, 1082]
             .into_iter()
@@ -458,6 +461,9 @@ pub(super) fn compare_order(left: &Value, right: &Value) -> Result<Ordering> {
         }
         (Value::Integer(left), Value::Numeric(right)) => {
             Numeric::parse(&left.to_string())?.cmp(right)
+        }
+        (Value::Float8(left), Value::Float8(right)) => {
+            super::value::float8_order_key(left)?.cmp(&super::value::float8_order_key(right)?)
         }
         _ => left.cmp(right),
     })

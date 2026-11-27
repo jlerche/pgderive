@@ -4,7 +4,7 @@ use crate::{
     compiler::{ColumnRef, value::Value},
     transaction::Row,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::fmt::Write;
 
 fn scalar(oid: u32, text: &str) -> Result<String> {
@@ -22,7 +22,9 @@ fn scalar(oid: u32, text: &str) -> Result<String> {
         | Value::Bytea(value)
         | Value::Jsonb(value)
         | Value::TextArray(value) => value,
-        Value::Float8(value) => float8_order_key(&value)?,
+        Value::Float8(value) => {
+            format!("{:016x}", crate::compiler::value::float8_order_key(&value)?)
+        }
         Value::Uuid(value) => {
             let mut text = String::new();
             for byte in value {
@@ -36,17 +38,6 @@ fn scalar(oid: u32, text: &str) -> Result<String> {
             format!("{}{key:032x}", category + 1)
         }
     })
-}
-
-fn float8_order_key(value: &str) -> Result<String> {
-    let number = value.parse::<f64>()?;
-    ensure!(!number.is_nan(), "NaN is outside the float8 ordering domain");
-    // SQL treats signed zeros as peers. Keep their original text in identity.
-    let sign = 1_u64 << 63;
-    let bits = number.to_bits();
-    let bits = if bits == sign { 0 } else { bits };
-    let ordered = if bits & sign == 0 { bits ^ sign } else { !bits };
-    Ok(format!("{ordered:016x}"))
 }
 
 fn append(

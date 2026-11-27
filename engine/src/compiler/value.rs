@@ -39,6 +39,16 @@ pub fn decode(oid: u32, text: &str) -> Result<Value> {
         _ => Err(crate::engine::execution::PlanFault("unsupported scalar codec").into()),
     }
 }
+
+pub fn float8_order_key(value: &str) -> Result<u64> {
+    let number = value.parse::<f64>()?;
+    ensure!(!number.is_nan(), "NaN is outside the float8 ordering domain");
+    // SQL treats signed zeros as peers. The row still retains its original text.
+    let sign = 1_u64 << 63;
+    let bits = number.to_bits();
+    let bits = if bits == sign { 0 } else { bits };
+    Ok(if bits & sign == 0 { bits ^ sign } else { !bits })
+}
 fn uuid(text: &str) -> Result<[u8; 16]> {
     let text = text.strip_prefix('{').and_then(|text| text.strip_suffix('}')).unwrap_or(text);
     let mut digits = [0_u8; 32];
