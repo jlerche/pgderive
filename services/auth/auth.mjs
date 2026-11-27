@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { organization } from "better-auth/plugins";
 import pg from "pg";
 import { organizationHooks } from "./organization-policy.mjs";
+import { organizationAccess, organizationRoles, organizationApiKeys } from "./api-key-policy.mjs";
 import { sendMail } from "./mail.mjs";
 
 const { DATABASE_URL, BETTER_AUTH_URL, BETTER_AUTH_SECRET } = process.env;
@@ -19,7 +20,9 @@ export const auth = betterAuth({
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => sendMail(user.email, "Verify your Pgderive email", `Verify your email to join your team on Pgderive:\n\n${url}\n\nIf you did not request this, ignore this email.`),
   },
-  plugins: [organization({
+  plugins: [organizationApiKeys, organization({
+    ac: organizationAccess,
+    roles: organizationRoles,
     disableOrganizationDeletion: true,
     requireEmailVerificationOnInvitation: true,
     invitationExpiresIn: 60 * 60 * 48,

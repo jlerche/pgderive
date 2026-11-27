@@ -12,10 +12,10 @@ def browser():
     )
 
 
-def request(client, path, status=200, body=None, headers=None):
+def request(client, path, status=200, body=None, headers=None, origin=True):
     base = f"http://localhost:{os.environ.get('PGDERIVE_HTTP_PORT', '8080')}"
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"Origin": base, "Content-Type": "application/json", **(headers or {})}
+    headers = {**({"Origin": base} if origin else {}), "Content-Type": "application/json", **(headers or {})}
     query = urllib.request.Request(base + path, data=data, headers=headers)
     try:
         result = client.open(query, timeout=25)

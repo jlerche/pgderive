@@ -74,6 +74,12 @@ This tracks the supplied November 25 review. Work continues on
   verified-email accept/decline are implemented. Local Mailpit captures mail.
   Ownership transfer and organization deletion stay unavailable.
 
+- Organization API keys: owner/admin creation and revocation, one-time secret
+  disclosure, hashed storage, identifying prefix/expiry/last-use metadata,
+  organization-bound read/read-write scopes and real Envoy/API authentication.
+  Fixed 90-day expiry and per-key rate limits are enforced. Keys cannot create
+  auth sessions or manage organization membership/keys themselves.
+
 ## Partial
 
 - Operational freshness: real observations expire, but physical WAL distance is
@@ -89,15 +95,28 @@ This tracks the supplied November 25 review. Work continues on
   inferred merely from a displayed column name.
 - Navigation/polish: breadcrumbs/titles/tokens are present. Favicon, skeletons,
   avatar/account menu, mobile hamburger navigation and consistent neutral link
-  styling remain.
+  styling and row hover/click-target improvements remain.
 
 ## Remaining functional slices
 
-1. Organization API keys.
-2. Auth error mapping and origin UX, password-reset mail and verification UX beyond invitation onboarding, auth-page
+1. Auth error mapping and origin UX, password-reset mail and verification UX beyond invitation onboarding, auth-page
    value proposition and actual terms/privacy destinations.
-3. Result export/change feedback, cached list row counts, and additional
+2. Result export/change feedback, cached list row counts, and additional
    operational telemetry above.
+
+## Work remaining to close the review
+
+The two broad functional groups above overlap with the partial areas. Budget
+roughly **5–7 more focused slices** after API keys, depending on how the engine
+telemetry work divides:
+
+- Complete password-reset/email-verification flows and auth/origin error handling.
+- Auth-page copy and real terms/privacy destinations (business/legal content).
+- Result copy/export, change feedback and supported key/identity markers.
+- Cached list row counts without expensive count queries on every refresh.
+- Structured query failure categories, SQL locations and support-contract links.
+- Source commit-time/throughput telemetry and useful history/sparklines.
+- Navigation/loading/account/mobile polish still listed above.
 
 ## Deliberate product decisions
 

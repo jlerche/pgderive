@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useOutletContext, useParams } from "rea
 import { request } from "./request.js";
 import { useMounted, useResource } from "./resources.js";
 import { timestamp } from "./operational.jsx";
+import { ApiKeys } from "./api-keys.jsx";
 import { canManage, organizationUrl } from "./organization-values.js";
 
 export function OrganizationSettings() {
@@ -15,13 +16,14 @@ export function OrganizationSettings() {
   return <>
     <h1>Organization settings</h1>
     <nav className="detail-tabs" aria-label="Organization settings sections">
-      {[["general", "General"], ["members", "Members"], ["invitations", "Invitations"]].map(([key, label]) => <Link key={key} to={context.base + "/settings" + (key === "general" ? "" : "/" + key)} aria-current={settingsSection === key ? "page" : undefined}>{label}</Link>)}
+      {[["general", "General"], ["members", "Members"], ["invitations", "Invitations"], ["api-keys", "API keys"]].map(([key, label]) => <Link key={key} to={context.base + "/settings" + (key === "general" ? "" : "/" + key)} aria-current={settingsSection === key ? "page" : undefined}>{label}</Link>)}
     </nav>
     {error && <p role="alert">{error}</p>}
     {!membership && !error && <p role="status">Loading membership…</p>}
     {membership && (settingsSection === "general" ? <GeneralSettings context={context} managing={managing} />
       : settingsSection === "members" ? <Members context={context} managing={managing} revision={revision} refresh={refresh} />
       : settingsSection === "invitations" ? managing ? <Invitations organizationId={context.organizationId} revision={revision} refresh={refresh} /> : <p>Only organization owners and admins can manage invitations.</p>
+      : settingsSection === "api-keys" ? managing ? <ApiKeys organizationId={context.organizationId} /> : <p>Only organization owners and admins can manage API keys.</p>
       : <p>Settings page not found.</p>)}
   </>;
 }

@@ -99,6 +99,19 @@ pub async fn list(
 }
 
 pub fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
+    if headers
+        .get("x-pgderive-auth-method")
+        .and_then(|value| value.to_str().ok())
+        == Some("api-key")
+    {
+        // Envoy removes client-supplied identity headers and authenticates this marker.
+        // Browser sessions retain the exact-origin check; API keys reject browser origins.
+        return if headers.contains_key(ORIGIN) {
+            Err(StatusCode::FORBIDDEN)
+        } else {
+            Ok(())
+        };
+    }
     if headers.get(ORIGIN).and_then(|value| value.to_str().ok()) == Some(&state.origin) {
         Ok(())
     } else {

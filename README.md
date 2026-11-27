@@ -293,3 +293,45 @@ Failed delivery returns an error rather than claiming an invitation was sent;
 any already-created pending invitation can be resent. Invitation links and SMTP
 credentials are not logged. Password reset and general email-verification UX
 outside invitation onboarding remain separate follow-up work.
+
+### Organization API keys
+
+Owners/admins create and revoke keys in **Settings → API keys**. Keys belong to
+one immutable organization ID and remain valid if the creating admin leaves.
+They are automation identities, not personal sessions; explicitly revoke keys
+when access should end. Read-only keys can inspect the organization's connection
+metadata, sources, queries and published results. Read/write keys additionally
+use the existing connection and query mutation endpoints, including lifecycle
+and saved-password rotation. They cannot manage organization settings, members,
+invitations or other API keys. Members cannot create/list/revoke keys.
+
+The full secret is returned only at creation and shown in the transient save-key
+panel. List/get responses contain only safe metadata and an identifying prefix;
+Better Auth stores a SHA-256 digest, never the raw key. Key responses use
+`Cache-Control: no-store`. No raw key is saved in dashboard storage, a URL or
+logs. Keys expire after 90 days and permit 120 verification requests per minute;
+clients cannot override permissions, expiration policy or rate limits. Create a
+replacement, switch the caller, then revoke the previous key to rotate it.
+Expired keys may be removed by Better Auth's cleanup; the list is not an audit log.
+
+Send `Authorization: Bearer <key>` to `/api/v1/organizations/<id>/...` from a CLI
+or server. Do not put keys in browser bundles. Envoy forwards the credential to
+the self-hosted auth service, which validates its hash, enabled/expiry/rate state,
+organization binding and read/write access before supplying a trusted API-key
+principal. Identity/auth-method headers from clients are removed at the edge.
+API-key requests reject an Origin header; cookie requests retain the existing
+exact-origin checks. Explicit invalid Bearer credentials never fall back to a
+cookie. Auth-management routes accept session cookies, not Bearer keys, and the
+plugin's API-key-to-session feature is disabled. Verification reads PostgreSQL
+on each request so subsequent requests after revocation fail immediately.
+
+For example, set PGDERIVE_API_KEY in your shell/secret manager, then run:
+
+```bash
+curl -H "Authorization: Bearer $PGDERIVE_API_KEY" \
+  'http://localhost:8081/api/v1/organizations/<organization-id>/queries'
+```
+
+The dashboard shows a ready-to-use URL with the current organization ID. API
+writes use JSON POST bodies just like the existing REST endpoints. HTTPS is
+required for deployed clients; localhost remains the local integration target.

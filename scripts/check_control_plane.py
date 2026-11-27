@@ -9,6 +9,7 @@ import urllib.request
 import uuid
 from control_plane_http import browser, request, register, eventually
 from check_organizations import check_organizations
+from check_api_keys import check_api_keys
 
 
 def check_connections(owner, outsider, path, suffix, owner_headers):
@@ -642,6 +643,7 @@ def main():
         raise RuntimeError(f"Envoy returned unexpected identity: {result!r}")
 
     check_organizations(owner, outsider, org, suffix)
+    check_api_keys(owner, outsider, org, suffix)
     check_connections(owner, outsider, path, suffix, owner_headers)
     request(owner, "/api/auth/sign-out", body={})
     request(owner, path, status=401)
