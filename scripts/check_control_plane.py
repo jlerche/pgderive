@@ -10,6 +10,7 @@ import uuid
 from control_plane_http import browser, request, register, eventually
 from check_organizations import check_organizations
 from check_api_keys import check_api_keys
+from check_auth_recovery import check_auth_recovery
 
 
 def check_connections(owner, outsider, path, suffix, owner_headers):
@@ -623,6 +624,7 @@ def main():
         assert response.status == 200 and b'<div id="root"' in response.read(), "Unknown UI routes must reach the SPA"
     request(browser(), "/api/unknown", status=404)
     request(browser(), "/assets/missing.js", status=404)
+    check_auth_recovery(uuid.uuid4().hex)
     owner = browser()
     outsider = browser()
     suffix = uuid.uuid4().hex

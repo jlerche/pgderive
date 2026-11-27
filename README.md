@@ -41,9 +41,8 @@ developing verification, password reset, or email invitations.
 ### Authentication roadmap
 
 Email and password are the starting point while we build the dashboard.
-Planned account flows include email verification, password reset, and
-organization invitations. OIDC SSO will be available out of the box at no
-extra charge.
+Email verification, password recovery, and organization invitations are
+implemented locally. OIDC SSO is planned out of the box at no extra charge.
 
 After signing in, create or select an organization to register and test a
 PostgreSQL connection. The local Compose fixture URL is
@@ -335,3 +334,56 @@ curl -H "Authorization: Bearer $PGDERIVE_API_KEY" \
 The dashboard shows a ready-to-use URL with the current organization ID. API
 writes use JSON POST bodies just like the existing REST endpoints. HTTPS is
 required for deployed clients; localhost remains the local integration target.
+
+### Account recovery and email verification
+
+Sign-in has a Forgot password flow backed by Better Auth's existing reset API
+and our self-hosted SMTP transport. Public reset acknowledgments are identical
+for known and unknown email addresses, including when SMTP is unavailable.
+Reset mail is scheduled asynchronously in the running auth service to keep SMTP
+timing/failures out of that response. Delivery failures produce a generic
+operator diagnostic without an email address or link; users can request another
+link. This slice does not add a durable mail outbox.
+
+Reset links expire after one hour. A token can successfully replace a password
+only once, including under concurrent submissions. Passwords must contain 8–128
+characters. The native PostgreSQL adapter transaction consumes the token,
+revokes the account's existing sessions and replaces the password together;
+password-write failure leaves the token, sessions and password unchanged.
+Reset completion reloads the sign-in page so revoked session state is discarded;
+it does not automatically authenticate the account or sign out a different
+account whose cookie happens to be present.
+
+New signups receive verification mail and land at verification guidance (or
+return to the invitation they followed). Signed-in users can verify/resend from
+the account area or organization onboarding. Verification links expire after an
+hour and do not create anonymous sessions. Explicit resends await SMTP delivery
+and report failures; signup delivery runs in the background so a mail outage does
+not report a committed new account as failed. Ordinary email/password sign-in and
+workspace use remain available before verification; invitation acceptance still
+requires a verified matching email. Free OIDC SSO remains planned separately.
+
+The reset page replaces the token-bearing landing URL on mount and retains the
+token only in component memory. Reloading requires reopening the mail link or
+requesting another. Auth responses and the reset page are not cacheable; the SPA
+and auth routes set `Referrer-Policy: no-referrer`, and the reset landing route's
+NGINX access log is disabled. Deployment proxies and external observability must
+also avoid recording reset/verification URLs, request bodies and credentials.
+
+Auth errors map framework codes to useful account messages; unexpected internal
+errors are not echoed into auth forms. Generic HTTP 400/404 errors no longer
+mention a PostgreSQL connection indiscriminately. HTTP development visits through
+`127.0.0.1` or `[::1]` redirect to `localhost` with the same port/path before the
+app makes authentication requests. The server's origin allowlist is unchanged;
+production origins are never rewritten or broadened. Password reset and email
+verification use the Mailpit inbox documented above on the local stack.
+
+Auth rate limits are explicitly enabled with PostgreSQL-backed counters, including
+in the container image without relying on NODE_ENV. Per client IP/minute: 30
+sign-ins, 10 signups, 10 reset-link requests, 10 verification requests, and 20
+password-reset submissions. Other auth paths default to 300/minute. Envoy
+**overwrites** `x-pgderive-client-ip` from its downstream connection; auth trusts
+only that internal header, not caller-provided forwarding headers. The auth port
+must remain private to Envoy. When deploying behind another proxy, configure the
+edge trust boundary deliberately; the current setup measures Envoy's direct
+peer rather than accepting an arbitrary X-Forwarded-For address.

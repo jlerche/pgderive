@@ -16,9 +16,42 @@ export const auth = betterAuth({
   secret: BETTER_AUTH_SECRET,
   database,
   session: { disableSessionRefresh: true },
-  emailAndPassword: { enabled: true },
+  advanced: { ipAddress: { ipAddressHeaders: ["x-pgderive-client-ip"] } },
+  rateLimit: {
+    enabled: true, storage: "database", window: 60, max: 300,
+    customRules: {
+      "/sign-in/email": { window: 60, max: 30 },
+      "/sign-up/email": { window: 60, max: 10 },
+      "/request-password-reset": { window: 60, max: 10 },
+      "/send-verification-email": { window: 60, max: 10 },
+      "/reset-password": { window: 60, max: 20 },
+    },
+  },
+  emailAndPassword: {
+    enabled: true,
+    requireEmailVerification: false,
+    minPasswordLength: 8,
+    maxPasswordLength: 128,
+    revokeSessionsOnPasswordReset: true,
+    resetPasswordTokenExpiresIn: 3600,
+    sendResetPassword: async ({ user, url }) => {
+      // Keep the public response neutral and independent of SMTP timing/failure.
+      void sendMail(user.email, "Reset your Pgderive password", `Reset your Pgderive password:\n\n${url}\n\nThis link expires in one hour and works once. If you did not request a reset, ignore this email.`)
+        .catch(() => console.error("Password-reset email delivery failed"));
+    },
+  },
   emailVerification: {
-    sendVerificationEmail: async ({ user, url }) => sendMail(user.email, "Verify your Pgderive email", `Verify your email to join your team on Pgderive:\n\n${url}\n\nIf you did not request this, ignore this email.`),
+    sendOnSignUp: true,
+    autoSignInAfterVerification: false,
+    expiresIn: 3600,
+    sendVerificationEmail: async ({ user, url }, request) => {
+      const delivery = sendMail(user.email, "Verify your Pgderive email", `Verify your Pgderive email:\n\n${url}\n\nThis link expires in one hour. If you did not request this, ignore this email.`);
+      if (request && new URL(request.url).pathname.endsWith("/sign-up/email")) {
+        // Account creation must not fail after committing the user just because
+        // mail is unavailable. Signed-in users can explicitly resend verification.
+        void delivery.catch(() => console.error("Signup verification email delivery failed"));
+      } else await delivery;
+    },
   },
   plugins: [organizationApiKeys, organization({
     ac: organizationAccess,

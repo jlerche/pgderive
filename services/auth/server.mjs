@@ -52,10 +52,9 @@ async function handle(request, response) {
   const path = request.url?.split("?", 1)[0];
   if (path?.startsWith("/api/auth/")) {
     if (request.headers.authorization !== undefined) { response.writeHead(401).end(); return; }
-    if (path.startsWith("/api/auth/api-key/")) {
-      response.setHeader("Cache-Control", "no-store");
-      response.setHeader("Pragma", "no-cache");
-    }
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Pragma", "no-cache");
+    response.setHeader("Referrer-Policy", "no-referrer");
     await authHandler(request, response);
     return;
   }

@@ -5,6 +5,9 @@ import {
   useLocation, useNavigate, useParams,
 } from "react-router-dom";
 import { request } from "./request.js";
+import { ForgotPassword, ResetPassword } from "./password-recovery.jsx";
+import { VerificationPage } from "./email-verification.jsx";
+import { canonicalLocalUrl } from "./auth-values.js";
 import { AuthPage } from "./auth.jsx";
 import { OrganizationSettings } from "./organization-settings.jsx";
 import { InvitationPage, InvitationInbox } from "./invitations.jsx";
@@ -34,7 +37,7 @@ function App() {
   const location = useLocation();
   useEffect(() => {
     if (location.pathname.startsWith("/org/")) return;
-    const title = location.pathname.startsWith("/invitations") ? "Invitations" : { "/sign-in": "Sign in", "/sign-up": "Create account", "/organizations/new": "Create organization", "/": "Dashboard" }[location.pathname] || "Page not found";
+    const title = location.pathname.startsWith("/invitations") ? "Invitations" : { "/sign-in": "Sign in", "/sign-up": "Create account", "/forgot-password": "Reset password", "/reset-password": "Choose a new password", "/verify-email": "Verify email", "/organizations/new": "Create organization", "/": "Dashboard" }[location.pathname] || "Page not found";
     document.title = title + " · Pgderive";
   }, [location.pathname]);
 
@@ -84,6 +87,9 @@ function App() {
 
   return (
     <Routes>
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/verify-email" element={<VerificationPage user={user} />} />
       <Route path="/sign-in" element={<AuthPage key="signin" onAuthenticated={authenticated} user={user} home={home} loadError={error} signup={false} />} />
       <Route path="/sign-up" element={<AuthPage key="signup" onAuthenticated={authenticated} user={user} home={home} loadError={error} signup />} />
       <Route element={user ? <Outlet /> : <RequireSignIn />}>
@@ -180,6 +186,7 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
         </nav>
         <div className="account">
           <strong>{user.name}</strong><span>{user.email}</span>
+          {!user.emailVerified && <Link to="/verify-email">Verify email</Link>}
           <Link to="/invitations">Your invitations</Link>
           <button className="secondary" disabled={pending} onClick={leave}>Sign out</button>
           {signOutError && <p role="alert">{signOutError}</p>}
@@ -196,4 +203,6 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
   );
 }
 
-createRoot(document.getElementById("root")).render(<BrowserRouter><App /></BrowserRouter>);
+const canonical = canonicalLocalUrl(window.location.href);
+if (canonical) window.location.replace(canonical);
+else createRoot(document.getElementById("root")).render(<BrowserRouter><App /></BrowserRouter>);

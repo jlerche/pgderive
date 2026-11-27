@@ -47,6 +47,7 @@ export function NewOrganization({ user, organizations, onCreated, onSignOut, loa
           <button disabled={pending || !organizations}>{pending ? "Creating…" : "Create organization"}</button>
         </form>
         {(error || loadError) && <p role="alert">{error || loadError}</p>}
+        {!user.emailVerified && <p><Link to="/verify-email">Verify your email</Link></p>}
         <p><Link to="/invitations">View your invitations</Link></p>
         <div className="onboarding-account"><span>{user.email}</span><button className="text-button" onClick={signOut}>Sign out</button></div>
       </main>

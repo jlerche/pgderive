@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMounted, useResource } from "./resources.js";
 import { request } from "./request.js";
 import { organizationUrl } from "./organization-values.js";
+import { VerifyEmail } from "./email-verification.jsx";
 import { timestamp } from "./operational.jsx";
 
 function InvitationLayout({ user, onSignOut, children }) {
@@ -17,22 +18,6 @@ function InvitationLayout({ user, onSignOut, children }) {
     <div className="onboarding-account"><span>Signed in as {user.email}</span><button className="text-button" onClick={switchAccount}>Switch account</button></div>{error && <p role="alert">{error}</p>}
     <Link to="/">Open dashboard</Link>
   </main></div>;
-}
-function VerifyEmail({ user }) {
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const mounted = useMounted();
-  async function send() {
-    if (pending) return;
-    setPending(true); setMessage(""); setError("");
-    try {
-      await request("/api/auth/send-verification-email", { email: user.email, callbackURL: window.location.origin + window.location.pathname });
-      if (mounted.current) setMessage("Verification email sent. Open its link to continue here.");
-    } catch (failure) { if (mounted.current) setError(failure.message); }
-    finally { if (mounted.current) setPending(false); }
-  }
-  return <><p>Verify {user.email} before viewing or accepting invitations. Use the email address that received the invitation.</p><button disabled={pending} onClick={send}>{pending ? "Sending…" : "Send verification email"}</button>{message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}</>;
 }
 export function InvitationInbox({ user, onSignOut }) {
   return <InvitationLayout user={user} onSignOut={onSignOut}><h1>Your invitations</h1>{!user.emailVerified ? <VerifyEmail user={user} /> : <Inbox />}</InvitationLayout>;

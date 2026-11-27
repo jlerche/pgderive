@@ -143,6 +143,7 @@ for ((attempt = 0; attempt < 30; attempt++)); do
 done
 mail_address=$("${compose[@]}" port mailpit 8025)
 export PGDERIVE_MAIL_PORT="${mail_address##*:}"
+export PGDERIVE_TEST_MAIL_CONTAINER=$("${compose[@]}" ps -q mailpit)
 export PGDERIVE_TEST_AUTH_SERVICE_CONTAINER=$("${compose[@]}" ps -q auth)
 export PGDERIVE_TEST_AUTH_CONTAINER=$("${compose[@]}" ps -q auth-db)
 export PGDERIVE_TEST_API_CONTAINER=$("${compose[@]}" ps -q api)

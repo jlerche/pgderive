@@ -14,10 +14,10 @@ def mail_json(path):
         return json.load(response)
 
 
-def mail_for(email, subject):
+def mail_for(email, subject, excluding=()):
     def find():
         messages=mail_json("messages")["messages"]
-        return next((mail_json("message/"+item["ID"]) for item in messages if item["Subject"]==subject and any(recipient["Address"]==email for recipient in item["To"])),None)
+        return next((mail_json("message/"+item["ID"]) for item in messages if item["ID"] not in excluding and item["Subject"]==subject and any(recipient["Address"]==email for recipient in item["To"])),None)
     return eventually(find,"invitation/verification SMTP delivery")
 
 

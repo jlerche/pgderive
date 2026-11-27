@@ -80,6 +80,13 @@ This tracks the supplied November 25 review. Work continues on
   Fixed 90-day expiry and per-key rate limits are enforced. Keys cannot create
   auth sessions or manage organization membership/keys themselves.
 
+- Account recovery and verification: Forgot/reset password with real SMTP links,
+  one-hour/single-use reset tokens, session revocation and PostgreSQL transaction
+  rollback on failure; signup verification and general signed-in resend/status
+  pages without blocking ordinary workspace use. Invitation verification stays
+  mandatory. Code-based account errors, generic resource fallbacks and local
+  loopback canonicalization preserve strict server origins.
+
 ## Partial
 
 - Operational freshness: real observations expire, but physical WAL distance is
@@ -99,18 +106,16 @@ This tracks the supplied November 25 review. Work continues on
 
 ## Remaining functional slices
 
-1. Auth error mapping and origin UX, password-reset mail and verification UX beyond invitation onboarding, auth-page
-   value proposition and actual terms/privacy destinations.
+1. Auth-page value proposition and actual terms/privacy destinations.
 2. Result export/change feedback, cached list row counts, and additional
    operational telemetry above.
 
 ## Work remaining to close the review
 
 The two broad functional groups above overlap with the partial areas. Budget
-roughly **5–7 more focused slices** after API keys, depending on how the engine
+roughly **4–6 more focused slices** after account recovery, depending on how the engine
 telemetry work divides:
 
-- Complete password-reset/email-verification flows and auth/origin error handling.
 - Auth-page copy and real terms/privacy destinations (business/legal content).
 - Result copy/export, change feedback and supported key/identity markers.
 - Cached list row counts without expensive count queries on every refresh.
