@@ -1697,10 +1697,12 @@ dependencies = [
  "anyhow",
  "axum",
  "pgderive",
+ "ring",
  "serde",
  "serde_json",
  "tokio",
  "tokio-postgres 0.7.18 (registry+https://github.com/rust-lang/crates.io-index)",
+ "url",
 ]
 
 [[package]]

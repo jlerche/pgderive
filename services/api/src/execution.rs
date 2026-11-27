@@ -19,7 +19,7 @@ pub fn catalog(id: i64) -> String {
 pub fn config(row: &tokio_postgres::Row, metadata_dsn: &str) -> Result<pgderive::Config> {
     let id: i64 = row.get("id");
     let connection: i64 = row.get("connection_id");
-    let dsn: String = row.get("dsn");
+    let dsn = crate::credentials::source(row)?;
     let org: String = row.get("organization_id");
     let sql: String = if row.get::<_, &str>("operation") == "rebuild" {
         row.get::<_, Option<Value>>("pending_definition")
@@ -45,5 +45,5 @@ pub fn config(row: &tokio_postgres::Row, metadata_dsn: &str) -> Result<pgderive:
     }))?)
 }
 
-pub const LOAD: &str = "SELECT q.*, c.dsn FROM maintained_queries q JOIN connections c
+pub const LOAD: &str = "SELECT q.*, c.credential,c.organization_id AS credential_org,c.id AS credential_id FROM maintained_queries q JOIN connections c
     ON c.id=q.connection_id AND c.organization_id=q.organization_id WHERE q.id=$1";

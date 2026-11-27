@@ -131,7 +131,7 @@ async fn run_owned(
     generation: i64,
 ) -> Result<()> {
     let id: i64 = row.get("id");
-    let source_dsn: String = row.get("dsn");
+    let source_dsn = crate::credentials::source(row)?;
     let connection: i64 = row.get("connection_id");
     let config = execution::config(row, dsn)?;
     if row.get::<_, &str>("operation") == "delete" {

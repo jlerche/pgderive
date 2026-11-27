@@ -74,7 +74,7 @@ fn query(row: &Row) -> Query {
         operational: row.get("operational"),
         observation_age_seconds: row.get("observation_age_seconds"),
         connection_name: row.get("connection_name"),
-        connection_endpoint: crate::connections::endpoint(&row.get::<_, String>("connection_dsn")),
+        connection_endpoint: row.get("connection_endpoint"),
         connection_id: row.get("connection_id"),
         name: row.get("name"),
         sql: row.get("sql_text"),
@@ -87,7 +87,7 @@ fn query(row: &Row) -> Query {
     }
 }
 const SELECT: &str = "SELECT *, (to_jsonb(created_at)#>>'{}') AS created_at_text,
-    EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, (SELECT c.dsn FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_dsn, CASE WHEN state IN ('running','provisioning') AND
+    EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_endpoint, CASE WHEN state IN ('running','provisioning') AND
     COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
     FROM maintained_queries WHERE organization_id=$1";
 
@@ -167,7 +167,7 @@ pub async fn create(
         })?;
     let row = transaction
         .query_opt(
-            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2 FOR SHARE",
+            "SELECT credential,organization_id AS credential_org,id AS credential_id FROM connections WHERE organization_id=$1 AND id=$2 FOR SHARE",
             &[&org, &input.connection_id],
         )
         .await
@@ -183,7 +183,12 @@ pub async fn create(
                 "The selected connection is unavailable.",
             )
         })?;
-    let dsn: String = row.get(0);
+    let dsn = crate::credentials::source(&row).map_err(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Stored credentials are unavailable.",
+        )
+    })?;
     match tokio::time::timeout(
         Duration::from_secs(15),
         inspect(&dsn, &input.sql, &input.publication),
@@ -199,7 +204,7 @@ pub async fn create(
             ));
         }
     }
-    let row = transaction.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.dsn FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_dsn",
+    let row = transaction.query_one("INSERT INTO maintained_queries(organization_id,connection_id,name,sql_text,publication,state,created_by) VALUES($1,$2,$3,$4,$5,'provisioning',$6) RETURNING *, (to_jsonb(created_at)#>>'{}') AS created_at_text, NULL::double precision AS observation_age_seconds, state AS observed_state, (SELECT c.name FROM connections c WHERE c.id=$2) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=$2 AND c.organization_id=$1) AS connection_endpoint",
         &[&org,&input.connection_id,&name,&input.sql,&input.publication,&user]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not create query."))?;
     transaction.commit().await.map_err(|_| {
@@ -231,13 +236,13 @@ pub async fn publications(
     let row = state
         .database
         .query_opt(
-            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2",
+            "SELECT credential,organization_id AS credential_org,id AS credential_id FROM connections WHERE organization_id=$1 AND id=$2",
             &[&org, &id],
         )
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    let dsn: String = row.get(0);
+    let dsn = crate::credentials::source(&row).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let rows = tokio::time::timeout(Duration::from_secs(5), async {
         let client = crate::execution::connect(&dsn).await?;
         crate::connection_diagnostics::publications(&client)

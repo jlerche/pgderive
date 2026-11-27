@@ -3,6 +3,8 @@ mod connection_diagnostics;
 mod connection_edit;
 mod connection_slots;
 mod connections;
+mod credential_rotation;
+mod credentials;
 mod execution;
 mod jobs;
 mod lifecycle;
@@ -68,8 +70,12 @@ async fn organization_context(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dsn = std::env::var("PGDERIVE_DATABASE_URL")?;
     let mode = std::env::args().nth(1);
+    if mode.as_deref() == Some("initialize-local-key") {
+        return credentials::initialize_local_key().map_err(Into::into);
+    }
+    credentials::initialize()?;
+    let dsn = std::env::var("PGDERIVE_DATABASE_URL")?;
     if mode.as_deref() == Some("worker") {
         return jobs::supervise(&dsn).await.map_err(Into::into);
     }
@@ -102,6 +108,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}",
             get(connections::detail).post(connection_edit::update),
+        )
+        .route(
+            "/api/v1/organizations/{organization_id}/connections/{id}/credentials",
+            post(credential_rotation::rotate),
         )
         .route(
             "/api/v1/organizations/{organization_id}/connections/{id}/delete",

@@ -8,6 +8,17 @@ x-auth: &auth
     DATABASE_URL: postgres://pgderive_auth:local_auth@auth-db:5432/pgderive_auth
 
 services:
+  credential-key:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    user: "0:0"
+    command: ["initialize-local-key"]
+    environment:
+      PGDERIVE_CREDENTIAL_KEY_FILE: /keys/connection.key
+    volumes:
+      - credential-keys:/keys
+
   envoy:
     image: envoyproxy/envoy:v1.38.0
     ports:
@@ -27,9 +38,14 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     environment:
+      PGDERIVE_CREDENTIAL_KEY_FILE: /keys/connection.key
       PGDERIVE_DATABASE_URL: postgresql://pgderive_control:local_control@control-db:5432/pgderive_control
       PGDERIVE_ORIGIN: http://localhost:${PGDERIVE_HTTP_PORT:-8080}
+    volumes:
+      - credential-keys:/keys:ro
     depends_on:
+      credential-key:
+        condition: service_completed_successfully
       control-db:
         condition: service_healthy
       source-db:
@@ -102,6 +118,7 @@ services:
     command: ["worker"]
     network_mode: service:objects
     environment:
+      PGDERIVE_CREDENTIAL_KEY_FILE: /keys/connection.key
       PGDERIVE_DATABASE_URL: postgresql://pgderive_control:local_control@control-db:5432/pgderive_control
       PGDERIVE_OBJECT_ENDPOINT: http://127.0.0.1:8333
       PGDERIVE_OBJECT_BUCKET: pgderive-local
@@ -110,6 +127,7 @@ services:
     tmpfs:
       - /run/pgderive:uid=10001,gid=10001,mode=0700
     volumes:
+      - credential-keys:/keys:ro
       - ./deploy/local/s3.json:/run/secrets/local-s3.json:ro
     depends_on:
       api:
@@ -130,3 +148,6 @@ services:
     command: ["for attempt in $$(seq 1 30); do (curl --fail --silent --head http://objects:8333/pgderive-local || curl --fail --silent -X PUT http://objects:8333/pgderive-local) && exit 0; sleep 1; done; exit 1"]
     depends_on:
       - objects
+
+volumes:
+  credential-keys:

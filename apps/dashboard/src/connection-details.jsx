@@ -18,6 +18,7 @@ export function ConnectionOverview({ connection }) {
     <section><h2>Database</h2><dl className="connection-properties">
       {[["Host",endpoint?.host],["Port",endpoint?.port],["Database",endpoint?.database],["User",endpoint?.user],["Transport",endpoint?.transport === "unencrypted" ? "Unencrypted" : endpoint?.transport === "TLS (verified)" ? "TLS (verified)" : "Not available"],["PostgreSQL version",details?.postgres_version]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Not available"}</dd></div>)}
     </dl></section>
+    <section><h2>Credentials</h2><p className="field-help">Encrypted at rest · last saved {timestamp(connection.credentials_updated_at)}. Rotate the PostgreSQL password in Edit; running queries restart from durable progress.</p></section>
     <section className="connection-checks"><h2>Replication setup</h2>
       <p className="muted">Ready confirms SQL connectivity. These setup observations help you prepare the database; every query verifies its publication, SQL, and streaming access when it starts.</p>
       <p className="field-help">Database details last observed {timestamp(connection.diagnostics_at)}. Credentials stay on the server.</p>

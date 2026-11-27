@@ -42,15 +42,20 @@ async fn respond(
     view: View,
 ) -> Result<Json<Value>, ApiError> {
     organization_user(org, headers).map_err(|s| error(s, "Organization access denied."))?;
-    let row=state.database.query_opt("SELECT c.dsn,q.state,q.operational->>'end_lsn' FROM maintained_queries q JOIN connections c ON c.id=q.connection_id AND c.organization_id=q.organization_id WHERE q.organization_id=$1 AND q.id=$2", &[&org,&id]).await
+    let row=state.database.query_opt("SELECT c.credential,c.organization_id AS credential_org,c.id AS credential_id,q.state,q.operational->>'end_lsn' AS end_lsn FROM maintained_queries q JOIN connections c ON c.id=q.connection_id AND c.organization_id=q.organization_id WHERE q.organization_id=$1 AND q.id=$2", &[&org,&id]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not load query."))?.ok_or_else(|| error(StatusCode::NOT_FOUND,"Query not found."))?;
-    let status: String = row.get(1);
-    if status != "running" && row.get::<_, Option<String>>(2).is_none() {
+    let status: String = row.get("state");
+    if status != "running" && row.get::<_, Option<String>>("end_lsn").is_none() {
         return Ok(Json(
             json!({"ready":false,"rows":[],"columns":[],"has_more":false,"row_count":null,"measured_at":null,"end_lsn":null}),
         ));
     }
-    let dsn: String = row.get(0);
+    let dsn = crate::credentials::source(&row).map_err(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Stored credentials are unavailable.",
+        )
+    })?;
     match tokio::time::timeout(Duration::from_secs(5), read(&dsn, id, view)).await {
         Ok(Ok(value)) => Ok(Json(value)),
         _ => Err(error(

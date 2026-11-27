@@ -41,7 +41,7 @@ pub async fn rebuild(
             "Enter a name and SQL within the form limits.",
         ));
     }
-    let row = state.database.query_opt("SELECT c.dsn,q.publication,q.generation,q.operation,q.state FROM maintained_queries q JOIN connections c ON c.id=q.connection_id AND c.organization_id=q.organization_id WHERE q.organization_id=$1 AND q.id=$2", &[&org,&id]).await
+    let row = state.database.query_opt("SELECT c.credential,c.organization_id AS credential_org,c.id AS credential_id,q.publication,q.generation,q.operation,q.state FROM maintained_queries q JOIN connections c ON c.id=q.connection_id AND c.organization_id=q.organization_id WHERE q.organization_id=$1 AND q.id=$2", &[&org,&id]).await
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not load query."))?
         .ok_or_else(|| error(StatusCode::NOT_FOUND,"Query not found."))?;
     if row.get::<_, i64>("generation") != input.generation
@@ -56,7 +56,12 @@ pub async fn rebuild(
             "The query changed or another operation is pending. Refresh and try again.",
         ));
     }
-    let dsn: String = row.get("dsn");
+    let dsn = crate::credentials::source(&row).map_err(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Stored credentials are unavailable.",
+        )
+    })?;
     let publication: String = row.get("publication");
     match tokio::time::timeout(
         Duration::from_secs(15),

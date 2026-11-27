@@ -17,13 +17,13 @@ pub async fn get(
     let row = state
         .database
         .query_opt(
-            "SELECT dsn FROM connections WHERE organization_id=$1 AND id=$2",
+            "SELECT credential,organization_id AS credential_org,id AS credential_id FROM connections WHERE organization_id=$1 AND id=$2",
             &[&org, &id],
         )
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    let dsn: String = row.get(0);
+    let dsn = crate::credentials::source(&row).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let assigned=state.database.query("SELECT id,name,operational->>'slot_name' FROM maintained_queries WHERE organization_id=$1 AND connection_id=$2 AND operational->>'slot_name' IS NOT NULL ORDER BY id",&[&org,&id]).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let names = assigned
         .iter()
