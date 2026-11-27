@@ -85,6 +85,9 @@ fn uuid_text(bytes: [u8; 16]) -> Result<String> {
 }
 
 pub(super) fn literal_text(oid: u32, text: &str) -> Result<String> {
+    if oid == 701 {
+        return float8_literal(text);
+    }
     let value = if oid == 1700 {
         Value::Numeric(crate::numeric::Numeric::parse_literal(text)?)
     } else if matches!(oid, 1114 | 1184) {
@@ -100,6 +103,18 @@ pub(super) fn literal_text(oid: u32, text: &str) -> Result<String> {
         Value::Numeric(value) => value.text(),
         _ => text.into(),
     })
+}
+
+fn float8_literal(text: &str) -> Result<String> {
+    let text = text.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}');
+    let value = text.parse::<f64>()?;
+    ensure!(value.is_finite(), "float8 literal must be finite and in range");
+    let mantissa = text.split_once(['e', 'E']).map_or(text, |(mantissa, _)| mantissa);
+    ensure!(
+        value.to_bits() << 1 != 0 || !mantissa.bytes().any(|byte| matches!(byte, b'1'..=b'9')),
+        "float8 literal underflow"
+    );
+    Ok(value.to_string())
 }
 
 impl Value {
@@ -118,5 +133,20 @@ impl Value {
             Self::Interval(value) => value.text(),
             Self::Date(value) => value.text(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::float8_literal;
+
+    #[test]
+    fn float8_literal_preserves_finite_values() -> anyhow::Result<()> {
+        assert_eq!(float8_literal("\u{b}5E-2\u{b}")?, "0.05");
+        assert_eq!(float8_literal("-0e-400")?, "-0");
+        assert_eq!(float8_literal("5e-324")?.parse::<f64>()?.to_bits(), 1);
+        assert!(float8_literal("1e-400").is_err());
+        assert!(float8_literal("1e400").is_err());
+        Ok(())
     }
 }

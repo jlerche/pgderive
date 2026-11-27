@@ -66,6 +66,13 @@ The alert threshold audit applies Reflex's stored threshold policy to the
 joined score and alert rows. The comparison uses native float8 columns from
 both tables and rejects NULL operands in WHERE through ordinary SQL truth
 semantics. See `queries/application/reflex-alert-threshold.sql`.
+Under compatibility backlog D3, the ranked report can also compare a float8
+column with an explicitly typed finite decimal string such as FLOAT8 '0.05'.
+This supports the configured Reflex alert threshold without storing a
+threshold row. Signed literals and decimal exponents are accepted within
+range. Overflow, underflow to zero from a nonzero decimal, and nonfinite
+literals are rejected. The cast also accepts NULL. Mixed-type comparisons
+and row-dependent text-to-float casts remain outside this slice.
 
 ## Relational capabilities
 
