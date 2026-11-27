@@ -46,7 +46,7 @@ or supplying a report with missing histories or oracle checks.
 
 ## Focused live boundaries
 
-The default worker suite retains 180 result cases plus rebuild and tenant reports:
+The default worker suite retains 181 result cases plus rebuild and tenant reports:
 
 - A memtable/checkpoint case and publication while a checkpoint upload is held.
 - Real result-table pgoutput decoding, PostgreSQL codec/support checks and
@@ -70,6 +70,7 @@ The default worker suite retains 180 result cases plus rebuild and tenant report
 - Reflex Engine opportunity ranking with a retractable float8 cutoff and exact binary output.
 - Reflex Engine alert threshold audit with a float8 comparison across two inputs.
 - Reflex Engine opportunity ranking filtered by its configured float8 threshold.
+- Reflex Engine opportunity ranking with a native float8 bounded score projection.
 - Multi-column latest-row LEFT, INNER and CROSS JOIN LATERAL, including all matching rows, distinct payloads, distinct offset pages, cutoff ties, post-cutoff predicates, and a joined left input.
 
 The tenant-storage scenario uses a small three-database, two-tenant fixture.
@@ -124,7 +125,7 @@ phases and the semantic-report verifier to pass. A unit or semantic-report
 failure still waits for live cleanup/evidence preservation before returning an
 error. In the full profile, the same isolated lanes run replication, the
 PostgreSQL expression-error corpus, the complete query matrix and operational
-harnesses. The full worker verifier requires 960 distinct result reports and
+harnesses. The full worker verifier requires 961 distinct result reports and
 the named rebuild, health, TLS, recovery, container and capacity evidence. The expression-error shards retain all 1,286 cases in the original
 order within each shard; the gate verifies each shard against the pinned corpus.
 The 80 composition-matrix histories also run in shards with complete transactions

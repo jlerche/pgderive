@@ -74,6 +74,11 @@ range. Overflow, underflow to zero from a nonzero decimal, and nonfinite
 literals are rejected. The cast also accepts NULL. Mixed-type comparisons
 and row-dependent text-to-float casts remain outside this slice.
 
+Compatibility backlog A6 and D3 extend the ranking report with a bounded
+score projection using `GREATEST(FLOAT8 '0', LEAST(FLOAT8 '1', score))`.
+The report keeps its raw score and ordering. For this SQL expression a NULL
+score yields the upper bound under PostgreSQL's scalar extrema rules.
+
 ## Relational capabilities
 
 All maintenance and finalization below run locally.

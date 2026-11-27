@@ -14,10 +14,11 @@ LABELS = ['opportunity_score', 'score_date', 'event_id', 'event_name', 'company_
 
 
 class Ranking(Exposures):
-    def __init__(self, output, minimum=None):
+    def __init__(self, output, mode='ranking'):
         super().__init__(output)
         self.scores = self.name + '.opportunity_scores'
-        self.minimum = minimum
+        self.minimum = '0.05' if mode == 'threshold' else None
+        self.clamp = mode == 'clamp'
         self.query = QUERY.with_name('reflex-ranking.sql').read_text().replace(
             'reflex.', self.name + '.').strip().removesuffix(';')
         self.sql(f"""ALTER TABLE {self.companies} ALTER COLUMN name TYPE text COLLATE "C";
@@ -42,9 +43,14 @@ class Ranking(Exposures):
                    ('s4','-5e-324','2024-01-31','e2','c2','subnormal'),
                    ('s5','-Infinity','2024-01-31','e2','c2','negative'),
                    ('other',NULL,'2024-02-01','e2','c2','other date')""")
-        if minimum is not None:
+        if self.clamp:
             self.query = self.query.replace(
-                'ORDER BY', f"AND os.opportunity_score >= FLOAT8 '{minimum}'\nORDER BY")
+                'ece.validation_status',
+                "ece.validation_status, GREATEST(FLOAT8 '0', LEAST(FLOAT8 '1', os.opportunity_score))"
+                " AS bounded_score")
+        if self.minimum is not None:
+            self.query = self.query.replace(
+                'ORDER BY', f"AND os.opportunity_score >= FLOAT8 '{self.minimum}'\nORDER BY")
             self.sql(f"""UPDATE {self.scores}
                 SET opportunity_score=CASE id
                     WHEN 's2' THEN '0.049999999999999996'::float8
@@ -53,7 +59,7 @@ class Ranking(Exposures):
                     ELSE opportunity_score END""")
 
     def verify(self):
-        self.verify_native(LABELS)
+        self.verify_native([*LABELS, 'bounded_score'] if self.clamp else LABELS)
         events = dict(self.read_rows('id,name', self.events))
         companies = dict(self.read_rows('id,name', self.companies))
         exposures = self.read_rows(
@@ -70,21 +76,26 @@ class Ranking(Exposures):
                 continue
             for exposed_event, exposed_company, exposure, evidence, status in exposures:
                 if (event, company) == (exposed_event, exposed_company):
-                    key = (score is not None, -float(score) if score is not None else 0,
+                    value = float(score) if score is not None else 0.0
+                    key = (score is not None, -value,
                            companies[company], identity, exposure)
                     payload = (score, day, event, events[event], companies[company], company,
                                *rest, evidence, status)
+                    if self.clamp:
+                        bounded = 1.0 if score is None else max(0.0, min(1.0, value))
+                        payload = (*payload, bounded)
                     ranked.append((key, payload))
         actual = self.read_rows(
             'opportunity_score::text,score_date::text,event_id,event_name,company_name,company_id,'
-            f'{measure_fields},model_version,feature_ref,evidence_refs::text,validation_status',
+            f'{measure_fields},model_version,feature_ref,evidence_refs::text,validation_status'
+            + (',bounded_score' if self.clamp else ''),
             self.name + '.groups')
         assert Counter(map(tuple, actual)) == Counter(payload for _, payload in sorted(ranked)[:3])
         assert self.acknowledgement_ahead().strip() == '0'
 
 
 def qualify(output, command, mode):
-    fixture = Ranking(output, minimum='0.05' if mode == 'threshold' else None)
+    fixture = Ranking(output, mode)
     s, x, c, e = fixture.scores, fixture.exposures, fixture.companies, fixture.events
     with fixture.managed():
         if fixture.minimum is not None:
@@ -101,7 +112,9 @@ def qualify(output, command, mode):
                     UPDATE {e} SET name='renamed' WHERE id='e2';
                     UPDATE {x} SET validation_status='verified' WHERE id='x4'""",
                 f"UPDATE {s} SET opportunity_score='-Infinity' WHERE id='s1'; "
-                f"UPDATE {s} SET opportunity_score=NULL WHERE id='s2'",
+                f"UPDATE {s} SET opportunity_score=NULL WHERE id='s2'"
+                + (f"; UPDATE {s} SET opportunity_score=CASE id WHEN 's3' THEN 0.45 ELSE 1.25 END "
+                   "WHERE id IN ('s3','s4')" if fixture.clamp else ''),
             ],
             final=f"DELETE FROM {s} WHERE id IN ('s2','s4'); UPDATE {s} SET opportunity_score='-0' WHERE id='s3'",
             normalized=fixture.query.replace('SELECT', 'select'),
@@ -114,4 +127,4 @@ def qualify(output, command, mode):
 
 
 if __name__ == '__main__':
-    run_modes(select_cases(('ranking', 'threshold')), qualify)
+    run_modes(select_cases(('ranking', 'threshold', 'clamp')), qualify)

@@ -253,7 +253,9 @@ shares the 16 MiB text expansion limit and is also subject to the normal
 record and sink limits. Scalar `GREATEST` and `LEAST` accept up to 64 integral
 or exact numeric arguments, resolve a common type, and ignore NULLs after
 evaluating the arguments. They return NULL when all arguments are NULL and
-keep the first tied value's representation. A list of bare NULL literals
+keep the first tied value's representation. Section A6 and D3 also admit
+homogeneous `float8` operands and bare NULLs. This uses native PostgreSQL
+ordering for finite values, infinities and signed zero. A list of bare NULL literals
 resolves to text. `sign(numeric)` returns numeric −1, 0, 1, or NaN with
 zero scale for finite results. `div` accepts integral and exact numeric
 arguments through the numeric signature and returns a numeric quotient
