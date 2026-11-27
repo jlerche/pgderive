@@ -2,9 +2,9 @@ import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { SourceTables } from "./source-tables.jsx";
 import { QueryActions } from "./query-actions.jsx";
-import { OperationalOverview, timestamp } from "./operational.jsx";
+import { OperationalOverview } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
-import { isNumeric, resultValue } from "./result-values.js";
+import { QueryResults } from "./query-results.jsx";
 import { useDetailName } from "./resources.js";
 import { request } from "./request.js";
 import { useMounted, useResource, useLiveResource } from "./resources.js";
@@ -117,28 +117,10 @@ export function QueryDetail() {
       <nav className="detail-tabs" aria-label="Query sections">{["overview", "results", "sql"].map((item) =>
         <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
       {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
-      {view === "results" && <><p className="field-help">{query.state !== "running" ? "The worker is not running. This view shows the last committed snapshot when one is available." : ""}</p><QueryResults key={path} path={path + "/results"} /></>}
+      {view === "results" && <><p className="field-help">{query.state !== "running" ? "The worker is not running. This view shows the last committed snapshot when one is available." : ""}</p><QueryResults key={path} path={path + "/results"} queryId={query.id} /></>}
       {view === "sql" && <><h2>{query.pending_definition ? "Last completed definition" : "SQL"}</h2><pre className="sql-panel">{query.sql}</pre></>}
     </>}
   </>;
-}
-
-function QueryResults({ path }) {
-  const { value: result, error } = useLiveResource(path);
-  return <section className="query-results"><h2>Results</h2>
-    <p className="muted">Sample of the latest committed result, refreshed automatically. Up to 100 rows.</p>
-    {error && <p role="alert">{error}</p>}
-    {!result && !error && <p role="status">Loading results…</p>}
-    {result && !result.ready && <p>No committed result is available yet.</p>}
-    {result?.ready && <>
-      <p className="field-help">{result.rows.length} sample rows · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
-      {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>
-        <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
-        <tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</td>)}</tr>)}</tbody>
-      </table></div>}
-      {result.has_more && <p className="muted">Showing the first 100 rows.</p>}
-    </>}
-  </section>;
 }
 
 function ConnectionLink({ query, base }) {

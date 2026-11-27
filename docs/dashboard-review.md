@@ -96,10 +96,11 @@ This tracks the supplied November 25 review. Work continues on
 - Failures: inline creation errors and a stopped-query panel exist. Structured
   categories, source locations/underlining and supported-SQL documentation links
   remain to be built. Retry does not make incompatible engine state compatible.
-- Results: snapshot timestamps/sample size are visible; exact row counts remain
-  on query details rather than performing a count per list row. Changed-row highlighting,
-  copy/export and proven key markers remain. Bag semantics mean keys cannot be
-  inferred merely from a displayed column name.
+- Results: bounded sample copy/JSON/CSV export and full-tuple multiset change
+  feedback are implemented. Sample changes do not claim source operations or row
+  identity. Exact row counts remain on query details rather than performing a
+  count per list row. Proven key markers remain; bag semantics mean keys cannot
+  be inferred merely from a displayed column name.
 - Navigation/polish: breadcrumbs/titles/tokens are present. Favicon, skeletons,
   avatar/account menu, mobile hamburger navigation and consistent neutral link
   styling and row hover/click-target improvements remain.
@@ -113,11 +114,11 @@ This tracks the supplied November 25 review. Work continues on
 ## Work remaining to close the review
 
 The two broad functional groups above overlap with the partial areas. Budget
-roughly **4–6 more focused slices** after account recovery, depending on how the engine
+roughly **4–5 more focused slices** after result sample tools, depending on how the engine
 telemetry work divides:
 
 - Auth-page copy and real terms/privacy destinations (business/legal content).
-- Result copy/export, change feedback and supported key/identity markers.
+- Supported key/identity markers when backed by proven engine metadata.
 - Cached list row counts without expensive count queries on every refresh.
 - Structured query failure categories, SQL locations and support-contract links.
 - Source commit-time/throughput telemetry and useful history/sparklines.

@@ -387,3 +387,27 @@ only that internal header, not caller-provided forwarding headers. The auth port
 must remain private to Envoy. When deploying behind another proxy, configure the
 edge trust boundary deliberately; the current setup measures Envoy's direct
 peer rather than accepting an arbitrary X-Forwarded-For address.
+
+### Result sample tools
+
+Results offers Copy JSON, Download JSON and Download CSV for the displayed
+committed sample (at most 100 rows), including empty results with column headers.
+These controls never execute the customer's SELECT or perform an unbounded
+export. JSON includes typed columns, raw string values, NULLs, sample timestamp,
+source LSN and the has_more flag. CSV uses raw values rather than display digit
+grouping, blank cells for NULL and quoted empty strings; spreadsheet import may
+conflate these. Formula-like cells (including headers) receive an apostrophe
+prefix for spreadsheet safety. Use JSON for exact value preservation, including
+large numbers and NULL/empty-string distinctions. Spreadsheet applications may
+reinterpret numeric CSV cells when importing them.
+
+New-in-sample highlighting compares complete tuples as multisets between
+successful refreshes, including duplicate multiplicities, independent of row
+order. It resets on a column-layout change or unavailable result. A row leaving
+an unordered, bounded sample does not prove a source deletion; highlights do not
+claim insert/update/delete events or a primary key. No key badges are inferred
+from names. A failed refresh retains its last sample with an explicit error and
+disables exports until refresh succeeds. Samples also age locally: exports disable
+when the last successful request is at least ten seconds old, even if a pending
+request has not failed yet. Download/copy actions capture one sample
+response; they never mix rows from different refreshes.
