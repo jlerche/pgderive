@@ -25,7 +25,7 @@ PostgreSQL computation fallback, or placement report.
 | Family | Implemented path and limits |
 | --- | --- |
 | Native scalar source codecs | Boolean, integral, text/varchar, UUID, date, timestamps, full interval and bounded exact numeric; source modifiers and environment captured |
-| Native float8 projection and ordered selection | Direct double precision output through snapshot, CDC, joins and cold restart. Round-trip text preserves finite values, signed zeros and infinities. Query-level ORDER BY and bounded selection order these values numerically, with signed zeros as peers. Source NaN is rejected because text transport loses its binary payload. Float8 predicate comparisons, window ordering, arithmetic, aggregates and source primary keys remain outside this slice. |
+| Native float8 projection, comparison and ordered selection | Direct double precision output through snapshot, CDC, joins and cold restart. Round-trip text preserves finite values, signed zeros and infinities. Query-level ORDER BY, bounded selection and predicates between two float8 operands compare numerically and treat signed zeros as equal. Source NaN is rejected because text transport loses its binary payload. Mixed-type coercions, float8 join keys, window ordering, arithmetic, aggregates and source primary keys remain outside this slice. |
 | Native bytea projection and expressions | Direct column output with exact bytes, NULLs and duplicates through snapshot, CDC, retractions and restart. Snapshot and replication use canonical hex transport. Local encode/decode support constant hex format. Scalar comparison and concatenation operate on native bytea. Ordered selection uses unsigned lexicographic byte order. INNER JOIN on opposite-side bytea columns uses exact-key probes. See `scripts/bytea_projection_harness.py` and `scripts/bytea_ordering_harness.py`. |
 | Native text[] projection | Canonical array text preserves rank, lower bounds, NULL elements and exact send bytes through retractions and restart. Cardinality and single-element subscripting are evaluated locally. See `scripts/text_array_projection_harness.py` and `scripts/text_array_operations_harness.py`. |
 | Native JSONB projection | Direct opaque columns preserve canonical text and exact binary output through snapshot, CDC, retractions and restart. JSONB payloads also survive ordered cutoffs on supported non-JSONB keys. Field and element extraction with -> and ->> runs locally, including filters and groups on extracted text. See `scripts/jsonb_projection_harness.py` and `scripts/jsonb_extraction_harness.py`. |
@@ -62,6 +62,10 @@ four joined sources. Its workload parameters are fixed, its output labels
 are unique, and source IDs break otherwise ambiguous ties. The fixture uses
 an explicit bytewise collation for the company-name sort.
 See `queries/application/reflex-ranking.sql`.
+The alert threshold audit applies Reflex's stored threshold policy to the
+joined score and alert rows. The comparison uses native float8 columns from
+both tables and rejects NULL operands in WHERE through ordinary SQL truth
+semantics. See `queries/application/reflex-alert-threshold.sql`.
 
 ## Relational capabilities
 
