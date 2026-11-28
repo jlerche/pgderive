@@ -418,6 +418,8 @@ fn distinct_on_matches_bound_prefix_and_admission_rules() -> Result<()> {
         "SELECT DISTINCT ON (auction,price) id FROM source.bid ORDER BY auction,auction",
         "SELECT DISTINCT ON (auction) price FROM source.bid",
         "SELECT DISTINCT ON (b.auction) b.price FROM source.bid b \
+         LEFT JOIN source.auction a ON b.auction=a.id ORDER BY b.auction,b.id,a.id",
+        "SELECT DISTINCT ON (b.auction) b.price FROM source.bid b \
          JOIN source.auction a ON b.auction=a.id ORDER BY b.auction,b.price DESC,b.id,a.id",
         "SELECT DISTINCT ON (1) auction AS k,price FROM source.bid ORDER BY k,price DESC LIMIT 2",
         "SELECT DISTINCT ON (k) auction AS k,price FROM source.bid ORDER BY 1,price",
@@ -445,9 +447,7 @@ fn distinct_on_matches_bound_prefix_and_admission_rules() -> Result<()> {
         "SELECT DISTINCT ON (b.auction) b.price FROM source.bid b \
          JOIN source.auction a ON b.auction=a.id ORDER BY b.auction",
         "SELECT DISTINCT ON (b.auction) b.price FROM source.bid b \
-         LEFT JOIN source.auction a ON b.auction=a.id ORDER BY b.auction,b.id,a.id",
-        "SELECT DISTINCT ON (b.auction) b.price FROM source.bid b \
-         LEFT JOIN source.auction a ON b.auction=a.id \
+         FULL JOIN source.auction a ON b.auction=a.id \
          JOIN source.bid c ON c.auction=a.id ORDER BY b.auction,b.id,a.id,c.id",
         "SELECT DISTINCT ON (auction) price FROM (SELECT auction,price FROM source.bid) b",
     ] {

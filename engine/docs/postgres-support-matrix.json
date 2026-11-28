@@ -568,6 +568,19 @@
       ]
     },
     {
+      "name": "abs",
+      "input_oids": [
+        701
+      ],
+      "result_oid": 701,
+      "expression": "abs(a.float_projection)",
+      "arguments": [
+        {
+          "column": "float_projection"
+        }
+      ]
+    },
+    {
       "name": "round",
       "input_oids": [
         1700

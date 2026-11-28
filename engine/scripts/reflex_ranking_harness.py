@@ -19,8 +19,13 @@ class Ranking(Exposures):
         self.scores = self.name + '.opportunity_scores'
         self.minimum = '0.05' if mode == 'threshold' else None
         self.clamp = mode == 'clamp'
-        self.winners = mode == 'winners'
-        query = 'reflex-ranked-company-winners.sql' if self.winners else 'reflex-ranking.sql'
+        self.magnitude = mode == 'magnitude'
+        self.optional_exposure = mode == 'optional-exposure'
+        self.winners = mode in ('winners', 'optional-exposure')
+        query = {
+            'winners': 'reflex-ranked-company-winners.sql',
+            'optional-exposure': 'reflex-company-winners-with-optional-exposure.sql',
+        }.get(mode, 'reflex-ranking.sql')
         self.query = QUERY.with_name(query).read_text().replace(
             'reflex.', self.name + '.').strip().removesuffix(';')
         self.sql(f"""ALTER TABLE {self.companies} ALTER COLUMN name TYPE text COLLATE "C";
@@ -45,6 +50,11 @@ class Ranking(Exposures):
                    ('s4','-5e-324','2024-01-31','e2','c2','subnormal'),
                    ('s5','-Infinity','2024-01-31','e2','c2','negative'),
                    ('other',NULL,'2024-02-01','e2','c2','other date')""")
+        if self.magnitude:
+            self.query = self.query.replace(
+                'ece.validation_status', 'ece.validation_status, abs(os.opportunity_score) AS magnitude')
+            self.query = self.query.replace(
+                'ORDER BY', "AND abs(os.opportunity_score) >= FLOAT8 '5e-324'\nORDER BY")
         if self.clamp:
             self.query = self.query.replace(
                 'ece.validation_status',
@@ -61,7 +71,8 @@ class Ranking(Exposures):
                     ELSE opportunity_score END""")
 
     def verify(self):
-        self.verify_native([*LABELS, 'bounded_score'] if self.clamp else LABELS)
+        extra = 'magnitude' if self.magnitude else 'bounded_score' if self.clamp else None
+        self.verify_native([*LABELS, extra] if extra else LABELS)
         events = dict(self.read_rows('id,name', self.events))
         companies = dict(self.read_rows('id,name', self.companies))
         exposures = self.read_rows(
@@ -76,23 +87,32 @@ class Ranking(Exposures):
                 continue
             if self.minimum is not None and (score is None or float(score) < float(self.minimum)):
                 continue
-            for exposed_event, exposed_company, exposure, evidence, status in exposures:
-                if (event, company) == (exposed_event, exposed_company):
-                    value = float(score) if score is not None else 0.0
-                    null_order = score is None if self.winners else score is not None
-                    key = (null_order, -value,
-                           companies[company], identity, exposure)
-                    payload = (score, day, event, events[event], companies[company], company,
-                               *rest, evidence, status)
-                    if self.clamp:
-                        bounded = 1.0 if score is None else max(0.0, min(1.0, value))
-                        payload = (*payload, bounded)
-                    ranked.append((key, payload))
+            if self.magnitude and (score is None or abs(float(score)) < 5e-324):
+                continue
+            matches = [(exposure, evidence, status)
+                       for exposed_event, exposed_company, exposure, evidence, status in exposures
+                       if (event, company) == (exposed_event, exposed_company)]
+            if self.optional_exposure and not matches:
+                matches.append(('', None, None))
+            for exposure, evidence, status in matches:
+                value = float(score) if score is not None else 0.0
+                null_order = score is None if self.winners else score is not None
+                key = (null_order, -value, companies[company], identity, exposure)
+                payload = (score, day, event, events[event], companies[company], company,
+                           *rest, evidence, status)
+                if self.clamp:
+                    bounded = 1.0 if score is None else max(0.0, min(1.0, value))
+                    payload = (*payload, bounded)
+                if self.magnitude:
+                    payload = (*payload, abs(value))
+                ranked.append((key, payload))
         actual = self.read_rows(
             'opportunity_score::text,score_date::text,event_id,event_name,company_name,company_id,'
             f'{measure_fields},model_version,feature_ref,evidence_refs::text,validation_status'
-            + (',bounded_score' if self.clamp else ''),
+            + (',magnitude::text' if self.magnitude else ',bounded_score' if self.clamp else ''),
             self.name + '.groups')
+        if self.magnitude:
+            actual = [(*row[:-1], float(row[-1])) for row in actual]
         if self.winners:
             by_company = {}
             for _, payload in sorted(ranked):
@@ -125,9 +145,12 @@ def qualify(output, command, mode):
                 f"UPDATE {s} SET opportunity_score='-Infinity' WHERE id='s1'; "
                 f"UPDATE {s} SET opportunity_score=NULL WHERE id='s2'"
                 + (f"; UPDATE {s} SET opportunity_score=CASE id WHEN 's3' THEN 0.45 ELSE 1.25 END "
-                   "WHERE id IN ('s3','s4')" if fixture.clamp else ''),
+                   "WHERE id IN ('s3','s4')" if fixture.clamp else '')
+                + (f"; DELETE FROM {x} WHERE id='x2'" if fixture.optional_exposure else ''),
             ],
-            final=f"DELETE FROM {s} WHERE id IN ('s2','s4'); UPDATE {s} SET opportunity_score='-0' WHERE id='s3'",
+            final=f"DELETE FROM {s} WHERE id IN ('s2','s4'); UPDATE {s} SET opportunity_score='-0' WHERE id='s3'"
+            + (f"; INSERT INTO {x}(id,event_id,company_id,evidence_refs,validation_status) "
+               "VALUES ('restored','e1','c1','[]','restored')" if fixture.optional_exposure else ''),
             normalized=fixture.query.replace('SELECT', 'select'),
             rejected=[],
         ))
@@ -138,4 +161,4 @@ def qualify(output, command, mode):
 
 
 if __name__ == '__main__':
-    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners')), qualify)
+    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners', 'optional-exposure', 'magnitude')), qualify)

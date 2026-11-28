@@ -106,11 +106,12 @@ They may stop before all keys are listed, provided no unrelated sort term
 has appeared. With unresolved peers, including absent ORDER BY, the existing
 logical tuple order supplies a deterministic winner.
 
-Compatibility backlog C1 also admits native INNER JOIN trees on publication
+Compatibility backlog C1 also admits native INNER and LEFT JOIN trees on publication
 tables under the same plain-column payload contract when ORDER BY proves
 a unique joined occurrence. The Reflex company winners reports select the
 highest stored score per company with explicit source ID tie-breakers. The
-four-table report retains the event and exposure details.
+four-table reports retain the event and exposure details. The LEFT JOIN
+variant keeps the winner when its exposure fields become NULL.
 
 The per-key selector retains all candidate identities and emits the winner at
 weight one. Retracting its last occurrence exposes the next candidate or removes

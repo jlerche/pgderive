@@ -84,6 +84,10 @@ a missing threshold. `COALESCE(a.threshold, FLOAT8 '0.05')` can supply the
 effective threshold in both the projection and comparison. Float8 COALESCE
 accepts explicitly typed float8 operands and bare NULLs.
 
+Compatibility backlog D3 admits strict `abs(float8)` for native floating-point
+magnitude filters and projections. It preserves subnormal magnitudes and
+infinity, maps negative zero to positive zero, and returns NULL for NULL.
+
 ## Relational capabilities
 
 All maintenance and finalization below run locally.
