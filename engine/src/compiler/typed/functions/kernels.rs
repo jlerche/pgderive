@@ -26,9 +26,6 @@ pub(super) fn evaluate(
             .divide_truncated(&crate::numeric::Numeric::parse(second()?)?)?
             .text()),
         Builtin::DateTrunc => crate::temporal::truncate(first, second()?, input_oid),
-        Builtin::Abs if input_oid == 1700 => {
-            Ok(crate::numeric::Numeric::parse(first)?.absolute().text())
-        }
         Builtin::Round | Builtin::Trunc | Builtin::Ceiling | Builtin::Floor => {
             let scale =
                 arguments.get(1).map(|value| value.parse::<i32>()).transpose()?.unwrap_or(0);
@@ -40,11 +37,10 @@ pub(super) fn evaluate(
             };
             Ok(crate::numeric::Numeric::parse(first)?.rounded(scale, mode)?.text())
         }
-        Builtin::Abs => {
-            let value = first.parse::<i64>()?.checked_abs().context("integral abs overflow")?;
-            super::super::check_width(value, input_oid)?;
-            Ok(value.to_string())
+        Builtin::Abs if input_oid == 1700 => {
+            Ok(crate::numeric::Numeric::parse(first)?.absolute().text())
         }
+        Builtin::Abs => absolute(first, input_oid),
         Builtin::Hex => hexadecimal(first, input_oid),
         Builtin::Encode => binary::encode_hex(first),
         Builtin::Decode => binary::decode_hex(first),
@@ -152,6 +148,16 @@ fn character(text: &str) -> Result<String> {
     ensure!(value != 0, "chr(0) is not permitted in PostgreSQL text");
     Ok(char::from_u32(value).context("invalid Unicode code point for chr")?.to_string())
 }
+fn absolute(text: &str, oid: u32) -> Result<String> {
+    if oid == 701 {
+        // Round-trip text retains every magnitude bit when removing the sign.
+        return Ok(text.strip_prefix('-').unwrap_or(text).to_owned());
+    }
+    let value = text.parse::<i64>()?.checked_abs().context("integral abs overflow")?;
+    super::super::check_width(value, oid)?;
+    Ok(value.to_string())
+}
+
 fn hexadecimal(text: &str, oid: u32) -> Result<String> {
     if oid == 20 {
         Ok(format!("{:x}", text.parse::<i64>()?))

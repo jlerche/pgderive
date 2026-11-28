@@ -126,6 +126,7 @@ const SIGNATURES: &[Signature] = &[
     Signature::strict("abs", &[21], 21, Builtin::Abs),
     Signature::strict("abs", &[23], 23, Builtin::Abs),
     Signature::strict("abs", &[20], 20, Builtin::Abs),
+    Signature::strict("abs", &[701], 701, Builtin::Abs),
     Signature::strict("abs", &[1700], 1700, Builtin::Abs),
     Signature::strict("round", &[1700], 1700, Builtin::Round),
     Signature::strict("round", &[1700, 23], 1700, Builtin::Round),

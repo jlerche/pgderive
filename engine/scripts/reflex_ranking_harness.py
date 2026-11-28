@@ -19,6 +19,7 @@ class Ranking(Exposures):
         self.scores = self.name + '.opportunity_scores'
         self.minimum = '0.05' if mode == 'threshold' else None
         self.clamp = mode == 'clamp'
+        self.magnitude = mode == 'magnitude'
         self.optional_exposure = mode == 'optional-exposure'
         self.winners = mode in ('winners', 'optional-exposure')
         query = {
@@ -49,6 +50,11 @@ class Ranking(Exposures):
                    ('s4','-5e-324','2024-01-31','e2','c2','subnormal'),
                    ('s5','-Infinity','2024-01-31','e2','c2','negative'),
                    ('other',NULL,'2024-02-01','e2','c2','other date')""")
+        if self.magnitude:
+            self.query = self.query.replace(
+                'ece.validation_status', 'ece.validation_status, abs(os.opportunity_score) AS magnitude')
+            self.query = self.query.replace(
+                'ORDER BY', "AND abs(os.opportunity_score) >= FLOAT8 '5e-324'\nORDER BY")
         if self.clamp:
             self.query = self.query.replace(
                 'ece.validation_status',
@@ -65,7 +71,8 @@ class Ranking(Exposures):
                     ELSE opportunity_score END""")
 
     def verify(self):
-        self.verify_native([*LABELS, 'bounded_score'] if self.clamp else LABELS)
+        extra = 'magnitude' if self.magnitude else 'bounded_score' if self.clamp else None
+        self.verify_native([*LABELS, extra] if extra else LABELS)
         events = dict(self.read_rows('id,name', self.events))
         companies = dict(self.read_rows('id,name', self.companies))
         exposures = self.read_rows(
@@ -79,6 +86,8 @@ class Ranking(Exposures):
             if day != '2024-01-31' or rest[-2] != 'fixture-v1' or event not in events or company not in companies:
                 continue
             if self.minimum is not None and (score is None or float(score) < float(self.minimum)):
+                continue
+            if self.magnitude and (score is None or abs(float(score)) < 5e-324):
                 continue
             matches = [(exposure, evidence, status)
                        for exposed_event, exposed_company, exposure, evidence, status in exposures
@@ -94,12 +103,16 @@ class Ranking(Exposures):
                 if self.clamp:
                     bounded = 1.0 if score is None else max(0.0, min(1.0, value))
                     payload = (*payload, bounded)
+                if self.magnitude:
+                    payload = (*payload, abs(value))
                 ranked.append((key, payload))
         actual = self.read_rows(
             'opportunity_score::text,score_date::text,event_id,event_name,company_name,company_id,'
             f'{measure_fields},model_version,feature_ref,evidence_refs::text,validation_status'
-            + (',bounded_score' if self.clamp else ''),
+            + (',magnitude::text' if self.magnitude else ',bounded_score' if self.clamp else ''),
             self.name + '.groups')
+        if self.magnitude:
+            actual = [(*row[:-1], float(row[-1])) for row in actual]
         if self.winners:
             by_company = {}
             for _, payload in sorted(ranked):
@@ -148,4 +161,4 @@ def qualify(output, command, mode):
 
 
 if __name__ == '__main__':
-    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners', 'optional-exposure')), qualify)
+    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners', 'optional-exposure', 'magnitude')), qualify)

@@ -182,6 +182,7 @@ class SupportFixture(SqlFixture):
             items=CASE WHEN id IN (1,2) THEN ARRAY['x',NULL,'NULL'] WHEN id=3 THEN '{{}}'::text[] END,
             payload=CASE WHEN id IN (1,2) THEN pg_catalog.decode('00ff80','hex') WHEN id=3 THEN ''::bytea END,
             hex_input=CASE WHEN id IN (1,2) THEN ' aF 01 ' WHEN id=3 THEN '' END,
+            float_projection=CASE WHEN id IN (1,2) THEN '-0.05'::float8 WHEN id=3 THEN '-0'::float8 END,
             span=CASE WHEN id=4 THEN NULL ELSE 'P1Y1M1DT2H3M4.123456S'::interval END''')
         self.query = ('SELECT ' + ','.join(case['expression'] + ' AS ' + label
                       for case, label in zip(self.cases, self.labels))
