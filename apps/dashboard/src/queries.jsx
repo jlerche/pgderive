@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronRight, Plug, Plus } from "lucide-react";
+import { CopyButton, InfoTip } from "./console-controls.jsx";
 import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { SourceTables } from "./source-tables.jsx";
@@ -46,11 +48,10 @@ function QueryForm({ connections, loadError }) {
     finally { if (mounted.current) setPending(false); }
   }
   return <div className="form-page query-editor">
-    <Link className="back-link" to={base + "/queries"}>← Queries</Link>
     <h1>New query</h1><p className="muted">pgderive will build the initial result and keep it up to date as your data changes.</p>
     {loadError && <p role="alert">{loadError}</p>}
     {!connections && !loadError && <p role="status">Loading connections…</p>}
-    {connections?.length === 0 && <div className="empty-state"><h2>Add a connection first</h2><p>A query needs a PostgreSQL connection.</p><Link className="button" to={base + "/connections/new"}>Add connection</Link></div>}
+    {connections?.length === 0 && <div className="empty-state"><h2>Add a connection first</h2><p>A query needs a PostgreSQL connection.</p><Link className="button" to={base + "/connections/new"}><Plus />Add connection</Link></div>}
     {connections?.length > 0 && <form onSubmit={create}>
       <fieldset className="query-fields" disabled={pending}>
         <div className="form-columns">
@@ -86,8 +87,8 @@ function Publication({ path }) {
     {error && <span role="alert">Check that the connection can reach PostgreSQL.</span>}
     {items?.length === 0 && <span role="alert">Set up a publication with REPLICA IDENTITY FULL on its tables before creating a query.</span>}
   </label>
-    <Link to={base + "/connections/" + path.split("/").at(-2) + "?view=sources"}>Source tables and publication setup →</Link>
-    {publication && <details><summary>View tables and columns in this publication</summary><SourceTables key={publication} path={path.replace(/publications$/, "sources") + "?publication=" + encodeURIComponent(publication)} setupLink={base + "/connections/" + path.split("/").at(-2) + "?view=sources"} /></details>}
+    <Link to={base + "/connections/" + path.split("/").at(-2) + "?view=sources"}>Source tables and publication setup <ChevronRight /></Link>
+    {publication && <details><summary className="chevron-summary"><ChevronDown />Tables and columns</summary><SourceTables key={publication} path={path.replace(/publications$/, "sources") + "?publication=" + encodeURIComponent(publication)} setupLink={base + "/connections/" + path.split("/").at(-2) + "?view=sources"} /></details>}
   </div>;
 }
 
@@ -103,27 +104,19 @@ export function QueryDetail() {
     {error && <p role="alert">{error}</p>}
     {!query && !error && <p role="status">Loading query…</p>}
     {query && <>
-      <div className="page-heading"><h1>{query.name}</h1><div className="query-header-actions"><StatusBadge state={query.state} /><QueryActions key={path} query={query} path={path} /></div></div>
-      <ConnectionLink query={query} base={base} />
-      {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
-      {query.state === "restarting" && <p role="status">Stopping the current worker and resuming this query from its durable progress. Existing results are preserved.</p>}
-      {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
-      {query.state === "failed" && <section className="query-failure"><h2>{query.operation === "delete" ? "Deletion stopped" : query.operation === "rebuild" ? "Rebuild stopped" : "Query stopped"}</h2><QueryError error={{ message: query.error, diagnostic: query.error_diagnostic }} connectionHref={base + "/connections/" + query.connection_id} /><p className="field-help">Fix the source or permission issue, then retry. Retry continues the requested operation; incompatible query state requires an explicit rebuild.</p></section>}
-      {query.state === "rebuilding" && <p role="status">Stopping maintenance and building a fresh snapshot. The previous result remains available until cutover. This page updates automatically.</p>}
-      {query.state === "deleting" && <p role="status">Stopping the worker and removing query-owned results, replication slots, and engine state. Source tables are preserved.</p>}
-      {query.pending_definition && <section className="query-failure"><h2>Requested replacement: {query.pending_definition.name}</h2><pre className="sql-panel">{query.pending_definition.sql}</pre><p className="field-help">This operation is pending. A failed rebuild may already have published the replacement while cleanup is unfinished. Retry continues the same operation; Delete removes all generations.</p></section>}
-      {query.state === "pausing" && <p role="status">Finishing in-flight work and confirming the worker has stopped. If the source is unavailable, pause confirmation may take longer.</p>}
-      {query.state === "paused" && <p className="muted">Paused. Existing results and the replication slot are retained. PostgreSQL may continue retaining WAL until you resume.</p>}
-      {query.state === "running" && <p className="muted">The query worker is running. Overview shows source progress and engine health.</p>}
+      <div className="page-heading"><div><h1>{query.name}</h1><ConnectionLink query={query} base={base} /></div><div className="query-header-actions"><StatusBadge state={query.state} /><QueryActions key={path} query={query} path={path} /></div></div>
+      {query.state === "failed" && <section className="query-failure"><h2>{query.operation === "delete" ? "Deletion stopped" : query.operation === "rebuild" ? "Rebuild stopped" : "Query stopped"}</h2><QueryError error={{ message: query.error, diagnostic: query.error_diagnostic }} connectionHref={base + "/connections/" + query.connection_id} /><InfoTip label="Retry and rebuild guidance">Retry continues the current operation. Incompatible query state requires an explicit rebuild.</InfoTip></section>}
+      {query.pending_definition && <section className="query-failure"><h2>Requested replacement: {query.pending_definition.name}</h2><pre className="sql-panel">{query.pending_definition.sql}</pre><p className="field-help inline-label">Replacement pending <InfoTip label="About the pending replacement">A failed rebuild may have published the replacement before cleanup stopped. Retry continues the operation; Delete removes all generations.</InfoTip></p></section>}
       <nav className="detail-tabs" aria-label="Query sections">{["overview", "results", "sql"].map((item) =>
         <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
       {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
-      {view === "results" && <><p className="field-help">{query.state !== "running" ? "The worker is not running. This view shows the last committed snapshot when one is available." : ""}</p><QueryResults key={path} path={path + "/results"} queryId={query.id} /></>}
-      {view === "sql" && <><h2>{query.pending_definition ? "Last completed definition" : "SQL"}</h2><pre className="sql-panel">{query.sql}</pre></>}
+      {view === "results" && <QueryResults key={path} path={path + "/results"} queryId={query.id} />}
+      {view === "sql" && <section><div className="section-heading"><h2>{query.pending_definition ? "Last completed definition" : "SQL"}</h2><CopyButton value={query.sql} label="Copy SQL" /></div>
+        <Suspense fallback={<p role="status">Loading SQL…</p>}><SqlEditor value={query.sql} readOnly /></Suspense></section>}
     </>}
   </>;
 }
 
 function ConnectionLink({ query, base }) {
-  return <div className="query-connection"><Link to={base + "/connections/" + query.connection_id}>{query.connection_name}</Link></div>;
+  return <div className="query-connection"><Link to={base + "/connections/" + query.connection_id}><Plug />{query.connection_name}</Link>{query.publication && <><span aria-hidden="true">·</span><span>Publication <code>{query.publication}</code></span></>}</div>;
 }

@@ -34,7 +34,7 @@ const theme = EditorView.theme({
   ".cm-searchMatch": { backgroundColor: "var(--surface-selected)", outline: "1px solid var(--border-control)" },
 });
 
-export default function SqlEditor({ value, onChange, disabled, describedBy, diagnostic }) {
+export default function SqlEditor({ value, onChange, disabled, readOnly, describedBy, diagnostic }) {
   const host = useRef(null);
   const editor = useRef(null);
   const callback = useRef(onChange);
@@ -55,7 +55,7 @@ export default function SqlEditor({ value, onChange, disabled, describedBy, diag
             return true;
           } }])),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) callback.current(update.state.doc.toString());
+            if (update.docChanged) callback.current?.(update.state.doc.toString());
           }),
         ],
       }),
@@ -73,10 +73,10 @@ export default function SqlEditor({ value, onChange, disabled, describedBy, diag
 
   useEffect(() => {
     editor.current?.dispatch({ effects: controls.current.reconfigure([
-      EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled),
-      EditorView.contentAttributes.of({ role: "textbox", "aria-label": "SQL", "aria-multiline": "true", "aria-disabled": String(disabled), "aria-describedby": describedBy, spellcheck: "false" }),
+      EditorState.readOnly.of(Boolean(disabled || readOnly)), EditorView.editable.of(!disabled && !readOnly),
+      EditorView.contentAttributes.of({ role: "textbox", "aria-label": "SQL", "aria-multiline": "true", "aria-disabled": String(Boolean(disabled)), "aria-readonly": String(Boolean(readOnly)), ...(readOnly && { tabindex: "0" }), "aria-describedby": describedBy, spellcheck: "false" }),
     ]) });
-  }, [disabled, describedBy]);
+  }, [disabled, readOnly, describedBy]);
 
   useEffect(() => {
     const view = editor.current;

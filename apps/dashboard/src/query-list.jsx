@@ -1,3 +1,5 @@
+import { ChevronRight, Plus, Table2 } from "lucide-react";
+import { RelativeTime } from "./console-controls.jsx";
 import React from "react";
 import { TableLoading } from "./table-loading.jsx";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
@@ -31,11 +33,11 @@ export function Queries({ connectionId = null }) {
     setSearch(next, { replace: true });
   }
   return <>
-    <div className="page-heading"><div>{connectionId ? <h2>Queries</h2> : <h1>Queries</h1>}</div><Link className="button" to={create}>New query</Link></div>
+    <div className="page-heading"><div>{connectionId ? <h2>Queries</h2> : <h1>Queries</h1>}</div><Link className="button" to={create}><Plus />New query</Link></div>
     {error && <p role="alert">{error}</p>}
     {!scoped && !error && <TableLoading label="Loading queries" columns={connectionId ? 5 : 6} />}
     {scoped && <>
-      {scoped.length === 0 ? <div className="empty-state"><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={create}>New query →</Link></div> : <>
+      {scoped.length === 0 ? <div className="empty-state"><Table2 className="empty-icon" /><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={create}>New query <ChevronRight /></Link></div> : <>
         <div className="query-list-filters" role="search" aria-label="Filter queries">
           <label>Search<input type="search" value={text} onChange={(event) => update("q", event.target.value)} placeholder="Query, connection, database, or publication" /></label>
           <label>Status<select value={status} onChange={(event) => update("status", event.target.value)}>
@@ -45,7 +47,7 @@ export function Queries({ connectionId = null }) {
           {filtered && <button className="secondary" onClick={clear}>Clear filters</button>}
         </div>
         <p className="field-help" role="status">{items.length} of {scoped.length} {scoped.length === 1 ? "query" : "queries"}{error ? " · Refresh failed; showing the last loaded list." : ""}</p>
-        {items.length === 0 ? <div className="empty-state"><h2>No matching queries</h2><p>Try another search or status.</p><button className="secondary" onClick={clear}>Clear filters</button></div> : <div className="table-wrap"><table className="query-list-table linked-rows">
+        {items.length === 0 ? <div className="empty-state"><Table2 className="empty-icon" /><h2>No matching queries</h2><p>Try another search or status.</p><button className="secondary" onClick={clear}>Clear filters</button></div> : <div className="table-wrap"><table className="query-list-table linked-rows">
           <thead><tr><th scope="col">Name</th><th scope="col">Status</th>{!connectionId && <th scope="col">Connection</th>}<th scope="col" className="numeric">Rows</th><th scope="col">Last source commit</th><th scope="col">Created</th></tr></thead>
           <tbody>{items.map((query) => <tr key={query.id}>
             <td><Link className="row-link" to={base + "/queries/" + query.id}>{query.name}</Link><span className="query-list-secondary">Publication: {query.publication}</span></td>
@@ -53,10 +55,10 @@ export function Queries({ connectionId = null }) {
             {!connectionId && <td><Link to={base + "/connections/" + query.connection_id}>{query.connection_name}</Link><Endpoint endpoint={query.connection_endpoint} /></td>}
             <CountCell count={query.output_count} elapsedMs={Math.max(0, now - (requestedAt ?? now))} failed={Boolean(error)} />
             <td>{query.operational?.source_commit_at
-              ? <time dateTime={query.operational.source_commit_at} title="Last published source commit">{timestamp(query.operational.source_commit_at)}</time>
-              : <span className="muted">No source commit recorded</span>}
-              <div className="query-list-secondary">Observed {query.operational?.source_observed_at ? <time dateTime={query.operational.source_observed_at}>{timestamp(query.operational.source_observed_at)}</time> : "never"}</div></td>
-            <td><time dateTime={query.created_at}>{timestamp(query.created_at)}</time></td>
+              ? <RelativeTime value={query.operational.source_commit_at} now={now} />
+              : <span className="muted">—</span>}
+              <div className="query-list-secondary">Observed {query.operational?.source_observed_at ? <RelativeTime value={query.operational.source_observed_at} now={now} /> : "never"}</div></td>
+            <td><RelativeTime value={query.created_at} now={now} /></td>
           </tr>)}</tbody>
         </table></div>}
       </>}
@@ -71,6 +73,5 @@ function Endpoint({ endpoint }) {
 
 function CountCell({ count, elapsedMs, failed }) {
   const value = outputCount(count, elapsedMs, failed);
-  const age = value.age == null ? "" : value.age < 60 ? `${Math.floor(value.age)}s ago` : `${Math.floor(value.age / 60)}m ago`;
-  return <td className="numeric" title={count?.ready ? `Measured ${timestamp(count.measured_at)} · source position ${count.end_lsn}` : undefined}>{value.text}<span className="query-list-secondary">{value.label}{count?.ready && <><br /><time dateTime={count.measured_at}>{age || timestamp(count.measured_at)}</time></>}</span></td>;
+  return <td className="numeric" title={count?.ready ? `Measured ${timestamp(count.measured_at)} · source position ${count.end_lsn}` : undefined}>{value.text}<span className="query-list-secondary">{value.label}</span></td>;
 }

@@ -1,3 +1,5 @@
+import { Copy, Download } from "lucide-react";
+import { closeDisclosure, Disclosure, InfoTip } from "./console-controls.jsx";
 import React, { useEffect, useState } from "react";
 import { TableLoading } from "./table-loading.jsx";
 import { useLiveResource, useMounted, useObservationClock } from "./resources.js";
@@ -35,12 +37,11 @@ function SampleTools({ result, filename, stale }) {
     } catch { setError("Could not download the sample. Try again."); }
   }
   return <>
-    <div className="sample-tools" aria-label="Export displayed sample">
-      <button className="secondary" disabled={pending || stale} onClick={copy}>{pending ? "Copying…" : "Copy JSON"}</button>
-      <button className="secondary" disabled={stale} onClick={() => download("csv")}>Download CSV</button>
-      <button className="secondary" disabled={stale} onClick={() => download("json")}>Download JSON</button>
-    </div>
-    <details className="field-help"><summary>Export formats</summary><p>JSON preserves exact values and NULLs. CSV leaves NULL cells blank and prefixes formula-like cells with an apostrophe for spreadsheet safety. Exports contain only this sample, up to 100 rows.</p></details>
+    {!stale && <Disclosure label="Export" icon={Download} className="sample-tools">
+      <button type="button" className="secondary" disabled={pending} onClick={(event) => { closeDisclosure(event); void copy(); }}><Copy />Copy JSON</button>
+      <button type="button" className="secondary" onClick={(event) => { closeDisclosure(event); download("csv"); }}><Download />Download CSV</button>
+      <button type="button" className="secondary" onClick={(event) => { closeDisclosure(event); download("json"); }}><Download />Download JSON</button>
+    </Disclosure>}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
   </>;
 }
@@ -57,25 +58,23 @@ export function QueryResults({ path, queryId }) {
   }, [result]);
   const current = comparison.result === result ? comparison.changes : sampleChanges(null, result);
   const added = new Set(current.added);
-  return <section className="query-results"><h2>Results</h2>
-    <p className="muted">Sample of the latest committed result, refreshed automatically. Up to 100 rows.</p>
+  return <section className="query-results">
+    <div className="section-heading"><h2 className="inline-label">Results <InfoTip label="About result samples">
+      Up to 100 committed rows, refreshed automatically. Highlights mark new sample rows; order and membership can change. JSON preserves exact values and NULLs. CSV leaves NULL cells blank and escapes formula-like values.
+      {result?.ready && result.end_lsn && <> Snapshot {timestamp(result.measured_at)} · Source position <code>{result.end_lsn}</code>.</>}
+    </InfoTip></h2>{result?.ready && <SampleTools result={result} filename={`pgderive-query-${queryId}-sample`} stale={stale} />}</div>
     {error && <p role="alert">{error}</p>}
-    {stale && result?.ready && <p role="status">Showing the last successful sample. Exports are disabled until a fresh sample arrives.</p>}
+    {stale && result?.ready && <p role="status">Last successful sample · Export unavailable</p>}
     {!result && !error && <TableLoading label="Loading results" columns={4} />}
     {result && !result.ready && <p>No committed result is available yet.</p>}
     {result?.ready && <>
-      {result.proven_key?.length > 0 && <p className="field-help">
-        Proven result key {result.proven_key.map((name) => <code key={name}>{name}</code>).reduce((items, name) => [items, ", ", name])}
-      </p>}
-      <p className="field-help">{result.rows.length} sample rows · {stale ? "Last successful check" : "Checked"} {checked} ago · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
-      <SampleTools result={result} filename={`pgderive-query-${queryId}-sample`} stale={stale} />
+      <p className="field-help">
+        {result.rows.length} sample rows{result.has_more ? " (limited to 100)" : ""} · {stale ? "Last checked" : "Checked"} {checked} ago</p>
       <p className="sample-change-status" role="status">{current.comparable && (added.size || current.removed) ? `${added.size} ${added.size === 1 ? "row" : "rows"} appeared · ${current.removed} ${current.removed === 1 ? "row" : "rows"} left the sample since the previous refresh.` : ""}</p>
-      <p className="field-help">Highlights show new sample rows. Sample order and membership can change.</p>
-      {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>
+      {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap results-table"><table>
         <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}{result.proven_key?.includes(column.name) && <span className="result-key-marker" title="Part of the proven result key">Key</span>}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
         <tbody>{result.rows.map((row, index) => <tr key={index} className={added.has(index) ? "sample-row-added" : undefined} title={added.has(index) ? "New in this sample" : undefined}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</td>)}</tr>)}</tbody>
       </table></div>}
-      {result.has_more && <p className="muted">More rows exist. This view and its exports contain only 100 sample rows.</p>}
     </>}
   </section>;
 }

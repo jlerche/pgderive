@@ -1,3 +1,4 @@
+import { Wordmark } from "./console-controls.jsx";
 import React, { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { request } from "./request.js";
@@ -28,7 +29,7 @@ export function VerifyEmail({ user }) {
 export function VerificationPage({ user }) {
   const location = useLocation();
   const failure = new URLSearchParams(location.search).get("error");
-  return <div className="auth-page"><Link className="wordmark" to="/">Pgderive</Link><main className="auth-card"><h1>{user?.emailVerified ? "Email verified" : "Verify your email"}</h1>
+  return <div className="auth-page"><Wordmark /><main className="auth-card"><h1>{user?.emailVerified ? "Email verified" : "Verify your email"}</h1>
     {failure && !user?.emailVerified && <p role="alert">This verification link is invalid or expired. Sign in to request a new link, or use the button below if you are already signed in.</p>}
     {user?.emailVerified ? <><p>Your email address is verified.</p><Link to="/">Open dashboard</Link></> : user ? <><VerifyEmail user={user} /><p><Link to="/">Continue to dashboard</Link></p></> : <><p>Sign in to check your email verification status or request a new link.</p><Link to="/sign-in" state={{ from: "/verify-email" }}>Sign in</Link></>}
   </main></div>;

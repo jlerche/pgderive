@@ -1,3 +1,5 @@
+import { ChevronLeft } from "lucide-react";
+import { Wordmark } from "./console-controls.jsx";
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { request } from "./request.js";
@@ -36,9 +38,9 @@ export function NewOrganization({ user, organizations, onCreated, onSignOut, loa
 
   return (
     <div className="auth-page">
-      <Link className="wordmark" to="/">Pgderive</Link>
+      <Wordmark />
       <main className="auth-card">
-        {existing && <Link className="back-link" to={organizationUrl(existing.slug) + "/queries"}>← Back to workspace</Link>}
+        {existing && <Link className="back-link" to={organizationUrl(existing.slug) + "/queries"}><ChevronLeft />Back to workspace</Link>}
         <h1>Create an organization</h1>
         <p className="muted">Your team’s connections and queries live here.</p>
         <form onSubmit={create}>

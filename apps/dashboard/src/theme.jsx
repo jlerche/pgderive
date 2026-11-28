@@ -1,32 +1,47 @@
-import React, { useState } from "react";
+import React, { useSyncExternalStore } from "react";
+import { Monitor, Moon, Sun } from "lucide-react";
+import { Disclosure } from "./console-controls.jsx";
 
 const storageKey = "pgderive-theme";
 const root = document.documentElement;
-
+const system = window.matchMedia("(prefers-color-scheme: dark)");
+const options = [["light", "Light", Sun], ["dark", "Dark", Moon], ["system", "System", Monitor]];
+let preference = "light";
+const listeners = new Set();
 try {
-  if (localStorage.getItem(storageKey) === "dark") root.dataset.theme = "dark";
+  const stored = localStorage.getItem(storageKey);
+  if (options.some(([value]) => value === stored)) preference = stored;
 } catch {
-  // The default theme works when storage is unavailable.
+  // Keep the default when storage is unavailable.
+}
+function applyTheme() {
+  root.dataset.theme = preference === "system" ? (system.matches ? "dark" : "light") : preference;
+}
+applyTheme();
+system.addEventListener("change", applyTheme);
+
+function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+function currentPreference() { return preference; }
+
+function changeTheme(value) {
+  preference = value;
+  applyTheme();
+  for (const listener of listeners) listener();
+  try { localStorage.setItem(storageKey, value); } catch { /* Keep the in-page choice. */ }
+}
+
+export function ThemeOptions() {
+  const theme = useSyncExternalStore(subscribe, currentPreference);
+  return <div className="theme-options" role="group" aria-label="Appearance">
+    {options.map(([value, label, Icon]) => <button key={value} type="button" className="secondary" aria-pressed={theme === value} onClick={() => changeTheme(value)}><Icon />{label}</button>)}
+  </div>;
 }
 
 export function ThemeSelect() {
-  const [theme, setTheme] = useState(root.dataset.theme === "dark" ? "dark" : "light");
-
-  function changeTheme(event) {
-    const value = event.target.value;
-    root.dataset.theme = value;
-    setTheme(value);
-    try {
-      localStorage.setItem(storageKey, value);
-    } catch {
-      // Keep the selection for the current page.
-    }
-  }
-
-  return <label className="theme-select">Appearance
-    <select value={theme} onChange={changeTheme}>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
-  </label>;
+  const theme = useSyncExternalStore(subscribe, currentPreference);
+  const [, label, Icon] = options.find(([value]) => value === theme);
+  return <Disclosure label={"Appearance (" + label + ")"} icon={Icon} iconOnly className="appearance-picker"><ThemeOptions /></Disclosure>;
 }

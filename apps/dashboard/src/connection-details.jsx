@@ -1,8 +1,8 @@
+import { CircleAlert, CircleCheck, CircleX } from "lucide-react";
+import { byteSize, InfoTip, RelativeTime } from "./console-controls.jsx";
 import React from "react";
 import { Link } from "react-router-dom";
 import { useLiveResource } from "./resources.js";
-import { timestamp } from "./operational.jsx";
-import { resultValue } from "./result-values.js";
 
 export function ConnectionOverview({ connection }) {
   const endpoint = connection.endpoint;
@@ -18,15 +18,17 @@ export function ConnectionOverview({ connection }) {
     <section><h2>Database</h2><dl className="connection-properties">
       {[["Host",endpoint?.host],["Port",endpoint?.port],["Database",endpoint?.database],["User",endpoint?.user],["Transport",endpoint?.transport === "unencrypted" ? "Unencrypted" : endpoint?.transport === "TLS (verified)" ? "TLS (verified)" : "Not available"],["PostgreSQL version",details?.postgres_version]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Not available"}</dd></div>)}
     </dl></section>
-    <section><h2>Credentials</h2><p className="field-help">Encrypted at rest · last saved {timestamp(connection.credentials_updated_at)}. Rotate the PostgreSQL password in Edit; running queries restart from durable progress.</p></section>
-    <section className="connection-checks"><h2>Replication setup</h2>
-      <p className="muted">Ready confirms SQL connectivity. These setup observations help you prepare the database; every query verifies its publication, SQL, and streaming access when it starts.</p>
-      <p className="field-help">Database details last observed {timestamp(connection.diagnostics_at)}. Credentials stay on the server.</p>
-      {!details && <p role="status">Setup details are unavailable. The connection role may not have access to the required PostgreSQL catalogs.</p>}
-      <ul className="setup-checks">{checks.map((check) => <li key={check.name}>
-        <div className="setup-check-heading"><strong>{check.name}</strong><span className={"check-label " + (check.passed ? "passed" : "attention")}>{check.passed ? "Passed" : check.known ? "Needs setup" : "Review"}</span></div>
-        <p>{check.value || "Not observed"}</p>{!check.passed && <p className="field-help">{check.fix}</p>}
-      </li>)}</ul>
+    <section><h2>Credentials</h2><p className="field-help">Encrypted · Updated <RelativeTime value={connection.credentials_updated_at} /></p></section>
+    <section className="connection-checks"><h2 className="inline-label">Replication setup <InfoTip label="About replication checks">Ready confirms SQL connectivity. Query activation verifies its publication, SQL, and streaming access.</InfoTip></h2>
+      <p className="field-help">Observed <RelativeTime value={connection.diagnostics_at} /></p>
+      {!details && <p role="status">Setup details unavailable</p>}
+      <ul className="setup-checks">{checks.map((check) => {
+        const Icon = check.passed ? CircleCheck : check.known ? CircleX : CircleAlert;
+        const status = check.passed ? "Passed" : check.known ? "Needs setup" : "Review";
+        return <li key={check.name}>
+        <div className="setup-check-heading"><strong>{check.name}</strong><span className={"check-label " + (check.passed ? "passed" : check.known ? "check-failed" : "attention")} title={status}><Icon /><span className="sr-only">{status}</span></span></div>
+        <p className="inline-label">{check.value || "—"}{!check.passed && <InfoTip label={check.name + " guidance"}>{check.fix}</InfoTip>}</p>
+      </li>; })}</ul>
     </section>
     <section><h2>Publications</h2>{details?.publications?.length > 0 ? <ul className="publication-list">{details.publications.map((name) => <li key={name}><code>{name}</code></li>)}</ul> : <p className="muted">No publications observed.</p>}</section>
   </>;
@@ -34,16 +36,15 @@ export function ConnectionOverview({ connection }) {
 
 export function ConnectionSlots({ path, base }) {
   const { value: result, error } = useLiveResource(path + "/slots", 10000);
-  return <section><h2>Replication slots</h2>
-    <p className="muted">Only slots assigned to this organization’s queries on this connection are shown. Retained WAL can consume source database storage even when a query is idle.</p>
+  return <section><h2 className="inline-label">Replication slots <InfoTip label="About replication slots">Only slots assigned to this organization are shown. Retained WAL can consume source storage while idle.</InfoTip></h2>
     {error && <p role="alert">{error}</p>}
     {!result && !error && <p role="status">Loading slot observations…</p>}
     {result?.available === false && <p role="alert">Slot metrics are unavailable. Check source connectivity and the connection role’s catalog visibility.</p>}
     {result?.available && (result.slots.length === 0 ? <p>No pgderive slots have been assigned on this connection.</p> : <div className="table-wrap"><table>
       <thead><tr><th>Query / slot</th><th>Active at observation</th><th className="numeric">Retained WAL</th><th>WAL state</th><th>Observed</th></tr></thead>
       <tbody>{result.slots.map((slot) => <tr key={slot.name}><td><Link to={base + "/queries/" + slot.query_id}>{slot.query_name}</Link><div className="slot-name mono">{slot.name}</div></td>
-        <td>{slot.exists ? slot.active ? "Yes" : "No" : "Missing"}</td><td className="numeric">{slot.retained_wal_bytes == null ? "Not available" : resultValue(slot.retained_wal_bytes,"numeric") + " bytes"}</td>
-        <td>{slot.invalidation_reason || slot.wal_status || "Not available"}</td><td>{timestamp(slot.observed_at)}</td></tr>)}</tbody>
+        <td>{slot.exists ? slot.active ? "Yes" : "No" : "Missing"}</td><td className="numeric">{byteSize(slot.retained_wal_bytes)}</td>
+        <td>{slot.invalidation_reason || slot.wal_status || "Not available"}</td><td><RelativeTime value={slot.observed_at} /></td></tr>)}</tbody>
     </table></div>)}
   </section>;
 }

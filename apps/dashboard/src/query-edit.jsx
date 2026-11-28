@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { InfoTip } from "./console-controls.jsx";
 import { QueryError } from "./query-error.jsx";
 import { request } from "./request.js";
 import { useDetailName, useMounted, useResource } from "./resources.js";
@@ -19,7 +20,7 @@ export function QueryEdit({ deleting = false }) {
   </>;
 }
 
-function EditForm({ query, path, base, deleting }) {
+export function EditForm({ query, path, base, deleting, onCancel, pendingRef }) {
   const navigate = useNavigate();
   const mounted = useMounted();
   const [name, setName] = useState(query.name);
@@ -35,6 +36,7 @@ function EditForm({ query, path, base, deleting }) {
     if (!deleting && (!sql.trim() || new TextEncoder().encode(sql).length > 65536)) {
       setError("Enter SQL within the 64 KiB limit."); return;
     }
+    if (pendingRef) pendingRef.current = true;
     setPending(true); setError("");
     try {
       await request(path + (deleting ? "/actions" : "/rebuild"), deleting
@@ -42,19 +44,20 @@ function EditForm({ query, path, base, deleting }) {
         : { name, sql, generation: query.generation });
       if (mounted.current) navigate(deleting ? base + "/queries" : detail);
     } catch (failure) { if (mounted.current) setError(failure); }
-    finally { if (mounted.current) setPending(false); }
+    finally {
+      if (pendingRef) pendingRef.current = false;
+      if (mounted.current) setPending(false);
+    }
   }
   return <div className="form-page query-editor">
-    <h1>{deleting ? "Delete query" : "Edit query"}</h1>
+    <h1 id={onCancel ? "delete-query-title" : undefined}>{deleting ? "Delete query" : "Edit query"}</h1>
     <p className="muted">{query.connection_name} · Publication <code>{query.publication}</code></p>
     {!available ? <p role="status">Another query operation is pending. <Link to={detail}>Return to the query</Link>.</p> : <form onSubmit={submit}>
       {deleting ? <>
         <p>The worker will stop, then pgderive will remove the query’s destination results, replication slots, and engine state. Source tables are preserved. This cannot be undone.</p>
-        <p className="field-help">The query stays in the list while cleanup runs. If cleanup fails, its error and retry action remain available.</p>
         <label>Type <strong>{query.name}</strong> to confirm<input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" disabled={pending} required /></label>
       </> : <>
-        <p className="muted">Saving stops the worker and builds a fresh snapshot, then resumes maintenance. The previous result remains available until the new result is published.</p>
-        <p className="field-help">Changing output columns replaces the destination table. Downstream consumers must rediscover its schema and resnapshot. Existing dependencies may prevent cleanup.</p>
+        <p className="field-help inline-label">Saving rebuilds the query. <InfoTip label="About rebuilding">The worker stops and builds a new snapshot. The existing result remains until cutover. Changing columns replaces the destination table, so consumers must rediscover its schema and resnapshot. Dependencies may prevent cleanup.</InfoTip></p>
         <fieldset className="query-fields" disabled={pending}>
           <label>Query name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required /></label>
           <div className="sql-editor-field"><span className="field-label">SQL</span>
@@ -64,7 +67,7 @@ function EditForm({ query, path, base, deleting }) {
         </fieldset>
       </>}
       <QueryError error={error} sql={deleting ? undefined : sql} id="edit-error" connectionHref={base + "/connections/" + query.connection_id} />
-      <div className="form-actions"><button className={deleting ? "danger-button" : undefined} disabled={pending || (deleting && confirmation !== query.name)}>{pending ? "Requesting…" : deleting ? "Delete query" : "Save and rebuild"}</button><Link to={detail}>Cancel</Link></div>
+      <div className="form-actions"><button className={deleting ? "danger-button" : undefined} disabled={pending || (deleting && confirmation !== query.name)}>{pending ? "Requesting…" : deleting ? "Delete query" : "Save and rebuild"}</button>{onCancel ? <button type="button" className="secondary" onClick={onCancel} disabled={pending}>Cancel</button> : <Link to={detail}>Cancel</Link>}</div>
     </form>}
   </div>;
 }

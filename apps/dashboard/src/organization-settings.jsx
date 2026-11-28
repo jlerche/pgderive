@@ -40,9 +40,10 @@ function GeneralForm({ context: { organization, onUpdated }, managing }) {
   const [saved, setSaved] = useState(Boolean(location.state?.organizationSaved));
   const mounted = useMounted();
   const navigate = useNavigate();
+  const changed = name.trim() !== organization.name || slug !== organization.slug;
   async function save(event) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || !changed || !managing) return;
     setPending(true); setError(""); setSaved(false);
     try {
       const updated = await request("/api/auth/organization/update", { organizationId: organization.id, data: { name: name.trim(), slug } });
@@ -54,8 +55,8 @@ function GeneralForm({ context: { organization, onUpdated }, managing }) {
     {!managing && <p className="field-help">Only organization owners and admins can change these settings.</p>}
     <form onSubmit={save}><fieldset disabled={!managing || pending} className="query-fields">
       <label>Organization name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required /></label>
-      <label>Organization slug<input value={slug} onChange={(event) => setSlug(event.target.value)} pattern="[a-z0-9]+(-[a-z0-9]+)*" minLength={3} maxLength={63} required /><span className="field-help">Workspace URL: /org/{slug}. Changing the slug changes workspace links. Connections and queries stay with this organization.</span></label>
-      {managing && <button disabled={pending}>{pending ? "Saving…" : "Save organization"}</button>}
+      <label>Organization slug<input value={slug} onChange={(event) => setSlug(event.target.value)} pattern="[a-z0-9]+(-[a-z0-9]+)*" minLength={3} maxLength={63} required /><span className="field-help">Workspace URL: /org/{slug}</span></label>
+      {managing && <button className="fit-button" disabled={pending || !changed}>{pending ? "Saving…" : "Save organization"}</button>}
     </fieldset></form>
     {error && <p role="alert">{error}</p>}{saved && <p role="status">Organization saved.</p>}
   </section>;

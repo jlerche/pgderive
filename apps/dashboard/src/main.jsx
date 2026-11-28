@@ -1,3 +1,5 @@
+import { BookOpen, ChevronsUpDown, ExternalLink, Menu, Plug, Plus, Settings, Table2, X } from "lucide-react";
+import { Wordmark } from "./console-controls.jsx";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -21,7 +23,7 @@ import { NewQuery, QueryDetail } from "./queries.jsx";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
-import { ThemeSelect } from "./theme.jsx";
+import { ThemeOptions, ThemeSelect } from "./theme.jsx";
 
 const SqlSupport = lazy(() => import("./sql-support.jsx"));
 
@@ -177,27 +179,26 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
       }
     }}>
       <header className="mobile-header">
-        <Link className="wordmark" to={base + "/queries"}>Pgderive</Link>
+        <Wordmark to={base + "/queries"} />
         <button type="button" className="secondary" ref={navigationToggle} aria-label="Workspace navigation"
           aria-expanded={navigationOpen} aria-controls="workspace-sidebar" onClick={() => setNavigationOpen((open) => !open)}>
-          <span aria-hidden="true">{navigationOpen ? "✕" : "☰"}</span>
+          <span aria-hidden="true">{navigationOpen ? <X /> : <Menu />}</span>
         </button>
       </header>
       <aside id="workspace-sidebar" className="sidebar" data-mobile-open={navigationOpen}>
-        <Link className="wordmark" to={base + "/queries"}>Pgderive</Link>
+        <Wordmark to={base + "/queries"} />
         <div className="organization-switcher">
-          <span>Organization</span>
           <details onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }}>
-            <summary>{organization.name}<span aria-hidden="true">⌄</span></summary>
+            <summary aria-label="Switch organization"><span className="avatar">{organization.name.slice(0, 1).toUpperCase()}</span><span className="identity">{organization.name}</span><ChevronsUpDown /></summary>
             <div className="organization-options" onClick={(event) => {
               if (event.target.closest("a")) event.currentTarget.closest("details").open = false;
             }}>
               {organizations.map(({ id, name, slug }) => <Link key={id}
                 to={organizationUrl(slug) + "/" + section} aria-current={id === organizationId ? "true" : undefined}>{name}</Link>)}
               <hr />
-              <Link to="/organizations/new"><span aria-hidden="true">＋</span> Create organization</Link>
+              <Link to="/organizations/new"><Plus /> Create organization</Link>
             </div>
           </details>
         </div>
@@ -207,10 +208,10 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
           setNavigationOpen(false);
           navigationToggle.current?.focus();
         }}>
-          <Link to={base + "/queries"} aria-current={section === "queries" ? "page" : undefined}>Queries</Link>
-          <Link to={base + "/connections"} aria-current={section === "connections" ? "page" : undefined}>Connections</Link>
-          <Link to={base + "/settings"} aria-current={section === "settings" ? "page" : undefined}>Settings</Link>
-          <a href="/support/sql" target="_blank" rel="noopener">SQL docs <span aria-hidden="true">↗</span></a>
+          <Link to={base + "/queries"} aria-current={section === "queries" ? "page" : undefined}><Table2 />Queries</Link>
+          <Link to={base + "/connections"} aria-current={section === "connections" ? "page" : undefined}><Plug />Connections</Link>
+          <Link to={base + "/settings"} aria-current={section === "settings" ? "page" : undefined}><Settings />Settings</Link>
+          <a href="/support/sql" target="_blank" rel="noopener"><BookOpen />SQL docs<ExternalLink className="external-icon" /></a>
         </nav>
         <details className="account" onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
@@ -220,10 +221,9 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
           event.currentTarget.open = false;
           event.currentTarget.querySelector("summary")?.focus();
         }}>
-          <summary aria-label="Account options"><span className="avatar" aria-hidden="true">{Array.from(user.name?.trim() || user.email)[0]?.toLocaleUpperCase()}</span>Account</summary>
+          <summary aria-label="Account options"><span className="avatar" aria-hidden="true">{Array.from(user.name?.trim() || user.email)[0]?.toLocaleUpperCase()}</span><span className="identity"><strong>{user.name || user.email}</strong><small>{user.email}</small></span><ChevronsUpDown /></summary>
           <div className="account-options">
-            <strong>{user.name}</strong><span className="muted">{user.email}</span>
-            <ThemeSelect />
+            <ThemeOptions />
             {!user.emailVerified && <Link to="/verify-email">Verify email</Link>}
             <Link to="/invitations">Your invitations</Link>
             <button className="secondary" aria-disabled={pending} onClick={leave}>{pending ? "Signing out…" : "Sign out"}</button>
@@ -232,10 +232,10 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
         </details>
       </aside>
       <main className="workspace">
-        <nav className="workspace-bar breadcrumbs" aria-label="Breadcrumb">
+        <div className="workspace-bar"><nav className="breadcrumbs" aria-label="Breadcrumb">
           <Link to={base + "/queries"}>{organization.name}</Link><span aria-hidden="true">/</span>
           {detailName ? <><Link to={base + "/" + section}>{sectionLabel}</Link><span aria-hidden="true">/</span><span aria-current="page">{detailName}</span></> : <span aria-current="page">{sectionLabel}</span>}
-        </nav>
+        </nav><ThemeSelect /></div>
         <div className="page-content"><Outlet key={organizationId} context={{ organizationId, organization, base, setDetail, user, onUpdated, onMembershipChanged }} /></div>
       </main>
     </div>

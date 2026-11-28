@@ -1,3 +1,4 @@
+import { ExternalLink } from "lucide-react";
 import React from "react";
 import { queryErrorCategories, sqlLocation } from "./query-errors.js";
 
@@ -11,7 +12,7 @@ export function QueryError({ error, sql, id, connectionHref }) {
     {location && <p className="field-help">Line {location.line}, column {location.column}</p>}
     {diagnostic?.guidance && <p>{diagnostic.guidance}</p>}
     {diagnostic && <p className="field-help">Code: <code>{diagnostic.code}</code>{diagnostic.sqlstate && <> · PostgreSQL <code>{diagnostic.sqlstate}</code></>}</p>}
-    {connectionHref && ["source_setup", "connection", "permissions", "timeout"].includes(diagnostic?.category) && <p><a href={connectionHref} target="_blank" rel="noopener noreferrer">Open connection details ↗</a></p>}
-    {diagnostic?.documentation === "/support/sql" && <a href="/support/sql" target="_blank" rel="noopener noreferrer">Supported SQL and source requirements ↗</a>}
+    {connectionHref && ["source_setup", "connection", "permissions", "timeout"].includes(diagnostic?.category) && <p><a href={connectionHref} target="_blank" rel="noopener noreferrer">Open connection details <ExternalLink /></a></p>}
+    {diagnostic?.documentation === "/support/sql" && <a href="/support/sql" target="_blank" rel="noopener noreferrer">Supported SQL and source requirements <ExternalLink /></a>}
   </div>;
 }

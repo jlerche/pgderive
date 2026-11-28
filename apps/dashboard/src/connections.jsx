@@ -1,10 +1,11 @@
+import { ChevronRight, Database, Pencil, Plus, Trash2 } from "lucide-react";
+import { RelativeTime } from "./console-controls.jsx";
 import React, { useState } from "react";
 import { TableLoading } from "./table-loading.jsx";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { SourceTables } from "./source-tables.jsx";
 import { ConnectionInput } from "./connection-input.jsx";
 import { ConnectionOverview, ConnectionSlots } from "./connection-details.jsx";
-import { timestamp } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
 import { useDetailName } from "./resources.js";
 import { Queries } from "./query-list.jsx";
@@ -19,13 +20,13 @@ export function Connections() {
   return (
     <>
       <div className="page-heading"><div><h1>Connections</h1></div>
-        <Link className="button" to={base + "/connections/new"}>Add connection</Link>
+        <Link className="button" to={base + "/connections/new"}><Plus />Add connection</Link>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!items && !error && <TableLoading label="Loading connections" columns={3} />}
-      {items?.length === 0 && <div className="empty-state"><h2>Connect your first database</h2><p>Add a PostgreSQL connection to get started.</p><Link to={base + "/connections/new"}>Add connection →</Link></div>}
-      {items?.length > 0 && <div className="table-wrap"><table className="linked-rows"><thead><tr><th>Name</th><th>Type</th><th>Status</th></tr></thead>
-        <tbody>{items.map((item) => <tr key={item.id}><td><Link className="row-link" to={base + "/connections/" + item.id}>{item.name}</Link><div className="connection-endpoint">{item.endpoint?.host}:{item.endpoint?.port} / {item.endpoint?.database}</div></td><td className="muted">PostgreSQL</td>
+      {!items && !error && <TableLoading label="Loading connections" columns={2} />}
+      {items?.length === 0 && <div className="empty-state"><Database className="empty-icon" /><h2>Connect your first database</h2><p>Add a PostgreSQL connection to get started.</p><Link to={base + "/connections/new"}>Add connection <ChevronRight /></Link></div>}
+      {items?.length > 0 && <div className="table-wrap"><table className="linked-rows"><thead><tr><th>Name</th><th>Status</th></tr></thead>
+        <tbody>{items.map((item) => <tr key={item.id}><td><Link className="row-link" to={base + "/connections/" + item.id}><Database />{item.name}</Link><div className="connection-endpoint">{item.endpoint?.host}:{item.endpoint?.port} / {item.endpoint?.database}</div></td>
           <td><StatusBadge state={item.status} /></td></tr>)}</tbody>
       </table></div>}
     </>
@@ -54,7 +55,6 @@ export function NewConnection() {
 
   return (
     <div className="form-page">
-      <Link className="back-link" to={base + "/connections"}>← Connections</Link>
       <h1>Add a PostgreSQL connection</h1>
       <p className="muted">Connection credentials are stored on the server.</p>
       <form onSubmit={create}>
@@ -81,8 +81,8 @@ export function ConnectionDetail() {
     {error && <p role="alert">{error}</p>}
     {!connection && !error && <p role="status">Loading connection…</p>}
     {connection && <>
-      <div className="page-heading"><h1>{connection.name}</h1><div className="query-header-actions"><StatusBadge state={connection.status} /><Link className="button secondary" to={base + "/connections/" + connection.id + "/edit"}>Edit</Link><Link className="button secondary" to={base + "/connections/" + connection.id + "/delete"}>Delete</Link></div></div>
-      <p className="field-help">SQL connectivity last checked {timestamp(connection.checked_at)}. Status is refreshed automatically.</p>
+      <div className="page-heading"><h1>{connection.name}</h1><div className="query-header-actions"><StatusBadge state={connection.status} /><Link className="button secondary" to={base + "/connections/" + connection.id + "/edit"}><Pencil />Edit</Link><Link className="button secondary" to={base + "/connections/" + connection.id + "/delete"}><Trash2 />Delete</Link></div></div>
+      <p className="field-help">Checked <RelativeTime value={connection.checked_at} /></p>
       <nav className="detail-tabs" aria-label="Connection sections">{["overview","queries","sources","replication"].map((item) => <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "overview" ? "Overview" : item === "queries" ? "Queries" : item === "sources" ? "Sources" : "Replication"}</Link>)}</nav>
       {view === "overview" && <ConnectionOverview connection={connection} />}
       {view === "queries" && <Queries connectionId={connection.id} />}

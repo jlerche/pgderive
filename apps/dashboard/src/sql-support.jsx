@@ -1,3 +1,4 @@
+import { Wordmark } from "./console-controls.jsx";
 import React from "react";
 import { Link, useParams } from "react-router-dom";
 import Markdown from "react-markdown";
@@ -8,7 +9,7 @@ import documents from "./generated/sql-contracts.json";
 export default function SqlSupport() {
   const { document = "postgres-capabilities" } = useParams();
   const content = Object.hasOwn(documents, document) ? documents[document] : null;
-  return <main className="support-contract"><Link className="wordmark" to="/">Pgderive</Link><p><Link to="/support/sql">SQL support</Link></p>
+  return <main className="support-contract"><Wordmark /><p><Link to="/support/sql">SQL support</Link></p>
     {content ? <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSlug]} components={{
       a({ href, children }) {
         if (href?.startsWith("#")) return <a href={href}>{children}</a>;
