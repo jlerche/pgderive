@@ -1,5 +1,5 @@
-import { ChevronRight, Database, Pencil, Plus, Trash2 } from "lucide-react";
-import { RelativeTime } from "./console-controls.jsx";
+import { ChevronRight, Database, Ellipsis, Pencil, Plus, Trash2 } from "lucide-react";
+import { Disclosure, RelativeTime } from "./console-controls.jsx";
 import React, { useState } from "react";
 import { TableLoading } from "./table-loading.jsx";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
@@ -81,7 +81,7 @@ export function ConnectionDetail() {
     {error && <p role="alert">{error}</p>}
     {!connection && !error && <p role="status">Loading connection…</p>}
     {connection && <>
-      <div className="page-heading"><h1>{connection.name}</h1><div className="query-header-actions"><StatusBadge state={connection.status} /><Link className="button secondary" to={base + "/connections/" + connection.id + "/edit"}><Pencil />Edit</Link><Link className="button secondary" to={base + "/connections/" + connection.id + "/delete"}><Trash2 />Delete</Link></div></div>
+      <div className="page-heading"><h1>{connection.name}</h1><div className="query-header-actions"><StatusBadge state={connection.status} /><Link className="button secondary" to={base + "/connections/" + connection.id + "/edit"}><Pencil />Edit</Link><Disclosure icon={Ellipsis} label="More connection actions" iconOnly><Link className="button secondary destructive-action" to={base + "/connections/" + connection.id + "/delete"}><Trash2 />Delete connection</Link></Disclosure></div></div>
       <p className="field-help">Checked <RelativeTime value={connection.checked_at} /></p>
       <nav className="detail-tabs" aria-label="Connection sections">{["overview","queries","sources","replication"].map((item) => <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "overview" ? "Overview" : item === "queries" ? "Queries" : item === "sources" ? "Sources" : "Replication"}</Link>)}</nav>
       {view === "overview" && <ConnectionOverview connection={connection} />}

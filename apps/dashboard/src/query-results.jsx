@@ -7,6 +7,8 @@ import { timestamp } from "./operational.jsx";
 import { isNumeric, resultValue } from "./result-values.js";
 import { sampleChanges, sampleCsv, sampleJson } from "./result-snapshots.js";
 
+function rowCount(rows) { return rows.length + (rows.length === 1 ? " row" : " rows"); }
+
 function SampleTools({ result, filename, stale }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -19,7 +21,7 @@ function SampleTools({ result, filename, stale }) {
     setPending(true); setMessage(""); setError("");
     try {
       await navigator.clipboard.writeText(sampleJson(snapshot));
-      if (mounted.current) setMessage(`Copied ${snapshot.rows.length} sample rows as JSON.`);
+      if (mounted.current) setMessage(`Copied ${rowCount(snapshot.rows)} as JSON.`);
     } catch {
       if (mounted.current) setError("Could not copy to clipboard. Download JSON instead.");
     } finally { if (mounted.current) setPending(false); }
@@ -33,7 +35,7 @@ function SampleTools({ result, filename, stale }) {
       link.href = url; link.download = filename + "." + format;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setMessage(`Downloaded ${result.rows.length} sample rows as ${format.toUpperCase()}.`);
+      setMessage(`Downloaded ${rowCount(result.rows)} as ${format.toUpperCase()}.`);
     } catch { setError("Could not download the sample. Try again."); }
   }
   return <>
@@ -69,7 +71,7 @@ export function QueryResults({ path, queryId }) {
     {result && !result.ready && <p>No committed result is available yet.</p>}
     {result?.ready && <>
       <p className="field-help">
-        {result.rows.length} sample rows{result.has_more ? " (limited to 100)" : ""} · {stale ? "Last checked" : "Checked"} {checked} ago</p>
+        {rowCount(result.rows)}{result.has_more ? " (limited to 100)" : ""} · {stale ? "Last checked" : "Checked"} {checked} ago</p>
       <p className="sample-change-status" role="status">{current.comparable && (added.size || current.removed) ? `${added.size} ${added.size === 1 ? "row" : "rows"} appeared · ${current.removed} ${current.removed === 1 ? "row" : "rows"} left the sample since the previous refresh.` : ""}</p>
       {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap results-table"><table>
         <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}{result.proven_key?.includes(column.name) && <span className="result-key-marker" title="Part of the proven result key">Key</span>}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>

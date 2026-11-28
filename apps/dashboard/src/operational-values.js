@@ -8,3 +8,10 @@ export function observationHealth(query, now, requestedAt, requestError) {
     : healthy ? "Engine healthy" : "Engine not ready";
   return { age, stale, healthy, label };
 }
+
+export function relativeTime(timestampMs, wallNow) {
+  const seconds = Math.max(0, Math.floor((wallNow - timestampMs) / 1000));
+  const relative = seconds < 60 ? seconds + "s" : seconds < 3600 ? Math.floor(seconds / 60) + "m"
+    : seconds < 86400 ? Math.floor(seconds / 3600) + "h" : Math.floor(seconds / 86400) + "d";
+  return relative + " ago";
+}

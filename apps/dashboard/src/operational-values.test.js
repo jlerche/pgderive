@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { observationHealth } from "./operational-values.js";
+import { observationHealth, relativeTime } from "./operational-values.js";
 
 const running = { state:"running", observation_age_seconds:1, operational:{ready_at_observation:true} };
 
@@ -15,4 +15,13 @@ test("failure, missing observations, and request errors cannot claim engine heal
   assert.equal(observationHealth(running,1000,1000,"Disconnected").healthy,false);
   assert.equal(observationHealth({state:"provisioning"},1000,null,"").label,"Awaiting engine observation");
   assert.equal(observationHealth({...running,operational:{ready_at_observation:false}},1000,1000,"").label,"Engine not ready");
+});
+
+test("relative timestamps use wall time and age across refreshes", () => {
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  const created = Date.parse("2026-11-28T02:30:00Z");
+  const heartbeat = now - 12_000;
+  assert.equal(relativeTime(created, now), "9h ago");
+  assert.equal(relativeTime(heartbeat, now), "12s ago");
+  assert.equal(relativeTime(heartbeat, now + 1000), "13s ago");
 });

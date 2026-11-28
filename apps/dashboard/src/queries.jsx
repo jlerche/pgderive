@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Plug, Plus } from "lucide-react";
-import { CopyButton, InfoTip } from "./console-controls.jsx";
+import { ChoiceField, CopyButton, InfoTip } from "./console-controls.jsx";
 import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { SourceTables } from "./source-tables.jsx";
@@ -26,7 +26,8 @@ function QueryForm({ connections, loadError }) {
   const mounted = useMounted();
   const [search] = useSearchParams();
   const [selected, setSelected] = useState(search.get("connection") || "");
-  const connectionId = selected || String(connections?.[0]?.id || "");
+  const preferredConnection = selected || String(connections?.[0]?.id ?? "");
+  const connectionId = connections?.some(({ id }) => String(id) === preferredConnection) ? preferredConnection : "";
   const [sql, setSql] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -34,6 +35,10 @@ function QueryForm({ connections, loadError }) {
     event.preventDefault();
     if (pending) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget));
+    if (!fields.connection_id || !fields.publication) {
+      setError("Choose a connection and source publication.");
+      return;
+    }
     if (!sql.trim() || new TextEncoder().encode(sql).length > 65536) {
       setError("Enter SQL within the 64 KiB limit.");
       return;
@@ -56,9 +61,11 @@ function QueryForm({ connections, loadError }) {
       <fieldset className="query-fields" disabled={pending}>
         <div className="form-columns">
           <label>Query name<input name="name" maxLength={100} placeholder="Product totals" required /></label>
-          <label>Connection<select name="connection_id" value={connectionId} onChange={(event) => { setSelected(event.target.value); setError(""); }} required>{connections.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>
+          <ChoiceField label="Connection" name="connection_id" value={connectionId} disabled={pending} placeholder="Choose a connection"
+            onChange={(value) => { setSelected(value); setError(""); }}
+            options={connections.map(({ id, name }) => ({ value: String(id), label: name }))} />
         </div>
-        <Publication key={connectionId} path={`/api/v1/organizations/${organizationId}/connections/${connectionId}/publications`} />
+        {connectionId && <Publication key={connectionId} disabled={pending} path={`/api/v1/organizations/${organizationId}/connections/${connectionId}/publications`} /> }
         <div className="sql-editor-field"><span className="field-label">SQL</span>
           <Suspense fallback={<div className="editor-loading" role="status">Loading SQL editor…</div>}>
             <SqlEditor value={sql} onChange={(value) => { setSql(value); setError(""); }} disabled={pending} diagnostic={error?.diagnostic} describedBy={error ? "sql-editor-help query-error" : "sql-editor-help"} />
@@ -68,27 +75,27 @@ function QueryForm({ connections, loadError }) {
         </div>
       </fieldset>
       <QueryError error={error} sql={sql} id="query-error" connectionHref={base + "/connections/" + connectionId} />
-      <div className="form-actions"><button disabled={pending}>{pending ? "Creating query…" : "Create query"}</button><Link to={base + "/queries"}>Cancel</Link></div>
+      <div className="form-actions"><button disabled={pending || !connectionId}>{pending ? "Creating query…" : "Create query"}</button><Link to={base + "/queries"}>Cancel</Link></div>
     </form>}
   </div>;
 }
 
-function Publication({ path }) {
+function Publication({ path, disabled }) {
   const { base } = useOutletContext();
   const [selected, setSelected] = useState("");
   const { items, error } = useResource(path);
-  const publication = selected || items?.[0] || "";
-  return <div className="publication-picker"><label>Source publication
-    <select name="publication" value={publication} onChange={(event) => setSelected(event.target.value)} required>
-      {!items?.length && <option value="">{error ? "Could not load publications" : items ? "No publications available" : "Loading…"}</option>}
-      {items?.map((name) => <option key={name} value={name}>{name}</option>)}
-    </select>
-    <span className="muted">Choose the PostgreSQL publication containing this query’s source tables.</span>
+  const publication = items?.includes(selected) ? selected : items?.[0] ?? "";
+  const setupLink = base + "/connections/" + path.split("/").at(-2) + "?view=sources";
+  return <div className="publication-picker">
+    <ChoiceField label="Source publication" name="publication" value={publication} onChange={setSelected}
+      disabled={disabled} options={(items ?? []).map((name) => ({ value: name, label: name }))}
+      placeholder={error ? "Could not load publications" : items ? "No publications available" : "Loading…"} />
     {error && <span role="alert">Check that the connection can reach PostgreSQL.</span>}
-    {items?.length === 0 && <span role="alert">Set up a publication with REPLICA IDENTITY FULL on its tables before creating a query.</span>}
-  </label>
-    <Link to={base + "/connections/" + path.split("/").at(-2) + "?view=sources"}>Source tables and publication setup <ChevronRight /></Link>
-    {publication && <details><summary className="chevron-summary"><ChevronDown />Tables and columns</summary><SourceTables key={publication} path={path.replace(/publications$/, "sources") + "?publication=" + encodeURIComponent(publication)} setupLink={base + "/connections/" + path.split("/").at(-2) + "?view=sources"} /></details>}
+    {items?.length === 0 && <span role="alert">A publication with REPLICA IDENTITY FULL is required.</span>}
+    <details><summary className="chevron-summary"><ChevronDown />Tables in this publication</summary>
+      {publication && <SourceTables key={publication} path={path.replace(/publications$/, "sources") + "?publication=" + encodeURIComponent(publication)} />}
+      <Link to={setupLink}>Source tables and publication setup <ChevronRight /></Link>
+    </details>
   </div>;
 }
 

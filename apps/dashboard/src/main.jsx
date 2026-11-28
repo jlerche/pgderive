@@ -1,4 +1,4 @@
-import { BookOpen, ChevronsUpDown, ExternalLink, Menu, Plug, Plus, Settings, Table2, X } from "lucide-react";
+import { BookOpen, Check, ChevronsUpDown, ExternalLink, Inbox, LogOut, MailCheck, Menu, Plug, Plus, Settings, Table2, X } from "lucide-react";
 import { Wordmark } from "./console-controls.jsx";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,7 +23,7 @@ import { NewQuery, QueryDetail } from "./queries.jsx";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
-import { ThemeOptions, ThemeSelect } from "./theme.jsx";
+import { ThemeOptions } from "./theme.jsx";
 
 const SqlSupport = lazy(() => import("./sql-support.jsx"));
 
@@ -196,7 +196,7 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
               if (event.target.closest("a")) event.currentTarget.closest("details").open = false;
             }}>
               {organizations.map(({ id, name, slug }) => <Link key={id}
-                to={organizationUrl(slug) + "/" + section} aria-current={id === organizationId ? "true" : undefined}>{name}</Link>)}
+                to={organizationUrl(slug) + "/" + section} aria-current={id === organizationId ? "true" : undefined}><span className="avatar" aria-hidden="true">{Array.from(name)[0]?.toLocaleUpperCase()}</span><span className="identity">{name}</span>{id === organizationId && <Check />}</Link>)}
               <hr />
               <Link to="/organizations/new"><Plus /> Create organization</Link>
             </div>
@@ -224,9 +224,11 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
           <summary aria-label="Account options"><span className="avatar" aria-hidden="true">{Array.from(user.name?.trim() || user.email)[0]?.toLocaleUpperCase()}</span><span className="identity"><strong>{user.name || user.email}</strong><small>{user.email}</small></span><ChevronsUpDown /></summary>
           <div className="account-options">
             <ThemeOptions />
-            {!user.emailVerified && <Link to="/verify-email">Verify email</Link>}
-            <Link to="/invitations">Your invitations</Link>
-            <button className="secondary" aria-disabled={pending} onClick={leave}>{pending ? "Signing out…" : "Sign out"}</button>
+            <hr />
+            {!user.emailVerified && <Link to="/verify-email"><MailCheck />Verify email</Link>}
+            <Link to="/invitations"><Inbox />Your invitations</Link>
+            <hr />
+            <button type="button" className="secondary" aria-disabled={pending} onClick={leave}><LogOut />{pending ? "Signing out…" : "Sign out"}</button>
             {signOutError && <p role="alert">{signOutError}</p>}
           </div>
         </details>
@@ -235,7 +237,7 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
         <div className="workspace-bar"><nav className="breadcrumbs" aria-label="Breadcrumb">
           <Link to={base + "/queries"}>{organization.name}</Link><span aria-hidden="true">/</span>
           {detailName ? <><Link to={base + "/" + section}>{sectionLabel}</Link><span aria-hidden="true">/</span><span aria-current="page">{detailName}</span></> : <span aria-current="page">{sectionLabel}</span>}
-        </nav><ThemeSelect /></div>
+        </nav></div>
         <div className="page-content"><Outlet key={organizationId} context={{ organizationId, organization, base, setDetail, user, onUpdated, onMembershipChanged }} /></div>
       </main>
     </div>

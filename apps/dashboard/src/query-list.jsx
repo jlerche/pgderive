@@ -1,5 +1,5 @@
 import { ChevronRight, Plus, Table2 } from "lucide-react";
-import { RelativeTime } from "./console-controls.jsx";
+import { ChoiceField, RelativeTime } from "./console-controls.jsx";
 import React from "react";
 import { TableLoading } from "./table-loading.jsx";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
@@ -10,7 +10,8 @@ import { timestamp } from "./operational.jsx";
 
 export function Queries({ connectionId = null }) {
   const { organizationId, base } = useOutletContext();
-  const now = useObservationClock();
+  const observationNow = useObservationClock();
+  const wallNow = Date.now();
   const { value, error, requestedAt } = useLiveResource(`/api/v1/organizations/${organizationId}/queries`);
   const [search, setSearch] = useSearchParams();
   const text = search.get("q") || "";
@@ -40,10 +41,10 @@ export function Queries({ connectionId = null }) {
       {scoped.length === 0 ? <div className="empty-state"><Table2 className="empty-icon" /><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={create}>New query <ChevronRight /></Link></div> : <>
         <div className="query-list-filters" role="search" aria-label="Filter queries">
           <label>Search<input type="search" value={text} onChange={(event) => update("q", event.target.value)} placeholder="Query, connection, database, or publication" /></label>
-          <label>Status<select value={status} onChange={(event) => update("status", event.target.value)}>
-            <option value="">All statuses ({scoped.length})</option>
-            {queryStatuses.map(({ value, label }) => <option key={value} value={value}>{label} ({scoped.filter((query) => query.state === value).length})</option>)}
-          </select></label>
+          <ChoiceField label="Status" value={status} onChange={(value) => update("status", value)} options={[
+            { value: "", label: `All statuses (${scoped.length})` },
+            ...queryStatuses.map(({ value, label }) => ({ value, label: `${label} (${scoped.filter((query) => query.state === value).length})` })),
+          ]} />
           {filtered && <button className="secondary" onClick={clear}>Clear filters</button>}
         </div>
         <p className="field-help" role="status">{items.length} of {scoped.length} {scoped.length === 1 ? "query" : "queries"}{error ? " · Refresh failed; showing the last loaded list." : ""}</p>
@@ -53,12 +54,12 @@ export function Queries({ connectionId = null }) {
             <td><Link className="row-link" to={base + "/queries/" + query.id}>{query.name}</Link><span className="query-list-secondary">Publication: {query.publication}</span></td>
             <td><StatusBadge state={query.state} /></td>
             {!connectionId && <td><Link to={base + "/connections/" + query.connection_id}>{query.connection_name}</Link><Endpoint endpoint={query.connection_endpoint} /></td>}
-            <CountCell count={query.output_count} elapsedMs={Math.max(0, now - (requestedAt ?? now))} failed={Boolean(error)} />
+            <CountCell count={query.output_count} elapsedMs={Math.max(0, observationNow - (requestedAt ?? observationNow))} failed={Boolean(error)} />
             <td>{query.operational?.source_commit_at
-              ? <RelativeTime value={query.operational.source_commit_at} now={now} />
+              ? <RelativeTime value={query.operational.source_commit_at} now={wallNow} />
               : <span className="muted">—</span>}
-              <div className="query-list-secondary">Observed {query.operational?.source_observed_at ? <RelativeTime value={query.operational.source_observed_at} now={now} /> : "never"}</div></td>
-            <td><RelativeTime value={query.created_at} now={now} /></td>
+              <div className="query-list-secondary">Observed {query.operational?.source_observed_at ? <RelativeTime value={query.operational.source_observed_at} now={wallNow} /> : "never"}</div></td>
+            <td><RelativeTime value={query.created_at} now={wallNow} /></td>
           </tr>)}</tbody>
         </table></div>}
       </>}

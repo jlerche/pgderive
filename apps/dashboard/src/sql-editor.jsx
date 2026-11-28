@@ -24,6 +24,8 @@ const theme = EditorView.theme({
   ".cm-line": { padding: "0 .85rem" },
   ".cm-gutters": { backgroundColor: "var(--surface-raised)", color: "var(--muted)", borderRight: "1px solid var(--line)" },
   ".cm-gutterElement": { padding: "0 .5rem" },
+  ".cm-placeholder": { color: "var(--muted)" },
+  ".cm-line:has(.cm-placeholder)": { backgroundColor: "transparent" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--surface-raised)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "var(--surface-selected)" },
@@ -48,7 +50,7 @@ export default function SqlEditor({ value, onChange, disabled, readOnly, describ
       state: EditorState.create({
         extensions: [
           basicSetup, sql({ dialect: PostgreSQL }), theme, syntaxHighlighting(colors),
-          placeholder("SELECT product_id, sum(amount) AS total\nFROM public.orders\nGROUP BY product_id"),
+          placeholder("-- Write a SELECT query"),
           controls.current.of([]), errors.current.of([]),
           Prec.high(keymap.of([{ key: "Mod-Enter", run: (view) => {
             if (!view.state.readOnly) view.dom.closest("form")?.requestSubmit();

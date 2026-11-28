@@ -1,7 +1,6 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { CopyButton, InfoTip } from "./console-controls.jsx";
 import React, { useState } from "react";
-import { Link } from "react-router-dom";
 import { useResource } from "./resources.js";
 import { timestamp } from "./operational.jsx";
 import { publicationSetup, replicaIdentitySql, selectableTable, tableName } from "./publication-setup.js";
@@ -10,7 +9,7 @@ export function CopySql({ sql }) {
   return <div className="setup-sql"><div className="section-heading"><strong>SQL</strong><CopyButton value={sql} label="Copy SQL" /></div><pre className="sql-panel">{sql}</pre></div>;
 }
 
-export function SourceTables({ path, setup = false, setupLink }) {
+export function SourceTables({ path, setup = false }) {
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState([]);
@@ -25,7 +24,7 @@ export function SourceTables({ path, setup = false, setupLink }) {
   const scopeWarning = publication && (publication.all_tables || publication.schema_scope || publication.filtered_tables || !publication.insert || !publication.update || !publication.delete || !publication.truncate);
   const identitySql = replicaIdentitySql(tables.filter(selectableTable));
   return <section className="source-tables">
-    <div className="source-heading"><h2>{setup ? "Source tables" : "Tables in this publication"}</h2><button type="button" className="secondary" onClick={() => { setSelected([]); setRefresh(refresh + 1); }}>Refresh tables</button></div>
+    <div className="source-heading">{setup && <h2>Source tables</h2>}<button type="button" className="secondary" onClick={() => { setSelected([]); setRefresh(refresh + 1); }}>Refresh tables</button></div>
     <p className="field-help">Only tables with schema USAGE and table-level SELECT access are listed. Engine-owned and system schemas are excluded. This is a catalog observation; query creation validates the exact publication, columns, and SQL.</p>
     {setup && <label>Search tables<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setSelected([]); }} placeholder="Schema or table name" /></label>}
     {error && <p role="alert">{error}</p>}
@@ -41,7 +40,6 @@ export function SourceTables({ path, setup = false, setupLink }) {
       </tr>)}</tbody></table></div>}
       {setup ? <div className="publication-setup"><h2>Publication setup SQL</h2><label>New publication name<input value={name} onChange={(event) => setName(event.target.value)} /></label><p className="field-help inline-label">Select tables to generate SQL. <InfoTip label="Publication SQL safety">Run as the table owner or administrator. ALTER TABLE takes locks; REPLICA IDENTITY FULL may increase WAL and affect other consumers. Searching or refreshing clears the selection. Pgderive does not execute this SQL.</InfoTip></p>{plan.sql ? <CopySql key={plan.sql} sql={plan.sql} /> : <p role="status">{plan.error}</p>}</div> : <>
         {identitySql && <div className="publication-setup"><p>These source tables need full replica identity. Run as their owner or administrator; this takes table locks and can increase WAL volume for other replication consumers.</p><CopySql key={identitySql} sql={"BEGIN;\nSET LOCAL lock_timeout = '5s';\n" + identitySql + "\nCOMMIT;"} /></div>}
-        {setupLink && <Link to={setupLink}>Configure a dedicated publication in Sources <ChevronRight /></Link>}
       </>}
     </>}
   </section>;

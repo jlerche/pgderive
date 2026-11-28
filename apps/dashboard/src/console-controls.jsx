@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Copy, Info } from "lucide-react";
 import { Link } from "react-router-dom";
+import { relativeTime } from "./operational-values.js";
 
 export function Wordmark({ to = "/" }) {
   return <Link className="wordmark" to={to}><span className="brand-mark" aria-hidden="true">pg</span>Pgderive</Link>;
@@ -32,7 +33,7 @@ export function closeDisclosure(event) {
   details.querySelector("summary")?.focus();
 }
 
-export function Disclosure({ label, children, className = "", icon: Icon, iconOnly = false }) {
+export function Disclosure({ label, children, className = "", icon: Icon, iconOnly = false, accessibleLabel }) {
   return <details className={"console-disclosure " + className} onBlur={(event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
   }} onKeyDown={(event) => {
@@ -41,11 +42,32 @@ export function Disclosure({ label, children, className = "", icon: Icon, iconOn
       closeDisclosure(event);
     }
   }}>
-    <summary className={"button secondary" + (iconOnly ? " icon-button" : "")} aria-label={iconOnly ? label : undefined}>
+    <summary className={"button secondary" + (iconOnly ? " icon-button" : "")} aria-label={accessibleLabel || (iconOnly ? label : undefined)}>
       {Icon && <Icon />}{!iconOnly && <>{label}<ChevronDown /></>}
     </summary>
     <div className="disclosure-options">{children}</div>
   </details>;
+}
+
+export function ChoiceField({ label, name, value, options, onChange, placeholder = "Choose an option", disabled = false }) {
+  const choice = options.find((option) => option.value === value);
+  return <div className="choice-field">
+    <span>{label}</span>
+    {name && <input type="hidden" name={name} value={choice?.value ?? ""} />}
+    {disabled || !options.length ? <button type="button" className="secondary choice-disabled" disabled>{choice?.label ?? placeholder}<ChevronDown /></button>
+      : <Disclosure label={choice?.label ?? placeholder} accessibleLabel={label + ": " + (choice?.label ?? placeholder)} className="choice-menu">
+        <div role="group" aria-label={label} onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+          const index = buttons.indexOf(document.activeElement);
+          buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+        }}>
+          {options.map((option) => <button key={option.value} type="button" className="secondary" aria-pressed={option.value === value}
+            onClick={(event) => { closeDisclosure(event); onChange(option.value); }}><span>{option.label}</span>{option.value === value && <Check />}</button>)}
+        </div>
+      </Disclosure>}
+  </div>;
 }
 
 export function CopyButton({ value, label }) {
@@ -77,10 +99,7 @@ export function CopyButton({ value, label }) {
 export function RelativeTime({ value, now = Date.now() }) {
   const date = new Date(value);
   if (!value || Number.isNaN(date.getTime())) return <span className="muted">—</span>;
-  const seconds = Math.max(0, Math.floor((now - date.getTime()) / 1000));
-  const relative = seconds < 60 ? seconds + "s" : seconds < 3600 ? Math.floor(seconds / 60) + "m"
-    : seconds < 86400 ? Math.floor(seconds / 3600) + "h" : Math.floor(seconds / 86400) + "d";
-  return <time dateTime={value} title={date.toLocaleString()}>{relative} ago</time>;
+  return <time dateTime={value} title={date.toLocaleString()}>{relativeTime(date.getTime(), now)}</time>;
 }
 
 export function byteSize(value) {
