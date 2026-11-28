@@ -60,6 +60,15 @@ pub(super) fn float8_arithmetic(
     let (result, name) = match operation {
         Arithmetic::Multiply => (left * right, "multiplication"),
         Arithmetic::Subtract => (left - right, "subtraction"),
+        Arithmetic::Divide => {
+            ensure!(right != 0.0, "float8 division by zero");
+            let quotient = left / right;
+            ensure!(
+                quotient != 0.0 || left == 0.0 || right.is_infinite(),
+                "float8 division underflow"
+            );
+            (quotient, "division")
+        }
         _ => {
             return Err(crate::engine::execution::PlanFault("unsupported float8 arithmetic").into());
         }

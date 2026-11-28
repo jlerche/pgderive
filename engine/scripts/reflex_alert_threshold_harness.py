@@ -16,6 +16,7 @@ class AlertThreshold(Ranking):
         super().__init__(output)
         self.fallback = mode == 'fallback'
         self.margin = mode == 'margin'
+        self.ratio = mode == 'ratio'
         self.alerts = self.name + '.alerts'
         self.query = QUERY.with_name('reflex-alert-threshold.sql').read_text().replace(
             'reflex.', self.name + '.').strip().removesuffix(';')
@@ -39,11 +40,16 @@ class AlertThreshold(Ranking):
         if self.margin:
             self.query = self.query.replace(
                 'a.status', 'a.status, s.opportunity_score - a.threshold AS score_margin')
+        if self.ratio:
+            self.query = self.query.replace(
+                'a.status', "a.status, s.opportunity_score / NULLIF(a.threshold, FLOAT8 '0') AS score_ratio")
+        if self.margin or self.ratio:
             self.sql(f"UPDATE {self.alerts} SET threshold='1' WHERE id='a1'; "
                      f"UPDATE {self.alerts} SET threshold='-1' WHERE id='a5'")
 
     def verify(self):
-        extra = 'effective_threshold' if self.fallback else 'score_margin' if self.margin else None
+        extra = ('effective_threshold' if self.fallback else 'score_margin' if self.margin
+                 else 'score_ratio' if self.ratio else None)
         self.verify_native([*LABELS, extra] if extra else LABELS)
         scores = dict(self.read_rows('id,opportunity_score::text', self.scores))
         alerts = self.read_rows('id,opportunity_score_id,alert_type,threshold::text,status', self.alerts)
@@ -58,13 +64,16 @@ class AlertThreshold(Ranking):
                     payload = (*payload, effective)
                 if self.margin:
                     payload = (*payload, float(score) - float(threshold))
+                if self.ratio:
+                    denominator = float(threshold)
+                    payload = (*payload, float(score) / denominator if denominator else None)
                 oracle[payload] += 1
         fields = 'alert_id,opportunity_score::text,threshold::text,status'
         if extra:
             fields += f',{extra}::text'
         actual = self.read_rows(fields, self.name + '.groups')
-        if self.margin:
-            actual = [(*row[:-1], float(row[-1])) for row in actual]
+        if self.margin or self.ratio:
+            actual = [(*row[:-1], None if row[-1] is None else float(row[-1])) for row in actual]
         assert Counter(map(tuple, actual)) == oracle
         assert self.acknowledgement_ahead().strip() == '0'
 
@@ -73,14 +82,14 @@ def qualify(output, command, mode):
     fixture = AlertThreshold(output, mode)
     scores, alerts = fixture.scores, fixture.alerts
     small_score = '1e-323' if fixture.margin else '5e-324'
-    final_threshold = '-0.5' if fixture.margin else '-Infinity'
+    final_threshold = '-0.5' if fixture.margin or fixture.ratio else '-Infinity'
     with fixture.managed():
         fallback_changes = [
             f"UPDATE {scores} SET opportunity_score=FLOAT8 '{FALLBACK}' WHERE id='s5'",
             f"UPDATE {alerts} SET threshold='0.1' WHERE id='a5'",
             f"UPDATE {alerts} SET threshold=NULL WHERE id='a5'",
         ] if fixture.fallback else ['', '', '']
-        restored_score = f"; UPDATE {scores} SET opportunity_score='0' WHERE id='s5'" if fixture.margin else ''
+        restored_score = f"; UPDATE {scores} SET opportunity_score='0' WHERE id='s5'" if fixture.margin or fixture.ratio else ''
         fixture.run_history(command, History(
             changes=[
                 f"""UPDATE {scores} SET opportunity_score='{small_score}' WHERE id='s2';
@@ -100,4 +109,4 @@ def qualify(output, command, mode):
 
 
 if __name__ == '__main__':
-    run_modes(select_cases(('saved', 'fallback', 'margin')), qualify)
+    run_modes(select_cases(('saved', 'fallback', 'margin', 'ratio')), qualify)

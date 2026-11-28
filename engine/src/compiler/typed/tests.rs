@@ -662,6 +662,28 @@ fn float8_subtraction_preserves_bits_and_checks_range() -> Result<()> {
 }
 
 #[test]
+fn float8_division_handles_zero_and_range_boundaries() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, bits) in
+        [("FLOAT8 '-0' / FLOAT8 '2'", (-0.0_f64).to_bits()), ("FLOAT8 '1e-323' / FLOAT8 '2'", 1)]
+    {
+        let result = expression(sql)?.evaluate(&row)?.context("expected float8 quotient")?;
+        assert_eq!(result.parse::<f64>()?.to_bits(), bits, "{sql}");
+    }
+    assert!(expression("FLOAT8 '1' / NULLIF(FLOAT8 '-0', FLOAT8 '0')")?.evaluate(&row)?.is_none());
+    for (sql, diagnostic) in [
+        ("FLOAT8 '1' / FLOAT8 '-0'", "division by zero"),
+        ("FLOAT8 '1e308' / FLOAT8 '0.01'", "division overflow"),
+        ("FLOAT8 '5e-324' / FLOAT8 '2'", "division underflow"),
+    ] {
+        let result = expression(sql).and_then(|value| value.evaluate(&row));
+        assert!(result.is_err_and(|error| format!("{error:#}").contains(diagnostic)), "{sql}");
+    }
+    assert!(expression("FLOAT8 '1' / 2").is_err());
+    Ok(())
+}
+
+#[test]
 fn float8_coalesce_preserves_selected_representation_and_type() -> Result<()> {
     let row = crate::transaction::Row::new();
     for (sql, expected) in [

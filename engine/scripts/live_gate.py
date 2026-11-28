@@ -25,7 +25,7 @@ from verify_worker_core import LIVE_COUNTS, main as verify_worker
 SUITES = (
     ('tenant-storage', 1), *((name, 1) for name in full_live_gate.REPLICATION), ('postgres-support', 1),
     ('bytea-projection', 1), ('bytea-ordering', 2), ('bytea-join', 1), ('jsonb-projection', 2), ('jsonb-extraction', 2), ('text-array-projection', 2), ('text-array-operations', 1),
-    ('nexmark-q14', 2), ('nexmark-calendar', 6), ('nexmark-q21', 3), ('nexmark-q22', 4), ('query-expression-calendar', 2), ('correlated-top-one', 1), ('scalar-cardinality', 3), ('correlated-grouped-scalar', 2), ('lateral-top-one', 11), ('reflex-exposures', 1), ('reflex-ranking', 7), ('reflex-alert-threshold', 3), ('reflex-company-winners', 1),
+    ('nexmark-q14', 2), ('nexmark-calendar', 6), ('nexmark-q21', 3), ('nexmark-q22', 4), ('query-expression-calendar', 2), ('correlated-top-one', 1), ('scalar-cardinality', 3), ('correlated-grouped-scalar', 2), ('lateral-top-one', 11), ('reflex-exposures', 1), ('reflex-ranking', 7), ('reflex-alert-threshold', 4), ('reflex-company-winners', 1),
     ('transactions', 1), ('crashes', 1), ('residual-subqueries', 48),
     ('quantified-subqueries', 36), ('text-ordering', 13), ('grouping-sets', 10),
     ('query-rebuild', 1), ('projection-compiler', 1), ('memtable', 1),
