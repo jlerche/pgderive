@@ -262,6 +262,9 @@ fn arithmetic(operation: Arithmetic, left: Option<Typed>, right: Typed) -> Resul
             Typed { oid: right.oid, value: Value::Literal(Some(0)) }
         }
     };
+    if operation == Arithmetic::Multiply && left.oid == 701 && right.oid == 701 {
+        return Ok(binary(701, operation, left, right, false));
+    }
     if let Some(oid) = calendar::oid(left.oid, right.oid, operation)? {
         return Ok(binary(oid, operation, left, right, unary));
     }
@@ -345,7 +348,10 @@ pub(super) fn computed(
             || (typed.oid == 701
                 && matches!(
                     typed.value,
-                    Value::MinMax { .. } | Value::Coalesce(_) | Value::Call(_)
+                    Value::MinMax { .. }
+                        | Value::Coalesce(_)
+                        | Value::Call(_)
+                        | Value::Binary { .. }
                 ))
             || matches!(
                 typed.oid,

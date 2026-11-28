@@ -622,6 +622,25 @@ fn boolean_common_results_and_all_unknown_controls() -> Result<()> {
 }
 
 #[test]
+fn float8_multiplication_preserves_bits_and_checks_range() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, bits) in [
+        ("FLOAT8 '-0' * FLOAT8 '0.08'", (-0.0_f64).to_bits()),
+        ("FLOAT8 '-1e-322' * FLOAT8 '0.08'", (-1e-323_f64).to_bits()),
+    ] {
+        let result = expression(sql)?.evaluate(&row)?.context("expected float8 product")?;
+        assert_eq!(result.parse::<f64>()?.to_bits(), bits, "{sql}");
+    }
+    assert!(expression("NULL::float8 * FLOAT8 '0.08'")?.evaluate(&row)?.is_none());
+    for sql in ["FLOAT8 '1e308' * FLOAT8 '10'", "FLOAT8 '5e-324' * FLOAT8 '0.08'"] {
+        assert!(expression(sql).and_then(|value| value.evaluate(&row)).is_err(), "{sql}");
+    }
+    assert!(expression("FLOAT8 '1' * 2").is_err());
+    assert!(expression("FLOAT8 '1' + FLOAT8 '2'").is_err());
+    Ok(())
+}
+
+#[test]
 fn float8_coalesce_preserves_selected_representation_and_type() -> Result<()> {
     let row = crate::transaction::Row::new();
     for (sql, expected) in [

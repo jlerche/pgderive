@@ -72,27 +72,7 @@ impl Typed {
                 .transpose()?,
             Value::Binary { operation, left, right } => {
                 let (left, right) = (left.native_pair(rows)?, right.native_pair(rows)?);
-                match (left, right) {
-                    (Some(left), Some(right)) if self.oid == 1700 => Some(Native::Numeric(
-                        numeric(left)?.binary(&numeric(right)?, operation.symbol())?,
-                    )),
-                    (Some(Native::Integer(left)), Some(Native::Integer(right))) => {
-                        Some(Native::Integer(integer(*operation, left, right, self.oid)?))
-                    }
-                    (None, _) | (_, None) => None,
-                    (Some(left), Some(right))
-                        if matches!(
-                            left,
-                            Native::Date(_) | Native::Timestamp(_) | Native::Interval(_)
-                        ) || matches!(
-                            right,
-                            Native::Date(_) | Native::Timestamp(_) | Native::Interval(_)
-                        ) =>
-                    {
-                        Some(super::calendar::evaluate(left, right, *operation)?)
-                    }
-                    _ => return Err(PlanFault("invalid arithmetic operands").into()),
-                }
+                binary(*operation, left, right, self.oid)?
             }
             Value::Concat { left, right } => {
                 concatenate(left.native_pair(rows)?, right.native_pair(rows)?)?
@@ -134,6 +114,38 @@ impl Typed {
         self.native_pair(rows)?.map(|value| value.text(self.oid)).transpose()
     }
 }
+fn binary(
+    operation: crate::compiler::capabilities::Arithmetic,
+    left: Option<Native>,
+    right: Option<Native>,
+    oid: u32,
+) -> Result<Option<Native>> {
+    Ok(match (left, right) {
+        (Some(left), Some(right)) if oid == 1700 => {
+            Some(Native::Numeric(numeric(left)?.binary(&numeric(right)?, operation.symbol())?))
+        }
+        (Some(Native::Integer(left)), Some(Native::Integer(right))) => {
+            Some(Native::Integer(integer(operation, left, right, oid)?))
+        }
+        (Some(Native::Float8(left)), Some(Native::Float8(right)))
+            if operation == crate::compiler::capabilities::Arithmetic::Multiply =>
+        {
+            Some(Native::Float8(value::multiply_float8(&left, &right)?))
+        }
+        (None, _) | (_, None) => None,
+        (Some(left), Some(right))
+            if matches!(left, Native::Date(_) | Native::Timestamp(_) | Native::Interval(_))
+                || matches!(
+                    right,
+                    Native::Date(_) | Native::Timestamp(_) | Native::Interval(_)
+                ) =>
+        {
+            Some(super::calendar::evaluate(left, right, operation)?)
+        }
+        _ => return Err(PlanFault("invalid arithmetic operands").into()),
+    })
+}
+
 fn integer(
     operation: crate::compiler::capabilities::Arithmetic,
     left: i64,
