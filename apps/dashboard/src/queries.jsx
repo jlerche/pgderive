@@ -2,9 +2,10 @@ import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { SourceTables } from "./source-tables.jsx";
 import { QueryActions } from "./query-actions.jsx";
-import { OperationalOverview, timestamp } from "./operational.jsx";
+import { OperationalOverview } from "./operational.jsx";
 import { StatusBadge } from "./status.jsx";
-import { isNumeric, resultValue } from "./result-values.js";
+import { QueryError } from "./query-error.jsx";
+import { QueryResults } from "./query-results.jsx";
 import { useDetailName } from "./resources.js";
 import { request } from "./request.js";
 import { useMounted, useResource, useLiveResource } from "./resources.js";
@@ -41,7 +42,7 @@ function QueryForm({ connections, loadError }) {
         ...fields, connection_id: Number(fields.connection_id),
       });
       if (mounted.current) navigate(base + "/queries/" + query.id);
-    } catch (failure) { if (mounted.current) setError(failure.message); }
+    } catch (failure) { if (mounted.current) setError(failure); }
     finally { if (mounted.current) setPending(false); }
   }
   return <div className="form-page query-editor">
@@ -59,13 +60,13 @@ function QueryForm({ connections, loadError }) {
         <Publication key={connectionId} path={`/api/v1/organizations/${organizationId}/connections/${connectionId}/publications`} />
         <div className="sql-editor-field"><span className="field-label">SQL</span>
           <Suspense fallback={<div className="editor-loading" role="status">Loading SQL editor…</div>}>
-            <SqlEditor value={sql} onChange={(value) => { setSql(value); setError(""); }} disabled={pending} describedBy={error ? "sql-editor-help query-error" : "sql-editor-help"} />
+            <SqlEditor value={sql} onChange={(value) => { setSql(value); setError(""); }} disabled={pending} diagnostic={error?.diagnostic} describedBy={error ? "sql-editor-help query-error" : "sql-editor-help"} />
           </Suspense>
           <input type="hidden" name="sql" value={sql} />
           <span className="field-help" id="sql-editor-help">PostgreSQL syntax · ⌘/Ctrl+Enter to create · 64 KiB maximum</span>
         </div>
       </fieldset>
-      {error && <p role="alert" id="query-error" className="query-error">{error}</p>}
+      <QueryError error={error} sql={sql} id="query-error" connectionHref={base + "/connections/" + connectionId} />
       <div className="form-actions"><button disabled={pending}>{pending ? "Creating query…" : "Create query"}</button><Link to={base + "/queries"}>Cancel</Link></div>
     </form>}
   </div>;
@@ -107,7 +108,7 @@ export function QueryDetail() {
       {query.state === "provisioning" && <p role="status">Preparing your query and building the initial result. This page updates automatically.</p>}
       {query.state === "restarting" && <p role="status">Stopping the current worker and resuming this query from its durable progress. Existing results are preserved.</p>}
       {query.state === "recovering" && <p role="status">Waiting for the query worker to reconnect. Results may be behind the source.</p>}
-      {query.state === "failed" && <section className="query-failure" role="alert"><h2>{query.operation === "delete" ? "Deletion stopped" : query.operation === "rebuild" ? "Rebuild stopped" : "Query stopped"}</h2><p>{query.error}</p><p className="field-help">Fix the source or permission issue, then retry. Retry continues the requested operation; incompatible query state requires an explicit rebuild.</p></section>}
+      {query.state === "failed" && <section className="query-failure"><h2>{query.operation === "delete" ? "Deletion stopped" : query.operation === "rebuild" ? "Rebuild stopped" : "Query stopped"}</h2><QueryError error={{ message: query.error, diagnostic: query.error_diagnostic }} connectionHref={base + "/connections/" + query.connection_id} /><p className="field-help">Fix the source or permission issue, then retry. Retry continues the requested operation; incompatible query state requires an explicit rebuild.</p></section>}
       {query.state === "rebuilding" && <p role="status">Stopping maintenance and building a fresh snapshot. The previous result remains available until cutover. This page updates automatically.</p>}
       {query.state === "deleting" && <p role="status">Stopping the worker and removing query-owned results, replication slots, and engine state. Source tables are preserved.</p>}
       {query.pending_definition && <section className="query-failure"><h2>Requested replacement: {query.pending_definition.name}</h2><pre className="sql-panel">{query.pending_definition.sql}</pre><p className="field-help">This operation is pending. A failed rebuild may already have published the replacement while cleanup is unfinished. Retry continues the same operation; Delete removes all generations.</p></section>}
@@ -117,28 +118,10 @@ export function QueryDetail() {
       <nav className="detail-tabs" aria-label="Query sections">{["overview", "results", "sql"].map((item) =>
         <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
       {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
-      {view === "results" && <><p className="field-help">{query.state !== "running" ? "The worker is not running. This view shows the last committed snapshot when one is available." : ""}</p><QueryResults key={path} path={path + "/results"} /></>}
+      {view === "results" && <><p className="field-help">{query.state !== "running" ? "The worker is not running. This view shows the last committed snapshot when one is available." : ""}</p><QueryResults key={path} path={path + "/results"} queryId={query.id} /></>}
       {view === "sql" && <><h2>{query.pending_definition ? "Last completed definition" : "SQL"}</h2><pre className="sql-panel">{query.sql}</pre></>}
     </>}
   </>;
-}
-
-function QueryResults({ path }) {
-  const { value: result, error } = useLiveResource(path);
-  return <section className="query-results"><h2>Results</h2>
-    <p className="muted">Sample of the latest committed result, refreshed automatically. Up to 100 rows.</p>
-    {error && <p role="alert">{error}</p>}
-    {!result && !error && <p role="status">Loading results…</p>}
-    {result && !result.ready && <p>No committed result is available yet.</p>}
-    {result?.ready && <>
-      <p className="field-help">{result.rows.length} sample rows · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
-      {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>
-        <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
-        <tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</td>)}</tr>)}</tbody>
-      </table></div>}
-      {result.has_more && <p className="muted">Showing the first 100 rows.</p>}
-    </>}
-  </section>;
 }
 
 function ConnectionLink({ query, base }) {

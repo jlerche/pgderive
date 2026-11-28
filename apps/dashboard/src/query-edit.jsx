@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { QueryError } from "./query-error.jsx";
 import { request } from "./request.js";
 import { useDetailName, useMounted, useResource } from "./resources.js";
 
@@ -40,7 +41,7 @@ function EditForm({ query, path, base, deleting }) {
         ? { action: "delete", generation: query.generation }
         : { name, sql, generation: query.generation });
       if (mounted.current) navigate(deleting ? base + "/queries" : detail);
-    } catch (failure) { if (mounted.current) setError(failure.message); }
+    } catch (failure) { if (mounted.current) setError(failure); }
     finally { if (mounted.current) setPending(false); }
   }
   return <div className="form-page query-editor">
@@ -57,12 +58,12 @@ function EditForm({ query, path, base, deleting }) {
         <fieldset className="query-fields" disabled={pending}>
           <label>Query name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required /></label>
           <div className="sql-editor-field"><span className="field-label">SQL</span>
-            <Suspense fallback={<p role="status">Loading SQL editor…</p>}><SqlEditor value={sql} onChange={setSql} disabled={pending} describedBy="edit-help" /></Suspense>
+            <Suspense fallback={<p role="status">Loading SQL editor…</p>}><SqlEditor value={sql} onChange={(value) => { setSql(value); setError(""); }} disabled={pending} diagnostic={error?.diagnostic} describedBy={error ? "edit-help edit-error" : "edit-help"} /></Suspense>
             <span id="edit-help" className="field-help">PostgreSQL syntax · ⌘/Ctrl+Enter to save and rebuild · 64 KiB maximum</span>
           </div>
         </fieldset>
       </>}
-      {error && <p role="alert">{error}</p>}
+      <QueryError error={error} sql={deleting ? undefined : sql} id="edit-error" connectionHref={base + "/connections/" + query.connection_id} />
       <div className="form-actions"><button className={deleting ? "danger-button" : undefined} disabled={pending || (deleting && confirmation !== query.name)}>{pending ? "Requesting…" : deleting ? "Delete query" : "Save and rebuild"}</button><Link to={detail}>Cancel</Link></div>
     </form>}
   </div>;

@@ -41,9 +41,8 @@ developing verification, password reset, or email invitations.
 ### Authentication roadmap
 
 Email and password are the starting point while we build the dashboard.
-Planned account flows include email verification, password reset, and
-organization invitations. OIDC SSO will be available out of the box at no
-extra charge.
+Email verification, password recovery, and organization invitations are
+implemented locally. OIDC SSO is planned out of the box at no extra charge.
 
 After signing in, create or select an organization to register and test a
 PostgreSQL connection. The local Compose fixture URL is
@@ -87,12 +86,27 @@ cannot establish health. Browser observations keep aging even when polling stops
 WAL distances include unrelated and engine writes and are not query time lag.
 Source commit wall-clock times and transaction/change rates are not collected.
 
-The output-count endpoint performs an exact `count(*)` against the owned result
-table with a three-second statement limit. The count and returned source end LSN
-share one repeatable-read snapshot. Overview refreshes it every 30 seconds once
-running; an unavailable count is never presented as zero. Results and SQL have
-separate linkable views. Result samples also include their snapshot timestamp and
-source position.
+Exact row counts are collected in the API background and cached in the control
+PostgreSQL database. Each bounded source read uses a three-second statement
+limit (one-second lock limit, five-second overall budget), reading count and
+source end LSN in one repeatable-read snapshot. The collector waits 30 seconds
+after a sequential pass; large fleets can take longer. A transaction-scoped
+advisory lock serializes collectors across API replicas. The query list, embedded
+connection query list and output-count endpoint only read cached metadata; polling
+or opening additional dashboards never triggers a source count.
+
+Counts include measurement time and source position. They become stale after
+90 seconds, including local aging if browser polling stops. Collection failure
+preserves the prior value and snapshot metadata with an explicit Unavailable / last
+known label; never-measured counts stay empty rather than appearing as zero.
+Zero remains a valid measured count. Publication is fenced by query generation
+and source-credential revision; lifecycle changes discard old-generation counts.
+Paused and failed queries with published results can still be measured; pending
+rebuild/deletion operations are not sampled. This is an observation of committed
+results, not the current source cardinality or a source freshness guarantee.
+
+Results and SQL have separate linkable views. Result samples include their
+snapshot timestamp and source position.
 
 It never reruns the customer's SELECT for previews. Results refresh automatically;
 numeric values are transmitted as text to preserve PostgreSQL precision.
@@ -253,3 +267,187 @@ fields. Verify decryption before committing the conversion. Old backups, WAL and
 disk pages can still contain pre-cutover plaintext; retire those according to your
 retention policy and rotate previously stored PostgreSQL passwords. No legacy
 schema reader or automatic migration adapter is included in the application.
+
+### Organizations, members and invitations
+
+Dashboard workspaces use `/org/<slug>` URLs. Creation suggests a readable slug
+from the organization name; users can edit it before creating the organization.
+The server enforces unique 3–63 character lowercase slugs with single hyphens.
+Settings can change the organization name and slug; renaming changes workspace
+links but never the immutable organization ID used by APIs, connections, engine
+state or workers. Old ID-based dashboard routes and old slugs are not aliases.
+
+Settings has separate General, Members and Invitations views. Better Auth's
+server-side organization authorization controls all operations: owners/admins
+manage settings, admin/member roles, removals and invitations; members can read
+the member list and continue to work with connections and queries. Non-owners
+can leave. Removal/leave revokes subsequent Envoy-protected API access, including
+for an already signed-in session. Organization membership is checked from the
+auth database for each protected request. Ownership transfer and owner removal
+are unavailable in this slice, and organization deletion is disabled so it
+cannot orphan running queries or durable state.
+
+Invitations are delivered through SMTP and expire after 48 hours. Admins can
+resend or cancel; recipients can accept or decline from the email link or the
+Your invitations page. Acceptance requires a signed-in account with a **verified,
+matching email address**. Email verification is sent from that page and returns
+the recipient to the invitation. Canceled, expired, declined or consumed
+invitations cannot grant membership. Email/password remains the auth scope;
+planned free OIDC SSO is unchanged.
+
+Local Compose captures invitation and verification mail in Mailpit at
+[localhost:8025](http://localhost:8025) (`PGDERIVE_MAIL_PORT` overrides the port).
+SMTP is exposed only inside the Compose network; the inbox is bound to localhost
+and uses disposable tmpfs storage. It never relays mail externally. For a deployed
+auth service, supply `SMTP_HOST`, `SMTP_PORT` (587 by default), `SMTP_USER`,
+`SMTP_PASSWORD` and `MAIL_FROM`. TLS certificate validation is enabled; port 465
+uses implicit TLS, other ports require STARTTLS. `SMTP_ALLOW_INSECURE=true` is
+accepted only when `BETTER_AUTH_URL` is localhost for the local mail capture.
+Failed delivery returns an error rather than claiming an invitation was sent;
+any already-created pending invitation can be resent. Invitation links and SMTP
+credentials are not logged. Password reset and general email-verification UX
+outside invitation onboarding remain separate follow-up work.
+
+### Organization API keys
+
+Owners/admins create and revoke keys in **Settings → API keys**. Keys belong to
+one immutable organization ID and remain valid if the creating admin leaves.
+They are automation identities, not personal sessions; explicitly revoke keys
+when access should end. Read-only keys can inspect the organization's connection
+metadata, sources, queries and published results. Read/write keys additionally
+use the existing connection and query mutation endpoints, including lifecycle
+and saved-password rotation. They cannot manage organization settings, members,
+invitations or other API keys. Members cannot create/list/revoke keys.
+
+The full secret is returned only at creation and shown in the transient save-key
+panel. List/get responses contain only safe metadata and an identifying prefix;
+Better Auth stores a SHA-256 digest, never the raw key. Key responses use
+`Cache-Control: no-store`. No raw key is saved in dashboard storage, a URL or
+logs. Keys expire after 90 days and permit 120 verification requests per minute;
+clients cannot override permissions, expiration policy or rate limits. Create a
+replacement, switch the caller, then revoke the previous key to rotate it.
+Expired keys may be removed by Better Auth's cleanup; the list is not an audit log.
+
+Send `Authorization: Bearer <key>` to `/api/v1/organizations/<id>/...` from a CLI
+or server. Do not put keys in browser bundles. Envoy forwards the credential to
+the self-hosted auth service, which validates its hash, enabled/expiry/rate state,
+organization binding and read/write access before supplying a trusted API-key
+principal. Identity/auth-method headers from clients are removed at the edge.
+API-key requests reject an Origin header; cookie requests retain the existing
+exact-origin checks. Explicit invalid Bearer credentials never fall back to a
+cookie. Auth-management routes accept session cookies, not Bearer keys, and the
+plugin's API-key-to-session feature is disabled. Verification reads PostgreSQL
+on each request so subsequent requests after revocation fail immediately.
+
+For example, set PGDERIVE_API_KEY in your shell/secret manager, then run:
+
+```bash
+curl -H "Authorization: Bearer $PGDERIVE_API_KEY" \
+  'http://localhost:8081/api/v1/organizations/<organization-id>/queries'
+```
+
+The dashboard shows a ready-to-use URL with the current organization ID. API
+writes use JSON POST bodies just like the existing REST endpoints. HTTPS is
+required for deployed clients; localhost remains the local integration target.
+
+### Account recovery and email verification
+
+Sign-in has a Forgot password flow backed by Better Auth's existing reset API
+and our self-hosted SMTP transport. Public reset acknowledgments are identical
+for known and unknown email addresses, including when SMTP is unavailable.
+Reset mail is scheduled asynchronously in the running auth service to keep SMTP
+timing/failures out of that response. Delivery failures produce a generic
+operator diagnostic without an email address or link; users can request another
+link. This slice does not add a durable mail outbox.
+
+Reset links expire after one hour. A token can successfully replace a password
+only once, including under concurrent submissions. Passwords must contain 8–128
+characters. The native PostgreSQL adapter transaction consumes the token,
+revokes the account's existing sessions and replaces the password together;
+password-write failure leaves the token, sessions and password unchanged.
+Reset completion reloads the sign-in page so revoked session state is discarded;
+it does not automatically authenticate the account or sign out a different
+account whose cookie happens to be present.
+
+New signups receive verification mail and land at verification guidance (or
+return to the invitation they followed). Signed-in users can verify/resend from
+the account area or organization onboarding. Verification links expire after an
+hour and do not create anonymous sessions. Explicit resends await SMTP delivery
+and report failures; signup delivery runs in the background so a mail outage does
+not report a committed new account as failed. Ordinary email/password sign-in and
+workspace use remain available before verification; invitation acceptance still
+requires a verified matching email. Free OIDC SSO remains planned separately.
+
+The reset page replaces the token-bearing landing URL on mount and retains the
+token only in component memory. Reloading requires reopening the mail link or
+requesting another. Auth responses and the reset page are not cacheable; the SPA
+and auth routes set `Referrer-Policy: no-referrer`, and the reset landing route's
+NGINX access log is disabled. Deployment proxies and external observability must
+also avoid recording reset/verification URLs, request bodies and credentials.
+
+Auth errors map framework codes to useful account messages; unexpected internal
+errors are not echoed into auth forms. Generic HTTP 400/404 errors no longer
+mention a PostgreSQL connection indiscriminately. HTTP development visits through
+`127.0.0.1` or `[::1]` redirect to `localhost` with the same port/path before the
+app makes authentication requests. The server's origin allowlist is unchanged;
+production origins are never rewritten or broadened. Password reset and email
+verification use the Mailpit inbox documented above on the local stack.
+
+Auth rate limits are explicitly enabled with PostgreSQL-backed counters, including
+in the container image without relying on NODE_ENV. Per client IP/minute: 30
+sign-ins, 10 signups, 10 reset-link requests, 10 verification requests, and 20
+password-reset submissions. Other auth paths default to 300/minute. Envoy
+**overwrites** `x-pgderive-client-ip` from its downstream connection; auth trusts
+only that internal header, not caller-provided forwarding headers. The auth port
+must remain private to Envoy. When deploying behind another proxy, configure the
+edge trust boundary deliberately; the current setup measures Envoy's direct
+peer rather than accepting an arbitrary X-Forwarded-For address.
+
+### Result sample tools
+
+Results offers Copy JSON, Download JSON and Download CSV for the displayed
+committed sample (at most 100 rows), including empty results with column headers.
+These controls never execute the customer's SELECT or perform an unbounded
+export. JSON includes typed columns, raw string values, NULLs, sample timestamp,
+source LSN and the has_more flag. CSV uses raw values rather than display digit
+grouping, blank cells for NULL and quoted empty strings; spreadsheet import may
+conflate these. Formula-like cells (including headers) receive an apostrophe
+prefix for spreadsheet safety. Use JSON for exact value preservation, including
+large numbers and NULL/empty-string distinctions. Spreadsheet applications may
+reinterpret numeric CSV cells when importing them.
+
+New-in-sample highlighting compares complete tuples as multisets between
+successful refreshes, including duplicate multiplicities, independent of row
+order. It resets on a column-layout change or unavailable result. A row leaving
+an unordered, bounded sample does not prove a source deletion; highlights do not
+claim insert/update/delete events or a primary key. No key badges are inferred
+from names. A failed refresh retains its last sample with an explicit error and
+disables exports until refresh succeeds. Samples also age locally: exports disable
+when the last successful request is at least ten seconds old, even if a pending
+request has not failed yet. Download/copy actions capture one sample
+response; they never mix rows from different refreshes.
+
+### Query error diagnostics
+
+Automatic creation/rebuild preflight returns a `diagnostic` alongside the human
+message: category, stable code, guidance, optional PostgreSQL SQLSTATE/position,
+and an in-app documentation URL. Categories distinguish query rejection, source
+setup, connection, permissions and timeout problems. Rejection never persists a
+new query or replaces a running definition. Worker failures persist matching
+structured diagnostics; retries and new operations clear them. Generic worker
+exit reports stay generic when there is no trustworthy underlying cause.
+
+A SQL position is supplied only for PostgreSQL `Original` positions from preparing
+the exact submitted SQL. Internal catalog/rewritten SQL positions and runtime
+positions are not presented as user-query locations. The engine compiler currently
+does not expose exact source spans, so its rejections have no underline. The
+editor converts PostgreSQL's one-based Unicode character position to UTF-16
+without splitting surrogate pairs, and clears diagnostics when SQL is edited.
+No message-text parsing guesses an error category or SQL span. Source/internal
+errors do not echo arbitrary engine context or PostgreSQL detail/hint/query fields.
+
+`/support/sql` serves a selected set of canonical engine support contracts, built
+from `engine/docs` by the dashboard prebuild step. Markdown renders as text (raw
+HTML is disabled) and only included-document/fragment links are navigable. Error
+links open a separate tab to preserve unsaved SQL. No private GitHub URL is used.
+The generated bundle under `apps/dashboard/src/generated` is ignored by Git.

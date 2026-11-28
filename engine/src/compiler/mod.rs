@@ -19,7 +19,9 @@ pub(crate) use projection::Projected;
 pub(crate) mod expansion;
 pub(crate) mod scalar;
 pub(crate) mod setop;
+mod source_span;
 pub(crate) mod subquery;
+pub use source_span::SourceSpan;
 mod syntax;
 pub(crate) mod topk;
 mod typed;
@@ -64,6 +66,9 @@ impl Compiled {
     pub(crate) fn validate_execution(&self) -> Result<()> {
         anyhow::ensure!(!self.output().columns.is_empty(), "empty compiled output");
         Ok(())
+    }
+    pub(crate) fn proven_output_key(&self, contract: &Contract) -> Result<Vec<String>> {
+        properties::Analysis::infer(contract, &self.relational)?.output_key(self)
     }
     pub(crate) fn sink(
         &self,

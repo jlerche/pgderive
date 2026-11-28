@@ -31,7 +31,11 @@ pub async fn output(
     Path((org, id)): Path<(String, i64)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    respond(&state, &org, id, &headers, View::Count).await
+    organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
+    let row = state.database.query_opt(&format!("SELECT output_count,generation,{} FROM maintained_queries WHERE organization_id=$1 AND id=$2", crate::output_counts::AGE), &[&org,&id]).await
+        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR,"Could not load output count."))?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND,"Query not found."))?;
+    Ok(Json(crate::output_counts::summary(&row)))
 }
 
 async fn respond(
@@ -65,6 +69,10 @@ async fn respond(
     }
 }
 
+pub async fn count_snapshot(dsn: &str, id: i64) -> anyhow::Result<Value> {
+    tokio::time::timeout(Duration::from_secs(5), read(dsn, id, View::Count)).await?
+}
+
 async fn read(dsn: &str, id: i64, view: View) -> anyhow::Result<Value> {
     let client = crate::execution::connect(dsn).await?;
     let operation = async {
@@ -83,9 +91,12 @@ async fn read(dsn: &str, id: i64, view: View) -> anyhow::Result<Value> {
         };
         // Count/sample and source position share one MVCC snapshot. This position
         // is independent of the worker's asynchronously copied health observation.
-        let row=client.query_one(&format!("SELECT (to_jsonb(transaction_timestamp())#>>'{{}}'),end_lsn::text FROM {schema}.pgderive_progress WHERE sink_table='results'"),&[]).await?;
+        let row=client.query_one(&format!("SELECT (to_jsonb(transaction_timestamp())#>>'{{}}'),end_lsn::text,to_jsonb(p)->'output_key' FROM {schema}.pgderive_progress p WHERE sink_table='results'"),&[]).await?;
         result["measured_at"] = json!(row.try_get::<_, String>(0)?);
         result["end_lsn"] = json!(row.try_get::<_, String>(1)?);
+        if matches!(view, View::Sample) {
+            result["proven_key"] = row.try_get::<_, Option<Value>>(2)?.unwrap_or(Value::Null);
+        }
         client.batch_execute("COMMIT").await?;
         Ok(result)
     };

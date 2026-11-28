@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { TableLoading } from "./table-loading.jsx";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { SourceTables } from "./source-tables.jsx";
 import { ConnectionInput } from "./connection-input.jsx";
@@ -21,10 +22,10 @@ export function Connections() {
         <Link className="button" to={base + "/connections/new"}>Add connection</Link>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!items && !error && <p role="status">Loading connections…</p>}
+      {!items && !error && <TableLoading label="Loading connections" columns={3} />}
       {items?.length === 0 && <div className="empty-state"><h2>Connect your first database</h2><p>Add a PostgreSQL connection to get started.</p><Link to={base + "/connections/new"}>Add connection →</Link></div>}
-      {items?.length > 0 && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Status</th></tr></thead>
-        <tbody>{items.map((item) => <tr key={item.id}><td><Link to={base + "/connections/" + item.id}>{item.name}</Link><div className="connection-endpoint">{item.endpoint?.host}:{item.endpoint?.port} / {item.endpoint?.database}</div></td><td className="muted">PostgreSQL</td>
+      {items?.length > 0 && <div className="table-wrap"><table className="linked-rows"><thead><tr><th>Name</th><th>Type</th><th>Status</th></tr></thead>
+        <tbody>{items.map((item) => <tr key={item.id}><td><Link className="row-link" to={base + "/connections/" + item.id}>{item.name}</Link><div className="connection-endpoint">{item.endpoint?.host}:{item.endpoint?.port} / {item.endpoint?.database}</div></td><td className="muted">PostgreSQL</td>
           <td><StatusBadge state={item.status} /></td></tr>)}</tbody>
       </table></div>}
     </>

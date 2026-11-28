@@ -1,9 +1,10 @@
 import React, { useEffect, useRef } from "react";
 import { basicSetup } from "codemirror";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
-import { EditorView, keymap, placeholder } from "@codemirror/view";
+import { Decoration, EditorView, keymap, placeholder } from "@codemirror/view";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { sqlLocation } from "./query-errors.js";
 import { tags } from "@lezer/highlight";
 
 const colors = HighlightStyle.define([
@@ -31,11 +32,12 @@ const theme = EditorView.theme({
   ".cm-searchMatch": { backgroundColor: "var(--surface-selected)", outline: "1px solid var(--border-control)" },
 }, { dark: true });
 
-export default function SqlEditor({ value, onChange, disabled, describedBy }) {
+export default function SqlEditor({ value, onChange, disabled, describedBy, diagnostic }) {
   const host = useRef(null);
   const editor = useRef(null);
   const callback = useRef(onChange);
   const controls = useRef(new Compartment());
+  const errors = useRef(new Compartment());
   callback.current = onChange;
 
   useEffect(() => {
@@ -45,7 +47,7 @@ export default function SqlEditor({ value, onChange, disabled, describedBy }) {
         extensions: [
           basicSetup, sql({ dialect: PostgreSQL }), theme, syntaxHighlighting(colors),
           placeholder("SELECT product_id, sum(amount) AS total\nFROM public.orders\nGROUP BY product_id"),
-          controls.current.of([]),
+          controls.current.of([]), errors.current.of([]),
           Prec.high(keymap.of([{ key: "Mod-Enter", run: (view) => {
             if (!view.state.readOnly) view.dom.closest("form")?.requestSubmit();
             return true;
@@ -73,6 +75,18 @@ export default function SqlEditor({ value, onChange, disabled, describedBy }) {
       EditorView.contentAttributes.of({ role: "textbox", "aria-label": "SQL", "aria-multiline": "true", "aria-disabled": String(disabled), "aria-describedby": describedBy, spellcheck: "false" }),
     ]) });
   }, [disabled, describedBy]);
+
+  useEffect(() => {
+    const view = editor.current;
+    if (!view) return;
+    const location = sqlLocation(value, diagnostic?.position, diagnostic?.end_position);
+    const decorations = [];
+    if (location) {
+      decorations.push(Decoration.line({ class: "cm-sql-error-line" }).range(view.state.doc.lineAt(location.from).from));
+      if (location.to > location.from) decorations.push(Decoration.mark({ class: "cm-sql-error-mark" }).range(location.from, location.to));
+    }
+    view.dispatch({ effects: [errors.current.reconfigure(EditorView.decorations.of(Decoration.set(decorations, true))), ...(location ? [EditorView.scrollIntoView(location.from, { y: "center" })] : [])] });
+  }, [value, diagnostic]);
 
   return <div ref={host} className="sql-editor" />;
 }

@@ -58,6 +58,9 @@ PYTHON
 
 cat > "$evidence/compose.yaml" <<YAML
 services:
+  mailpit:
+    ports: !override
+      - "127.0.0.1::8025"
   envoy:
     ports: !override
       - "127.0.0.1::8080"
@@ -138,6 +141,11 @@ for ((attempt = 0; attempt < 30; attempt++)); do
     fi
     sleep 1
 done
+mail_address=$("${compose[@]}" port mailpit 8025)
+export PGDERIVE_MAIL_PORT="${mail_address##*:}"
+export PGDERIVE_TEST_MAIL_CONTAINER=$("${compose[@]}" ps -q mailpit)
+export PGDERIVE_TEST_AUTH_SERVICE_CONTAINER=$("${compose[@]}" ps -q auth)
+export PGDERIVE_TEST_AUTH_CONTAINER=$("${compose[@]}" ps -q auth-db)
 export PGDERIVE_TEST_API_CONTAINER=$("${compose[@]}" ps -q api)
 export PGDERIVE_TEST_CONTROL_CONTAINER=$("${compose[@]}" ps -q control-db)
 export PGDERIVE_TEST_SOURCE_CONTAINER=$("${compose[@]}" ps -q source-db)

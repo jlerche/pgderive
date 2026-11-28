@@ -33,7 +33,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
     anyhow::ensure!(locked, "Another query supervisor is already running");
     for attempt in 0..30 {
         let ready: bool = database
-            .query_one("SELECT count(*)=7 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by','desired_state','generation','operation','pending_definition')", &[])
+            .query_one("SELECT count(*)=8 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by','desired_state','generation','operation','pending_definition','error_diagnostic')", &[])
             .await?
             .get(0);
         if ready {
@@ -56,7 +56,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
         }
         for (id, generation) in completed {
             children.remove(&id);
-            database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Retry after checking source access.') WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation]).await?;
+            database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Retry after checking source access.'),error_diagnostic=COALESCE(error_diagnostic,$3) WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation,&serde_json::to_value(crate::query_errors::stopped())?]).await?;
         }
         let rows=database.query("SELECT * FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' OR (operation<>'run' AND state<>'failed') ORDER BY id",&[]).await?;
         for row in rows {
@@ -119,7 +119,8 @@ pub async fn run(dsn: &str, id: i64, generation: i64) -> Result<()> {
     if let Err(error) = &result {
         eprintln!("Query {id} failed: {error:#}");
         // Engine errors can contain endpoint internals. Keep those in operator logs.
-        database.execute("UPDATE maintained_queries SET state='failed',error='Could not start or maintain this query. Check source permissions, replication settings, and worker logs.' WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation]).await?;
+        let diagnostic = crate::query_errors::classify(error, false);
+        database.execute("UPDATE maintained_queries SET state='failed',error=$3,error_diagnostic=$4 WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation,&diagnostic.message,&serde_json::to_value(&diagnostic)?]).await?;
     }
     result
 }
@@ -173,7 +174,7 @@ async fn maintain(
 ) -> Result<()> {
     let updated = database
         .execute(
-            "UPDATE maintained_queries SET state='provisioning',error=NULL WHERE id=$1 AND generation=$2 AND desired_state='running'",
+            "UPDATE maintained_queries SET state='provisioning',error=NULL,error_diagnostic=NULL WHERE id=$1 AND generation=$2 AND desired_state='running'",
             &[&id,&generation],
         )
         .await?;
@@ -209,7 +210,7 @@ async fn maintain(
                             && status["worker_attempt"]["diagnostics"]["phase"] == "running";
                         let observed = if running { "running" } else { "provisioning" };
                         let observation = crate::observations::summary(&status);
-                        database.execute("UPDATE maintained_queries SET state=$2,error=NULL,heartbeat=now(),operational=$3,observed_at=clock_timestamp() WHERE id=$1 AND generation=$4 AND desired_state='running'", &[&id,&observed,&observation,&generation]).await?;
+                        database.execute("UPDATE maintained_queries SET state=$2,error=NULL,error_diagnostic=NULL,heartbeat=now(),operational=$3,observed_at=clock_timestamp() WHERE id=$1 AND generation=$4 AND desired_state='running'", &[&id,&observed,&observation,&generation]).await?;
                     }
                     _ => {
                         database.execute("UPDATE maintained_queries SET state='provisioning',heartbeat=now() WHERE id=$1 AND generation=$2 AND desired_state='running'", &[&id,&generation]).await?;
@@ -241,7 +242,7 @@ async fn confirm_pause(
     })
     .await;
     if let Ok(Ok(Some(snapshot))) = observed {
-        database.execute("UPDATE maintained_queries SET state='paused',error=NULL,operational=COALESCE($3,operational),observed_at=CASE WHEN $3::jsonb IS NULL THEN observed_at ELSE clock_timestamp() END WHERE id=$1 AND generation=$2 AND desired_state='paused'",&[&id,&generation,&snapshot]).await?;
+        database.execute("UPDATE maintained_queries SET state='paused',error=NULL,error_diagnostic=NULL,operational=COALESCE($3,operational),observed_at=CASE WHEN $3::jsonb IS NULL THEN observed_at ELSE clock_timestamp() END WHERE id=$1 AND generation=$2 AND desired_state='paused'",&[&id,&generation,&snapshot]).await?;
     }
     Ok(())
 }

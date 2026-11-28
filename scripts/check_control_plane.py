@@ -1,47 +1,18 @@
 #!/usr/bin/env python3
 """Exercise the real Better Auth, Envoy and Axum stack over HTTP."""
 
-import http.cookiejar
 import json
 import os
 import subprocess
 import time
-import urllib.error
 import urllib.request
 import uuid
-
-
-def browser():
-    return urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-    )
-
-
-def request(client, path, status=200, body=None, headers=None):
-    base = f"http://localhost:{os.environ.get('PGDERIVE_HTTP_PORT', '8080')}"
-    data = json.dumps(body).encode() if body is not None else None
-    headers = {"Origin": base, "Content-Type": "application/json", **(headers or {})}
-    query = urllib.request.Request(base + path, data=data, headers=headers)
-    try:
-        result = client.open(query, timeout=25)
-    except urllib.error.HTTPError as error:
-        result = error
-
-    with result:
-        payload = result.read()
-        if result.code != status:
-            raise RuntimeError(f"{path}: expected HTTP {status}, got {result.code}: {payload!r}")
-        return json.loads(payload) if 200 <= status < 300 else None
-
-
-def register(client, suffix):
-    credentials = {
-        "email": f"{suffix}@example.com",
-        "password": f"local-smoke-{suffix}",
-    }
-    request(client, "/api/auth/sign-up/email", body={"name": suffix, **credentials})
-    request(client, "/api/auth/sign-out", body={})
-    return request(client, "/api/auth/sign-in/email", body=credentials)["user"]["id"]
+from datetime import datetime
+from control_plane_http import browser, request, register, eventually
+from check_organizations import check_organizations
+from check_api_keys import check_api_keys
+from check_auth_recovery import check_auth_recovery
+from check_query_errors import check_query_errors
 
 
 def check_connections(owner, outsider, path, suffix, owner_headers):
@@ -258,7 +229,8 @@ def check_tls(owner, connections, org_path):
     query=request(owner,org_path+"/queries",status=202,body={"name":"TLS totals","connection_id":connection["id"],"publication":"pgderive_demo","sql":"SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id"})
     detail=f"{org_path}/queries/{query['id']}"
     eventually(lambda: request(owner,detail)["state"] == "running", "TLS SQL/bootstrap/replication")
-    assert request(owner,detail+"/results")["ready"] and request(owner,detail+"/output")["ready"]
+    assert request(owner,detail+"/results")["ready"]
+    eventually(lambda: request(owner,detail+"/output")["ready"], "TLS cached output count")
     assert request(owner,f"{connections}/{connection['id']}/slots")["available"]
     encrypted=json.loads(tls_sql("SELECT json_agg(json_build_object('kind',a.backend_type,'ssl',s.ssl)) FROM pg_stat_activity a JOIN pg_stat_ssl s USING(pid) WHERE a.usename='pgderive_fixture'"))
     assert encrypted and all(c["ssl"] for c in encrypted) and any(c["kind"]=="walsender" for c in encrypted),encrypted
@@ -311,20 +283,65 @@ def check_connection_edits(owner, outsider, own, other, fixture, owner_headers):
     print("Verified connection rename, automatic replacement checks, revisions, tenant isolation, and deletion.")
 
 
-def eventually(check, label):
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        value = check()
-        if value:
-            return value
-        time.sleep(1)
-    raise AssertionError(f"Timed out waiting for {label}")
-
-
 def source_sql(sql):
     container = os.environ["PGDERIVE_TEST_SOURCE_CONTAINER"]
     return subprocess.check_output(["docker", "exec", container, "psql", "-U", "postgres",
                                    "-d", "pgderive_fixture", "-v", "ON_ERROR_STOP=1", "-Atc", sql], text=True)
+
+
+def check_output_cache(owner, detail, listing, query_id):
+    output=detail+"/output"
+    current=request(owner,output)
+    assert current["status"]=="fresh" and current["row_count"]=="1",current
+    listed=next(q for q in request(owner,listing) if q["id"]==query_id)
+    assert listed["output_count"]["row_count"]=="1"
+    # Freeze scheduling only in this isolated control-plane fixture to exercise
+    # server aging without changing source data or fabricating result counts.
+    control_sql(f"UPDATE maintained_queries SET output_count=output_count || jsonb_build_object('cached_at',clock_timestamp()-interval '2 minutes','checked_at',clock_timestamp()+interval '1 minute') WHERE id={query_id}")
+    stale=request(owner,output)
+    assert stale["status"]=="stale" and stale["row_count"]=="1",stale
+    control_sql(f"UPDATE maintained_queries SET output_count=output_count || jsonb_build_object('cached_at',clock_timestamp(),'checked_at',clock_timestamp()-interval '1 minute') WHERE id={query_id}")
+    container=os.environ["PGDERIVE_TEST_SOURCE_CONTAINER"]
+    holder=subprocess.Popen(["docker","exec","-i",container,"psql","-U","postgres","-d","pgderive_fixture","-v","ON_ERROR_STOP=1"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    holder.stdin.write(f"BEGIN; LOCK TABLE pgderive_query_{query_id}.results IN ACCESS EXCLUSIVE MODE;\n"); holder.stdin.flush()
+    try:
+        eventually(lambda: source_sql(f"SELECT count(*) FROM pg_locks WHERE relation='pgderive_query_{query_id}.results'::regclass AND mode='AccessExclusiveLock' AND granted").strip()=="1","isolated result lock")
+        baseline=request(owner,output)
+        started=time.monotonic()
+        for _ in range(3):
+            assert request(owner,output)["row_count"]=="1"
+            assert next(q for q in request(owner,listing) if q["id"]==query_id)["output_count"]["row_count"]=="1"
+        assert time.monotonic()-started<2,"Cached reads must not wait on source result locks"
+        unavailable=eventually(lambda: (v if (v:=request(owner,output))["status"]=="unavailable" else None),"bounded collector failure")
+        assert unavailable["ready"] and unavailable["row_count"]=="1"
+        assert unavailable["measured_at"]==baseline["measured_at"]
+        assert unavailable["end_lsn"]==baseline["end_lsn"]
+    finally:
+        holder.communicate("ROLLBACK;\n\\q\n",timeout=10)
+    assert holder.returncode==0,"Result lock cleanup failed"
+    eventually(lambda: request(owner,output)["status"]=="fresh","background count recovery")
+    check_count_revision_fence(owner,output,query_id)
+    print("Verified cached list/output counts, server aging, nonblocking source-locked reads, bounded collection failure retaining snapshot metadata, and recovery.")
+
+
+def check_count_revision_fence(owner, output, query_id):
+    connection=int(control_sql(f"SELECT connection_id FROM maintained_queries WHERE id={query_id}"))
+    holder=subprocess.Popen(["docker","exec","-i",os.environ["PGDERIVE_TEST_CONTROL_CONTAINER"],"psql","-U","pgderive_control","-d","pgderive_control","-v","ON_ERROR_STOP=1"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    holder.stdin.write(f"BEGIN; UPDATE connections SET revision=revision+1 WHERE id={connection}; SELECT pg_advisory_xact_lock(-758274122::bigint);\n"); holder.stdin.flush()
+    try:
+        eventually(lambda: control_sql("SELECT NOT pg_try_advisory_lock(-758274122::bigint)")=="t","isolated credential revision lock")
+        control_sql(f"UPDATE maintained_queries SET output_count=output_count || jsonb_build_object('checked_at',clock_timestamp()-interval '1 minute') WHERE id={query_id}")
+        before=control_sql(f"SELECT output_count::text FROM maintained_queries WHERE id={query_id}")
+        deadline=time.monotonic()+60
+        while control_sql("SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SELECT id FROM connections%FOR SHARE' AND wait_event_type='Lock'")=="0":
+            assert time.monotonic()<deadline,"Collector did not recheck the locked credential revision"
+            time.sleep(.05)
+        time.sleep(1.3) # Allow the bounded metadata lock timeout to reject publication.
+        assert control_sql(f"SELECT output_count::text FROM maintained_queries WHERE id={query_id}")==before,"Uncommitted revision change must fence old-credential measurements"
+    finally:
+        holder.communicate("COMMIT;\n\\q\n",timeout=10)
+    assert holder.returncode==0,"Credential revision lock cleanup failed"
+    eventually(lambda: request(owner,output)["status"]=="fresh" and control_sql(f"SELECT output_count::text FROM maintained_queries WHERE id={query_id}")!=before,"count measured under the new credential revision")
 
 
 def check_partial_metadata(owner, endpoint):
@@ -406,6 +423,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     request(owner,connection_detail,status=409,body={"name":"Cannot retarget","dsn":fixture,"revision":assigned["revision"]})
     renamed = request(owner,connection_detail,body={"name":"Renamed maintained source","revision":assigned["revision"]})
     assert renamed["query_count"] == 1
+    check_query_errors(owner, path, connection["id"])
     detail = f"{own}/{saved['id']}"
     assert request(owner,detail)["connection_name"] == renamed["name"]
     results = detail + "/results"
@@ -432,25 +450,46 @@ def check_queries(owner, outsider, path, other, owner_headers):
     assert observed["slot_active"] and observed["retained_wal_bytes"] is not None, observed
     assert observed["wal_distance_bytes"] is not None and observed["source_observed_at"], observed
     assert "registration" not in observed and "diagnostics" not in observed, observed
-    exact = request(owner, output)
+    exact = eventually(lambda: (value if (value := request(owner, output))["ready"] else None), "background output measurement")
     assert exact["ready"] and exact["row_count"] == "1" and exact["measured_at"], exact
     assert exact["end_lsn"] == source_sql(f"SELECT end_lsn::text FROM pgderive_query_{saved['id']}.pgderive_progress").strip(), exact
+    check_output_cache(owner, detail, own, saved["id"])
     check_slots(owner, outsider, path, other, connection, query, saved, observed, owner_headers)
     initial_lsn = observed["end_lsn"]
     assert observed["commit_lsn"] is None, "Bootstrap boundary must not be labeled a source commit"
+    assert observed["source_commit_at"] is None, observed
+    assert observed["publication_history"] == [], observed
     sample = request(owner, results)
     assert sample["ready"] and not sample["has_more"], sample
     assert {"product_id": "1", "total": "100"} in sample["rows"], sample
     assert [c["name"] for c in sample["columns"]] == ["product_id", "total"]
+    assert sample["proven_key"] == ["product_id"], sample
     # Mutate only newly allocated fixture rows, preserving any preview data.
     product = int(uuid.uuid4().hex[:10], 16)
+    before_insert = datetime.fromisoformat(source_sql("SELECT clock_timestamp()").strip())
     source_sql(f"INSERT INTO public.orders VALUES ({product},{product},9007199254740993)")
+    after_insert = datetime.fromisoformat(source_sql("SELECT clock_timestamp()").strip())
     def total(expected):
         return {"product_id": str(product), "total": str(expected)} in request(owner, results)["rows"]
     eventually(lambda: total(9007199254740993), "incremental insert and exact bigint display")
     eventually(lambda: (request(owner, detail)["operational"] or {}).get("end_lsn") != initial_lsn, "durable LSN advancement")
-    assert request(owner, output)["row_count"] == "2"
-    eventually(lambda: (request(owner, detail)["operational"] or {}).get("commit_lsn"), "published source commit LSN")
+    eventually(lambda: request(owner, output)["row_count"] == "2", "cached count after publication")
+    published_at = eventually(
+        lambda: (request(owner, detail)["operational"] or {}).get("source_commit_at"),
+        "published source commit timestamp",
+    )
+    durable_commit = source_sql(
+        f"SELECT source_commit_at,commit_lsn FROM pgderive_query_{saved['id']}.pgderive_progress"
+    ).strip().split("|")
+    assert before_insert <= datetime.fromisoformat(published_at) <= after_insert, published_at
+    assert datetime.fromisoformat(published_at) == datetime.fromisoformat(durable_commit[0]), durable_commit
+    published = request(owner, detail)["operational"]
+    assert published["commit_lsn"] == durable_commit[1], durable_commit
+    history = published["publication_history"]
+    assert len(history) == 1 and history[0]["transactions"] == "1" and history[0]["changes"] == "1", history
+    listed = next(item for item in request(owner, own) if item["id"] == saved["id"])
+    assert listed["operational"]["source_commit_at"] == published_at
+    assert "publication_history" not in listed["operational"]
     assert request(owner, results)["measured_at"]
     source_sql(f"UPDATE public.orders SET amount=220 WHERE id={product}")
     eventually(lambda: total(220), "incremental update")
@@ -517,6 +556,8 @@ def check_query_rebuild_delete(owner, outsider, own, foreign, original, owner_he
     assert request(owner,detail)["generation"] == before["generation"], "Invalid edits cannot stop the worker"
     request(owner,endpoint,status=409,body={**replacement,"generation":0})
     accepted = request(owner,endpoint,status=202,body=replacement)
+    assert not request(owner,detail+"/output")["ready"], "Old generation count must not survive rebuild request"
+    assert request(owner,detail)["error_diagnostic"] is None, "New operations clear prior diagnostics"
     request(owner,endpoint,status=409,body=replacement)
     request(owner,detail+"/actions",status=409,body={"action":"pause","generation":accepted["generation"]})
     eventually(lambda: request(owner,detail)["state"] == "running", "compatible rebuild resumes")
@@ -524,7 +565,7 @@ def check_query_rebuild_delete(owner, outsider, own, foreign, original, owner_he
     assert rebuilt["name"] == replacement["name"] and rebuilt["sql"] == replacement["sql"], rebuilt
     assert rebuilt["pending_definition"] is None and rebuilt["operation"] == "run", rebuilt
     assert {"product_id":"1","total":"200"} in request(owner,detail+"/results")["rows"]
-    assert request(owner,detail+"/output")["ready"], "Counts must resolve the active physical generation"
+    eventually(lambda: request(owner,detail+"/output")["ready"], "count resolves active physical generation")
     assert rebuilt["operational"]["slot_name"] != old_slot
     # Output shape changes must publish a real typed replacement atomically.
     changed = {"name":"Order counts", "sql":"SELECT product_id, count(*) AS order_count FROM public.orders GROUP BY product_id", "generation":rebuilt["generation"]}
@@ -621,8 +662,16 @@ def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers
     request(owner,endpoint,status=409,body={"action":"resume","generation":paused["generation"]})
     eventually(lambda: request(owner,detail)["state"] == "running", "resume from durable progress")
     eventually(lambda: {"product_id":str(product),"total":"230"} in request(owner,results)["rows"], "catch up paused source update")
-    current = request(owner,detail)
     sample = request(owner,results)
+
+    def published_sample():
+        current = request(owner, detail)
+        progress = current["operational"] or {}
+        if progress.get("end_lsn") == sample["end_lsn"] and progress.get("source_commit_at"):
+            return current
+        return None
+
+    current = eventually(published_sample, "published commit observation for the caught-up sample")
     slot = current["operational"]["slot_name"]
     restart = {"action":"restart","generation":current["generation"]}
     request(outsider,f"{foreign}/{saved['id']}/actions",status=404,body=restart)
@@ -632,6 +681,9 @@ def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers
     eventually(lambda: request(owner,detail)["state"] == "running", "explicit worker restart")
     restarted = request(owner,detail)
     assert restarted["operational"]["slot_name"] == slot, "Restart must preserve the physical slot"
+    assert restarted["operational"]["source_commit_at"] == current["operational"]["source_commit_at"], restarted
+    history = current["operational"]["publication_history"]
+    assert history and restarted["operational"]["publication_history"] == history, restarted
     assert request(owner,results)["rows"] == sample["rows"], "Restart preserves committed output"
     assert request(owner,results)["end_lsn"] == sample["end_lsn"], "Idle restart must not bootstrap another snapshot"
 
@@ -665,6 +717,7 @@ def main():
         assert response.status == 200 and b'<div id="root"' in response.read(), "Unknown UI routes must reach the SPA"
     request(browser(), "/api/unknown", status=404)
     request(browser(), "/assets/missing.js", status=404)
+    check_auth_recovery(uuid.uuid4().hex)
     owner = browser()
     outsider = browser()
     suffix = uuid.uuid4().hex
@@ -684,6 +737,8 @@ def main():
     if result != expected:
         raise RuntimeError(f"Envoy returned unexpected identity: {result!r}")
 
+    check_organizations(owner, outsider, org, suffix)
+    check_api_keys(owner, outsider, org, suffix)
     check_connections(owner, outsider, path, suffix, owner_headers)
     request(owner, "/api/auth/sign-out", body={})
     request(owner, path, status=401)

@@ -9,8 +9,10 @@ mod execution;
 mod jobs;
 mod lifecycle;
 mod observations;
+mod output_counts;
 mod queries;
 mod query_edit;
+mod query_errors;
 mod results;
 mod sources;
 
@@ -96,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database = Arc::new(connections::initialize(&dsn).await?);
     database.batch_execute(queries::SCHEMA).await?;
     tokio::spawn(connections::monitor(database.clone()));
+    tokio::spawn(output_counts::monitor(dsn.clone()));
     let app = Router::new()
         .route(
             "/api/v1/organizations/{organization_id}",

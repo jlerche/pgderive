@@ -100,7 +100,7 @@ pub async fn validate(config: &Config) -> Result<Value> {
     compiled
         .sink(&source, &settings.sink_table, settings.sink_output, &settings.sink_key)?
         .validate()?;
-    let plan = program::plan(&source, &compiled)?;
+    let plan = program::plan(&source, &compiled).context(super::QueryValidation)?;
     tx.commit().await?;
     Ok(json!({"version":1,"query_id":settings.query_id,"valid":true,
         "identity_scope":"configured-slot-alias","plan_identity":plan.identity(),
@@ -143,11 +143,13 @@ pub async fn validate_draft(
         ensure!(readable, "source role needs SELECT access to all published tables");
     }
     let definition = super::QueryDefinition { sql: query.into() };
-    let (compiled, columns) = definition.describe(&tx, &source).await?;
+    let (compiled, columns) =
+        definition.describe(&tx, &source).await.context(super::QueryValidation)?;
     compiled
-        .sink(&source, "validation_result", crate::catalog::SinkOutput::Postgres, &[])?
-        .validate()?;
-    program::plan(&source, &compiled)?;
+        .sink(&source, "validation_result", crate::catalog::SinkOutput::Postgres, &[])
+        .and_then(|sink| sink.validate())
+        .context(super::QueryValidation)?;
+    program::plan(&source, &compiled).context(super::QueryValidation)?;
     tx.commit().await?;
     Ok(columns)
 }
@@ -210,7 +212,7 @@ pub async fn status(config: &Config) -> Result<Value> {
     };
     let progress = if registration.is_some() {
         tx.query_opt(&format!(
-            "SELECT pg_catalog.jsonb_build_object('logical_time',COALESCE((to_jsonb(p)->>'published_time')::bigint,q.logical_time),'checkpoint_time',q.logical_time,'checkpoint_lsn',COALESCE(to_jsonb(p)->>'checkpoint_lsn',p.end_lsn::text),'epoch',q.epoch,'fence',p.fence,'commit_lsn',p.commit_lsn::text,'end_lsn',p.end_lsn::text,'xid',p.xid) FROM {}.pgderive_queries q JOIN {}.pgderive_progress p USING(query_id) WHERE q.query_id=$1",
+            "SELECT pg_catalog.jsonb_build_object('logical_time',COALESCE((to_jsonb(p)->>'published_time')::bigint,q.logical_time),'checkpoint_time',q.logical_time,'checkpoint_lsn',COALESCE(to_jsonb(p)->>'checkpoint_lsn',p.end_lsn::text),'epoch',q.epoch,'fence',p.fence,'commit_lsn',p.commit_lsn::text,'end_lsn',p.end_lsn::text,'xid',p.xid,'source_commit_at',to_jsonb(p)->'source_commit_at') FROM {}.pgderive_queries q JOIN {}.pgderive_progress p USING(query_id) WHERE q.query_id=$1",
             settings.catalog_schema, settings.catalog_schema,
         ), &[&query_id]).await?.map(|row| row.try_get::<_, Value>(0)).transpose()?
     } else {
@@ -234,9 +236,15 @@ pub async fn status(config: &Config) -> Result<Value> {
     let attempt = super::health::attempts::observed(&tx, settings).await?;
     let health =
         super::health::observe(&tx, &native, registration.as_ref(), progress.as_ref()).await?;
+    let history_observation = progress
+        .as_ref()
+        .and_then(|_| health.pointer("/observation/observed_at"))
+        .and_then(Value::as_str);
+    let publication_history =
+        super::health::publication_history(&tx, &native, history_observation).await?;
     tx.commit().await?;
     Ok(json!({"version":1,"query_id":settings.query_id,"state":state,
-        "registration":registration,"progress":progress,"lifecycle":lifecycle,"health":health,"worker_attempt":attempt}))
+        "registration":registration,"progress":progress,"lifecycle":lifecycle,"health":health,"worker_attempt":attempt,"publication_history":publication_history}))
 }
 
 pub(super) fn quote(name: &str) -> String {

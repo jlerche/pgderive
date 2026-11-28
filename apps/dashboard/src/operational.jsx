@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from "react";
-import { useLiveResource } from "./resources.js";
+import React, { useState } from "react";
+import { useObservationClock, useLiveResource } from "./resources.js";
 import { observationHealth } from "./operational-values.js";
+import { outputCount } from "./output-count.js";
+import { PublicationHistory } from "./publication-history.jsx";
 import { resultValue } from "./result-values.js";
 
 const phases = { ready: "Ready", publishing: "Publishing changes", maintenance: "Checkpointing", evaluation_blocked: "Evaluation blocked", capacity_blocked: "Waiting for capacity", failed: "Worker failed", stopped: "Worker stopped" };
@@ -20,14 +22,11 @@ export function timestamp(value) {
 }
 
 export function OperationalOverview({ query, path, requestedAt, requestError, user }) {
-  const { value: output, error: outputError } = useLiveResource(path + "/output", query.state === "running" ? 30000 : 2000);
-  const [now, setNow] = useState(performance.now());
-  useEffect(() => {
-    const clock = setInterval(() => setNow(performance.now()), 1000);
-    return () => clearInterval(clock);
-  }, []);
+  const { value: output, error: outputError, requestedAt: countRequestedAt } = useLiveResource(path + "/output", query.state === "running" ? 30000 : 2000);
+  const now = useObservationClock();
+  const count = outputCount(output, Math.max(0, now - (countRequestedAt ?? now)), Boolean(outputError));
   const observation = query.operational;
-  const { age, healthy, label: healthLabel } = observationHealth(query, now, requestedAt, requestError);
+  const { age, healthy, stale, label: healthLabel } = observationHealth(query, now, requestedAt, requestError);
   return <>
     <div className="health-summary" role="status">
       <span className={"health-indicator " + (healthy ? "healthy" : "attention")} />
@@ -37,14 +36,16 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
     <div className="metric-grid">
       <Metric label="Published source position" value={observation?.end_lsn || "Not published yet"} />
       <Metric label="Physical WAL distance" value={observation?.wal_distance_bytes == null ? "Not available" : `${resultValue(observation.wal_distance_bytes, "numeric")} bytes`} />
-      <Metric label="Result rows" value={output?.ready && !outputError ? resultValue(output.row_count, "int8") : "Not available"} />
+      <Metric label="Result rows" value={count.text} />
     </div>
     <p className="field-help">WAL distance includes unrelated database and pgderive writes. It measures bytes beyond the published source position, not query time lag.</p>
-    <p className="field-help">{outputError ? "Row count is temporarily unavailable; counting is limited to three seconds." : output?.ready ? `Exact row count sampled at ${timestamp(output.measured_at)} · source position ${output.end_lsn}. Refreshed every 30 seconds.` : query.state === "provisioning" ? "Row count becomes available after the initial result is published." : "Row count is unavailable while the query worker is not running."}</p>
+    <p className="field-help">{count.label}{output?.ready && <> · exact count measured {timestamp(output.measured_at)} · source position <code>{output.end_lsn}</code></>}. Counts are collected in the background with a three-second statement limit.</p>
     {observation?.alerts?.length > 0 && <div className="operational-alert" role="alert"><h2>Engine health needs attention</h2><ul>{observation.alerts.map((alert) => <li key={alert}>{alerts[alert] || "The engine reported an unexpected health alert. Contact support."}</li>)}</ul></div>}
+    <PublicationHistory observation={observation} stale={stale} />
     <div className="operational-sections">
       <section><h2>Source progress</h2><dl className="details-grid">
         <Entry label="Engine phase" value={phases[observation?.phase] || "Not observed"} />
+        <Entry label="Last published source commit time" value={timestamp(observation?.source_commit_at)} />
         <Entry label="Last published source commit LSN" value={observation?.commit_lsn} mono />
         <Entry label="Published end LSN" value={observation?.end_lsn} mono />
         <Entry label="Checkpoint LSN" value={observation?.checkpoint_lsn} mono />

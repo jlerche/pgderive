@@ -112,6 +112,26 @@ impl Analysis {
         result.add_key(primary);
         Ok(result)
     }
+    pub(crate) fn output_key(&self, compiled: &Compiled) -> Result<Vec<String>> {
+        let output = compiled.relational.nodes.last().context("missing property output")?;
+        let facts = self.edge(output.id())?;
+        let candidates: BTreeMap<_, _> = compiled
+            .output()
+            .columns
+            .iter()
+            .filter_map(|field| {
+                let column = facts.columns.get(&field.column.name)?;
+                (!column.reference.nullable && column.sink_compatible())
+                    .then_some((&column.identity, &field.label))
+            })
+            .collect();
+        let key = facts.keys.iter().filter(|key| !key.is_empty()).find_map(|key| {
+            key.iter()
+                .map(|identity| candidates.get(identity).map(|label| (*label).clone()))
+                .collect::<Option<Vec<_>>>()
+        });
+        Ok(key.unwrap_or_default())
+    }
     pub(crate) fn prove_sink(&self, compiled: &Compiled, names: &[String]) -> Result<()> {
         if names.is_empty() {
             return Ok(());

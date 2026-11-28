@@ -12,7 +12,7 @@ function useFetchedResource(path, intervalMs) {
       const requestedAt = performance.now();
       try {
         const result = await request(path);
-        if (active) setResource({ path, value: result, error: "", requestedAt });
+        if (active) setResource({ path, value: result, error: "", requestedAt, receivedAt: performance.now() });
       } catch (failure) {
         if (active) setResource((current) => ({ ...current, error: failure.message }));
       }
@@ -51,4 +51,13 @@ export function useDetailName(name) {
     else setDetail((current) => current?.pathname === pathname ? null : current);
     return () => setDetail((current) => current?.pathname === pathname ? null : current);
   }, [name, pathname, setDetail]);
+}
+
+export function useObservationClock() {
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(performance.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }

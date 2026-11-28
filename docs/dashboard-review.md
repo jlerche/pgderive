@@ -67,30 +67,63 @@ This tracks the supplied November 25 review. Work continues on
   paused queries stay paused and failures require Retry. In-use endpoint/role/TLS
   changes remain deliberately blocked.
 
-## Partial
+- Readable organization slugs in creation, settings and dashboard URLs; immutable
+  organization IDs still own API and engine data. General, Members and Invitations
+  settings views use Better Auth's server-side authorization. Admin/member role
+  changes, member removal/leave, 48-hour SMTP invitations, resend/cancel and
+  verified-email accept/decline are implemented. Local Mailpit captures mail.
+  Ownership transfer and organization deletion stay unavailable.
+
+- Organization API keys: owner/admin creation and revocation, one-time secret
+  disclosure, hashed storage, identifying prefix/expiry/last-use metadata,
+  organization-bound read/read-write scopes and real Envoy/API authentication.
+  Fixed 90-day expiry and per-key rate limits are enforced. Keys cannot create
+  auth sessions or manage organization membership/keys themselves.
+
+- Account recovery and verification: Forgot/reset password with real SMTP links,
+  one-hour/single-use reset tokens, session revocation and PostgreSQL transaction
+  rollback on failure; signup verification and general signed-in resend/status
+  pages without blocking ordinary workspace use. Invitation verification stays
+  mandatory. Code-based account errors, generic resource fallbacks and local
+  loopback canonicalization preserve strict server origins.
+
+## Dashboard review closeout
 
 - Operational freshness: real observations expire, but physical WAL distance is
-  not query time lag. Source commit wall-clock timestamps, throughput counters,
-  rate sparklines and history are not yet collected. A bootstrap boundary is not
-  labeled as a source transaction commit.
-- Failures: inline creation errors and a stopped-query panel exist. Structured
-  categories, source locations/underlining and supported-SQL documentation links
-  remain to be built. Retry does not make incompatible engine state compatible.
-- Results: snapshot timestamps/sample size are visible; exact row counts remain
-  on query details rather than performing a count per list row. Changed-row highlighting,
-  copy/export and proven key markers remain. Bag semantics mean keys cannot be
-  inferred merely from a displayed column name.
-- Navigation/polish: breadcrumbs/titles/tokens are present. Favicon, skeletons,
-  avatar/account menu, mobile hamburger navigation and consistent neutral link
-  styling remain.
+  not query time lag. Query Overview shows the PostgreSQL commit timestamp of
+  the final WAL-ordered transaction in the latest durable publication. It stays
+  fixed while idle and across checkpoints and worker restarts. Bootstrap and
+  publications recorded before timestamp collection have no commit time.
+  Query Overview charts durable per-minute source transaction and row-change
+  counts over a bounded hour. A publication is attributed to the source
+  database clock when its publication statement starts. The counts commit
+  atomically with results and progress. Gaps are minutes without recorded
+  publications, and the current bucket can be partial. The query list shows
+  last published commit and health observation time separately.
+- Failures: creation and rebuild show typed diagnostic categories, stable codes,
+  guidance and PostgreSQL SQLSTATE. The editor highlights original PostgreSQL
+  positions and exact compiler token spans for unsupported statement forms,
+  additional statements and TABLESAMPLE methods. Compiler errors without
+  source coordinates stay unannotated. SQL support opens in a separate tab.
+- Results: bounded sample exports and full-tuple multiset feedback preserve
+  duplicates. Exact output counts are cached with measurement time and
+  freshness. Result headers mark a complete key only when the engine proves
+  non-null uniqueness under supported equality. A successful sample poll has
+  a relative check time alongside the snapshot time and durable LSN.
+- Navigation and loading: the favicon, avatar menu, mobile navigation, SQL docs
+  link, accessible table skeletons and larger linked rows are implemented.
+  A query row retains a separately clickable connection link.
+- Sign-in and sign-up explain what Pgderive does. Auth pages can link to approved
+  Terms and Privacy URLs supplied at build time. The
+  [legal draft](dashboard-legal-draft.md) records the remaining business inputs.
 
-## Remaining functional slices
+## Outstanding external decisions
 
-1. Readable organization slugs, settings, member/invitation management and API keys.
-2. Auth error mapping and origin UX, real reset/verification mail flows, auth-page
-   value proposition and actual terms/privacy destinations.
-3. Result export/change feedback, cached list row counts, and additional
-   operational telemetry above.
+- Approve and supply public Pgderive Terms of Service and Privacy Policy
+  destinations.
+- A source backlog duration would require an independent source-side progress
+  signal with defined idle behavior. The dashboard exposes the measured commit,
+  health observation, WAL distance and throughput independently.
 
 ## Deliberate product decisions
 

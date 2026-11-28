@@ -202,6 +202,40 @@ fn threshold(
     Ok(())
 }
 
+/// Read durably recorded publication buckets that share the status transaction snapshot.
+pub(super) async fn publication_history(
+    sql: &(impl GenericClient + Sync),
+    settings: &crate::worker::Settings,
+    observed_at: Option<&str>,
+) -> Result<Value> {
+    let Some(observed_at) = observed_at else {
+        return Ok(Value::Null);
+    };
+    let table = format!("{}.pgderive_publication_minutes", settings.catalog_schema);
+    if !sql
+        .query_one("SELECT pg_catalog.to_regclass($1) IS NOT NULL", &[&table])
+        .await?
+        .try_get::<_, bool>(0)?
+    {
+        return Ok(Value::Null);
+    }
+    let row = sql
+        .query_one(
+            &format!(
+                "SELECT coalesce(jsonb_agg(jsonb_build_object(
+                    'minute',minute,'transactions',transactions::text,'changes',changes::text
+                ) ORDER BY minute),'[]'::jsonb)
+                FROM {table} WHERE query_id=$1
+                    AND minute>=date_bin(interval '1 minute', $2::text::timestamptz,
+                        timestamptz '2000-01-01 00:00:00+00')-interval '59 minutes'
+                    AND minute<=$2::text::timestamptz"
+            ),
+            &[&settings.query_id, &observed_at],
+        )
+        .await?;
+    Ok(row.try_get(0)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Policy, failure_category, slot_alerts};

@@ -10,16 +10,24 @@ pub struct ReplayEpoch {
     pub progress: Progress,
     pub transactions: u64,
 }
+/// Source metadata for the complete transactions included in one published tick.
+pub struct SourceEpoch {
+    pub transactions: u64,
+    pub changes: usize,
+    /// Final WAL-ordered commit, in `PostgreSQL` epoch microseconds.
+    pub commit_time_micros: Option<i64>,
+}
+
 impl super::validation::LockedBoundary<'_, '_> {
     pub(super) async fn record_epoch(
         &self,
-        publication: (u64, &Progress, u64),
+        publication: (u64, &Progress, SourceEpoch),
         statement: &Statement,
     ) -> Result<()> {
-        let (time, progress, transactions) = publication;
+        let (time, progress, source) = publication;
         let tx = self.transaction();
         let catalog = self.catalog();
-        ensure!(transactions > 0, "empty source epoch");
+        ensure!(source.transactions > 0, "empty source epoch");
         // One statement records the replay boundary and advances visible source
         // progress. Fencing/layout locks are already held by publish_epoch.
         let inserted = tx
@@ -32,7 +40,9 @@ impl super::validation::LockedBoundary<'_, '_> {
                     &progress.commit.to_string(),
                     &progress.end.to_string(),
                     &i64::from(progress.xid),
-                    &i64::try_from(transactions)?,
+                    &i64::try_from(source.transactions)?,
+                    &source.commit_time_micros,
+                    &i64::try_from(source.changes)?,
                 ],
             )
             .await?;
@@ -103,8 +113,26 @@ pub(super) fn statement(schema: &str) -> String {
     format!(
         "/* pgderive:epoch */ WITH advanced AS (
                 UPDATE {schema}.pgderive_progress SET published_time=$2,
-                    commit_lsn=$4::text::pg_lsn,end_lsn=$5::text::pg_lsn,xid=$6
+                    commit_lsn=$4::text::pg_lsn,end_lsn=$5::text::pg_lsn,xid=$6,
+                    source_commit_at=(timestamp '2000-01-01'
+                        + pg_catalog.make_interval(days => ($8::bigint / 86400000000)::integer)
+                        + ($8 % 86400000000) * interval '1 microsecond') AT TIME ZONE 'UTC'
                 WHERE query_id=$1 RETURNING query_id
+            ), measurement AS (
+                SELECT a.query_id, date_bin(interval '1 minute', statement_timestamp(),
+                    timestamptz '2000-01-01 00:00:00+00') AS minute
+                FROM advanced a
+            ), counted AS (
+                INSERT INTO {schema}.pgderive_publication_minutes AS history
+                    (query_id,bucket,minute,transactions,changes)
+                SELECT query_id,mod(mod(floor(extract(epoch FROM minute)/60),60)+60,60)::smallint,
+                    minute,$7,$9::bigint
+                FROM measurement
+                ON CONFLICT(query_id,bucket) DO UPDATE SET minute=excluded.minute,
+                    transactions=excluded.transactions +
+                        CASE WHEN history.minute=excluded.minute THEN history.transactions ELSE 0 END,
+                    changes=excluded.changes +
+                        CASE WHEN history.minute=excluded.minute THEN history.changes ELSE 0 END
             ) INSERT INTO {schema}.pgderive_epoch_boundaries
                 (query_id,logical_time,previous_end_lsn,commit_lsn,end_lsn,xid,transactions)
             SELECT a.query_id,$2,$3::text::pg_lsn,$4::text::pg_lsn,$5::text::pg_lsn,$6,$7

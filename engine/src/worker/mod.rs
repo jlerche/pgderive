@@ -1,5 +1,7 @@
 //! Continuous operation of the explicit, native-bound grouped inner-join MVP.
 mod admin;
+mod diagnostic;
+pub use diagnostic::{QueryValidation, SubmittedSql};
 mod checkpoint;
 mod collection;
 mod drive;

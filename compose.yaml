@@ -5,9 +5,21 @@ x-auth: &auth
   environment:
     BETTER_AUTH_URL: http://localhost:${PGDERIVE_HTTP_PORT:-8080}
     BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-local-compose-only-change-before-deploying-051fc87}
+    SMTP_HOST: mailpit
+    SMTP_PORT: 1025
+    SMTP_ALLOW_INSECURE: "true"
+    MAIL_FROM: Pgderive <noreply@pgderive.local>
     DATABASE_URL: postgres://pgderive_auth:local_auth@auth-db:5432/pgderive_auth
 
 services:
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    tmpfs: [/data]
+    ports:
+      - "127.0.0.1:${PGDERIVE_MAIL_PORT:-8025}:8025"
+
   credential-key:
     build:
       context: .
@@ -31,7 +43,12 @@ services:
       - auth
 
   dashboard:
-    build: ./apps/dashboard
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+      args:
+        VITE_TERMS_URL: ${VITE_TERMS_URL:-}
+        VITE_PRIVACY_URL: ${VITE_PRIVACY_URL:-}
 
   api:
     build:
@@ -70,6 +87,8 @@ services:
   auth:
     <<: *auth
     depends_on:
+      mailpit:
+        condition: service_started
       auth-migrate:
         condition: service_completed_successfully
 

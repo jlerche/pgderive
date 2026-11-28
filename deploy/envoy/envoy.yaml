@@ -50,6 +50,12 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
                       mutations:
                         request_mutations:
+                          - append:
+                              header:
+                                key: x-pgderive-client-ip
+                                value: "%DOWNSTREAM_DIRECT_REMOTE_ADDRESS_WITHOUT_PORT%"
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                          - remove: x-pgderive-auth-method
                           - remove: x-pgderive-user-id
                           - remove: x-pgderive-organization-id
                   - name: envoy.filters.http.ext_authz
@@ -59,6 +65,8 @@ static_resources:
                       allowed_headers:
                         patterns:
                           - exact: cookie
+                          - exact: authorization
+                          - exact: origin
                       http_service:
                         server_uri:
                           uri: http://auth:3000
@@ -68,6 +76,7 @@ static_resources:
                         authorization_response:
                           allowed_upstream_headers:
                             patterns:
+                              - exact: x-pgderive-auth-method
                               - exact: x-pgderive-user-id
                               - exact: x-pgderive-organization-id
                   - name: envoy.filters.http.router
