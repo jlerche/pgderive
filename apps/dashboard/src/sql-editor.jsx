@@ -8,17 +8,17 @@ import { sqlLocation } from "./query-errors.js";
 import { tags } from "@lezer/highlight";
 
 const colors = HighlightStyle.define([
-  { tag: tags.keyword, color: "var(--accent)" },
+  { tag: tags.keyword, color: "var(--syntax-keyword)" },
   { tag: tags.string, color: "var(--syntax-string)" },
-  { tag: tags.number, color: "var(--progress)" },
+  { tag: tags.number, color: "var(--syntax-number)" },
   { tag: tags.comment, color: "var(--muted)", fontStyle: "italic" },
   { tag: tags.operator, color: "var(--text)" },
   { tag: tags.typeName, color: "var(--syntax-type)" },
 ]);
 
 const theme = EditorView.theme({
-  "&": { backgroundColor: "var(--surface)", color: "var(--text)", border: "1px solid var(--border-control)", borderRadius: "5px", overflow: "hidden" },
-  "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "3px" },
+  "&": { backgroundColor: "var(--surface)", color: "var(--text)", border: "1px solid var(--border-control)", borderRadius: "var(--radius)", overflow: "hidden" },
+  "&.cm-focused": { outline: "2px solid var(--focus)", outlineOffset: "3px" },
   ".cm-scroller": { fontFamily: '"Geist Mono Variable", monospace', lineHeight: "1.7", minHeight: "270px", maxHeight: "480px", overflow: "auto" },
   ".cm-content": { padding: "1rem 0", caretColor: "var(--text)" },
   ".cm-line": { padding: "0 .85rem" },
@@ -28,9 +28,11 @@ const theme = EditorView.theme({
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "var(--surface-selected)" },
   ".cm-tooltip, .cm-panels": { backgroundColor: "var(--surface-raised)", color: "var(--text)", border: "1px solid var(--line)" },
+  ".cm-panel .cm-textfield, .cm-panel .cm-button": { background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border-control)", borderRadius: "var(--radius)" },
+  ".cm-panel .cm-button:hover": { background: "var(--surface-hover)" },
   ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "var(--surface-selected)", color: "var(--text)" },
   ".cm-searchMatch": { backgroundColor: "var(--surface-selected)", outline: "1px solid var(--border-control)" },
-}, { dark: true });
+});
 
 export default function SqlEditor({ value, onChange, disabled, describedBy, diagnostic }) {
   const host = useRef(null);

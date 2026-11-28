@@ -1,3 +1,4 @@
+import { ThemeSelect } from "./theme.jsx";
 import React, { useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { safeReturnPath } from "./auth-values.js";
@@ -40,7 +41,7 @@ export function AuthPage({ user, home, signup, onAuthenticated, loadError }) {
 
   return (
     <div className="auth-page">
-      <Link className="wordmark" to="/">pgderive<span>.</span></Link>
+      <header className="auth-header"><Link className="wordmark" to="/">Pgderive</Link><ThemeSelect /></header>
       <main className="auth-card">
         <h1>{signup ? "Create your account" : "Sign in to Pgderive"}</h1>
         <p className="muted">Keep SQL query results in sync with PostgreSQL as your data changes.</p>
