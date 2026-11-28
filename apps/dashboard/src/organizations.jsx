@@ -36,7 +36,7 @@ export function NewOrganization({ user, organizations, onCreated, onSignOut, loa
 
   return (
     <div className="auth-page">
-      <Link className="wordmark" to="/">pgderive<span>.</span></Link>
+      <Link className="wordmark" to="/">Pgderive</Link>
       <main className="auth-card">
         {existing && <Link className="back-link" to={organizationUrl(existing.slug) + "/queries"}>← Back to workspace</Link>}
         <h1>Create an organization</h1>

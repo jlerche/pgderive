@@ -21,6 +21,7 @@ import { NewQuery, QueryDetail } from "./queries.jsx";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
+import { ThemeSelect } from "./theme.jsx";
 
 const SqlSupport = lazy(() => import("./sql-support.jsx"));
 
@@ -176,14 +177,14 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
       }
     }}>
       <header className="mobile-header">
-        <Link className="wordmark" to={base + "/queries"}>pgderive<span>.</span></Link>
+        <Link className="wordmark" to={base + "/queries"}>Pgderive</Link>
         <button type="button" className="secondary" ref={navigationToggle} aria-label="Workspace navigation"
           aria-expanded={navigationOpen} aria-controls="workspace-sidebar" onClick={() => setNavigationOpen((open) => !open)}>
           <span aria-hidden="true">{navigationOpen ? "✕" : "☰"}</span>
         </button>
       </header>
       <aside id="workspace-sidebar" className="sidebar" data-mobile-open={navigationOpen}>
-        <Link className="wordmark" to={base + "/queries"}>pgderive<span>.</span></Link>
+        <Link className="wordmark" to={base + "/queries"}>Pgderive</Link>
         <div className="organization-switcher">
           <span>Organization</span>
           <details onBlur={(event) => {
@@ -222,6 +223,7 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
           <summary aria-label="Account options"><span className="avatar" aria-hidden="true">{Array.from(user.name?.trim() || user.email)[0]?.toLocaleUpperCase()}</span>Account</summary>
           <div className="account-options">
             <strong>{user.name}</strong><span className="muted">{user.email}</span>
+            <ThemeSelect />
             {!user.emailVerified && <Link to="/verify-email">Verify email</Link>}
             <Link to="/invitations">Your invitations</Link>
             <button className="secondary" aria-disabled={pending} onClick={leave}>{pending ? "Signing out…" : "Sign out"}</button>

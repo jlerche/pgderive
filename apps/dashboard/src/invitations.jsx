@@ -14,7 +14,7 @@ function InvitationLayout({ user, onSignOut, children }) {
     try { await onSignOut(); navigate("/sign-in", { state: { from: location.pathname } }); }
     catch (failure) { setError(failure.message); }
   }
-  return <div className="auth-page"><Link className="wordmark" to="/">pgderive<span>.</span></Link><main className="auth-card invitation-card">{children}
+  return <div className="auth-page"><Link className="wordmark" to="/">Pgderive</Link><main className="auth-card invitation-card">{children}
     <div className="onboarding-account"><span>Signed in as {user.email}</span><button className="text-button" onClick={switchAccount}>Switch account</button></div>{error && <p role="alert">{error}</p>}
     <Link to="/">Open dashboard</Link>
   </main></div>;
