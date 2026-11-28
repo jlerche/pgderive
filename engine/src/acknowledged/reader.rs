@@ -22,15 +22,24 @@ pub(super) struct Reader {
     limit: usize,
     checkpoint: Lsn,
     measured: bool,
+    last_transaction: Lsn,
+    markers: watch::Sender<Option<super::idle::Marker>>,
     decode_us: u128,
 }
 impl Reader {
-    pub(super) fn new(client: ReplicationClient, config: &Config, durable: &Durable) -> Self {
+    pub(super) fn new(
+        client: ReplicationClient,
+        config: &Config,
+        durable: &Durable,
+        markers: watch::Sender<Option<super::idle::Marker>>,
+    ) -> Self {
         Self {
             client,
             decoder: Decoder::registered(config.execution, durable.binding.source.clone()),
             limit: config.listener.max_transaction_changes,
-            checkpoint: durable.checkpoint_end,
+            checkpoint: durable.resume_end(),
+            last_transaction: durable.checkpoint_end,
+            markers,
             measured: config.worker.as_ref().is_some_and(|w| w.phase_metrics),
             decode_us: 0,
         }
@@ -95,9 +104,28 @@ impl Reader {
                 let mut transaction = self.decoder.commit(lsn.to_string(), end_lsn.to_string())?;
                 transaction.commit_time_micros = Some(commit_time_micros);
                 transaction.received_at = Some(tokio::time::Instant::now());
-                if transaction.end_lsn.parse::<Lsn>()? > self.checkpoint {
+                let end = transaction.end_lsn.parse::<Lsn>()?;
+                if end > self.checkpoint {
+                    self.last_transaction = end;
                     return Ok(Some(transaction));
                 }
+            }
+            ReplicationEvent::Message { transactional: false, lsn, prefix, content }
+                if prefix == super::IDLE_MARKER && content.is_empty() =>
+            {
+                anyhow::ensure!(
+                    !self.decoder.in_transaction(),
+                    "idle marker inside source transaction"
+                );
+                let position: Lsn = lsn.to_string().parse()?;
+                anyhow::ensure!(
+                    position >= self.last_transaction,
+                    "idle marker precedes decoded transaction"
+                );
+                self.markers.send_replace(Some(super::idle::Marker {
+                    position,
+                    preceding_transaction: self.last_transaction,
+                }));
             }
             ReplicationEvent::KeepAlive { .. } => {}
             other => bail!("unsupported durable replication event: {other:?}"),

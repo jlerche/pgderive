@@ -103,6 +103,10 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    pub(crate) const fn in_transaction(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) fn new(limits: crate::engine::execution::Limits) -> Self {
         Self { limits, ..Self::default() }
     }

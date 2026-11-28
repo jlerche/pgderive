@@ -20,6 +20,8 @@ pub struct Durable {
     pub end: Lsn,
     /// Source end covered by immutable object membership; bounds replication feedback.
     pub checkpoint_end: Lsn,
+    /// Durable decoded idle position, independent of publication and logical time.
+    pub idle_end: Option<Lsn>,
     /// Logical time of the published sink, possibly ahead of object membership.
     pub published_time: u64,
     /// Last committed transaction identity; absent only at bootstrap.
@@ -34,6 +36,12 @@ pub enum Resolution {
     NotCommitted,
 }
 impl Durable {
+    /// The highest source position safe to use for slot feedback and recovery.
+    #[must_use]
+    pub fn resume_end(&self) -> Lsn {
+        self.checkpoint_end.max(self.idle_end.unwrap_or(self.checkpoint_end))
+    }
+
     /// Decide whether a replayed committed transaction is already durably covered.
     /// The replication source must match this boundary's verified source registration.
     ///
@@ -54,7 +62,10 @@ impl Durable {
             );
             return Ok(true);
         }
-        ensure!(progress.commit >= self.end, "source transaction overlaps durable boundary");
+        ensure!(
+            progress.commit >= self.end.max(self.resume_end()),
+            "source transaction overlaps durable boundary"
+        );
         Ok(false)
     }
 }
@@ -144,6 +155,7 @@ impl super::Writer {
                 && durable.commit == self.boundary.commit
                 && durable.xid == self.boundary.xid
                 && durable.checkpoint_end == self.boundary.checkpoint_end
+                && durable.idle_end == self.boundary.idle_end
                 && durable.published_time == self.boundary.published_time,
             "maintenance ownership/source progress changed"
         );
@@ -210,7 +222,10 @@ fn resolve(
         progress.end > writer.boundary.end && progress.end >= progress.commit,
         "resolution attempt source position mismatch"
     );
-    ensure!(progress.commit >= writer.boundary.end, "resolution commit precedes prior end");
+    ensure!(
+        progress.commit >= writer.boundary.end.max(writer.boundary.resume_end()),
+        "resolution commit precedes prior end"
+    );
     if durable == &writer.boundary {
         return Ok(Resolution::NotCommitted);
     }
@@ -220,6 +235,7 @@ fn resolve(
             && durable.commit == progress.commit
             && durable.end == progress.end
             && durable.xid == Some(progress.xid)
+            && durable.idle_end == writer.boundary.idle_end
             && durable.checkpoint_end == progress.end
             && durable.published_time == checkpoint.time,
         "uncertain publication has a nonmatching authoritative outcome"

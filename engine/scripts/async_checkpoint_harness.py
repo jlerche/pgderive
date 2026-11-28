@@ -12,7 +12,7 @@ def boundary(fixture):
     return json.loads(fixture.sql(f'''SELECT json_build_object(
       'checkpoint_time',q.logical_time,'published_time',p.published_time,
       'checkpoint_lsn',p.checkpoint_lsn::text,'end_lsn',p.end_lsn::text,
-      'ack_safe',s.confirmed_flush_lsn<=p.checkpoint_lsn AND p.checkpoint_lsn<=p.end_lsn,
+      'ack_safe',s.confirmed_flush_lsn<=GREATEST(p.checkpoint_lsn,p.idle_end) AND p.checkpoint_lsn<=p.end_lsn,
       'journal',(SELECT count(*) FROM {fixture.name}.pgderive_epoch_boundaries))
       FROM {fixture.name}.pgderive_queries q JOIN {fixture.name}.pgderive_progress p USING(query_id)
       JOIN {fixture.name}.pgderive_worker_registration r USING(query_id)

@@ -166,6 +166,7 @@ mod tests {
             },
             fence: 1,
             checkpoint_end: "0/10".parse()?,
+            idle_end: None,
             published_time: 3,
             commit: progress.commit,
             end: progress.end,

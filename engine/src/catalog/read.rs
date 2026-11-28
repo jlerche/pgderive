@@ -53,7 +53,7 @@ pub(super) async fn durable(
     let Some(stored) = boundary(tx, catalog, plan).await? else {
         return Ok(None);
     };
-    let row = tx.query_opt(&format!("SELECT binding,sink_table,fence,commit_lsn::text,end_lsn::text,xid,checkpoint_lsn::text,published_time FROM {}.pgderive_progress WHERE query_id=$1{suffix}", catalog.schema), &[&catalog.query]).await?.context("query has no durable publication contract")?;
+    let row = tx.query_opt(&format!("SELECT binding,sink_table,fence,commit_lsn::text,end_lsn::text,xid,checkpoint_lsn::text,published_time,to_jsonb(p)->>'idle_end' FROM {}.pgderive_progress p WHERE query_id=$1{suffix}", catalog.schema), &[&catalog.query]).await?.context("query has no durable publication contract")?;
     let binding: Binding = serde_json::from_value(row.try_get(0)?)?;
     binding.validate()?;
     binding.verify_ownership(tx, catalog).await?;
@@ -75,10 +75,25 @@ pub(super) async fn durable(
         (checkpoint_end == end) == (published_time == stored.checkpoint.time),
         "checkpoint LSN/clock disagreement"
     );
+    let idle_end = row.try_get::<_, Option<String>>(8)?.map(|value| value.parse()).transpose()?;
+    ensure!(
+        idle_end.is_none_or(|idle| idle <= end || checkpoint_end == end),
+        "idle progress crosses an uncheckpointed publication"
+    );
     ensure!(fence > 0 && end >= commit, "invalid durable fence/source position");
     ensure!(
         Binding::valid_identity(published_time, xid, commit, end),
         "durable transaction identity/clock mismatch"
     );
-    Ok(Some(Durable { stored, binding, fence, commit, end, checkpoint_end, published_time, xid }))
+    Ok(Some(Durable {
+        stored,
+        binding,
+        fence,
+        commit,
+        end,
+        checkpoint_end,
+        idle_end,
+        published_time,
+        xid,
+    }))
 }

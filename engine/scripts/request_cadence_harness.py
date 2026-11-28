@@ -25,7 +25,7 @@ def requests(path, started, ended):
 def state(fixture):
     return json.loads(fixture.sql(f'''SELECT json_agg(json_build_object(
       'query',p.query_id,'published_time',p.published_time,'checkpoint_time',q.logical_time,
-      'ack_safe',s.confirmed_flush_lsn<=p.checkpoint_lsn AND p.checkpoint_lsn<=p.end_lsn))
+      'ack_safe',s.confirmed_flush_lsn<=GREATEST(p.checkpoint_lsn,p.idle_end) AND p.checkpoint_lsn<=p.end_lsn))
       FROM {fixture.name}.pgderive_progress p
       JOIN {fixture.name}.pgderive_queries q USING(query_id)
       JOIN {fixture.name}.pgderive_worker_registration r USING(query_id)

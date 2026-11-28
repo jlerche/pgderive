@@ -69,6 +69,8 @@ async fn receive(
                     return Ok(());
                 }
             }
+            ReplicationEvent::Message { transactional: false, prefix, content, .. }
+                if prefix == crate::acknowledged::IDLE_MARKER && content.is_empty() => {}
             ReplicationEvent::KeepAlive { .. } => {}
             other => bail!("unsupported replication event: {other:?}"),
         }

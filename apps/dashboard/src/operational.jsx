@@ -58,12 +58,13 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
     </div>}
     {observation?.alerts?.length > 0 && <div className="operational-alert" role="alert"><h2>Engine health needs attention</h2><ul>{observation.alerts.map((alert) => <li key={alert}>{alerts[alert] || "The engine reported an unexpected health alert. Contact support."}</li>)}</ul></div>}
     <div className="operational-sections">
-      <section><h2 className="inline-label">Source progress <InfoTip label="About source progress">WAL distance measures bytes beyond the published query position. Retained WAL measures bytes kept by the replication slot. Both can include unrelated writes.</InfoTip></h2><dl className="details-grid compact-details">
+      <section><h2 className="inline-label">Source progress <InfoTip label="About source progress">WAL distance measures bytes beyond the processed source position. Retained WAL measures bytes kept by the replication slot. Both can include unrelated writes.</InfoTip></h2><dl className="details-grid compact-details">
         <Entry label="Engine phase" value={phases[observation?.phase]} />
         <Entry label="Last published source commit time" value={observation?.source_commit_at && <RelativeTime value={observation.source_commit_at} now={wallNow} />} />
         <Entry label="Last published source commit LSN" value={observation?.commit_lsn} mono />
         <Entry label="Published end LSN" value={observation?.end_lsn} mono />
         <Entry label="Checkpoint LSN" value={observation?.checkpoint_lsn} mono />
+        <Entry label="Safe resume LSN" value={observation?.resume_lsn !== observation?.checkpoint_lsn ? observation?.resume_lsn : null} mono />
         <Entry label="Logical time" value={observation?.logical_time} />
         <Entry label="Engine heartbeat" value={observation?.heartbeat_at && <RelativeTime value={observation.heartbeat_at} now={wallNow} />} />
         <Entry label="Source observation" value={observation?.source_observed_at && <RelativeTime value={observation.source_observed_at} now={wallNow} />} />

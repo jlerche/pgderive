@@ -52,6 +52,7 @@ pub(in crate::catalog) fn fixture() -> Result<(Plan, Writer)> {
         commit: "0/0".parse()?,
         xid: None,
         checkpoint_end: "0/0".parse()?,
+        idle_end: None,
         published_time: 1,
     };
     let metadata = crate::catalog::metadata::Metadata::new(&plan, &boundary)?;

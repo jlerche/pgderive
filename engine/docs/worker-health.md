@@ -226,3 +226,24 @@ drop duration. Cancelling the command preserves committed per-page progress.
 Physical maintenance service and object-request admission diagnostics are described
 in [maintenance service budgets](maintenance-service.md). These are work/payload
 measurements, not retained-memory, HTTP billing or production capacity guarantees.
+
+
+## Idle source progress
+
+When a running query has checkpointed every published transaction, Pgderive
+checks for idle WAL progress every 30 seconds. If the source is at least 1 MiB
+ahead, it can emit a small nontransactional WAL marker. Receipt through
+pgoutput proves that earlier complete transactions have been delivered. Every
+transaction before the marker must be covered by the durable checkpoint before
+Pgderive commits the separate resume LSN and sends feedback. Server keepalives
+do not authorize progress. The marker does not advance query time, published
+results, or the checkpoint LSN.
+
+The source role needs permission to execute `pg_logical_emit_message`. When
+permission is absent, ordinary transaction feedback continues. An inactive
+slot, an unresolved transaction, or an uncheckpointed query can still retain
+WAL. PostgreSQL decides when the slot restart LSN and removable segments move.
+
+
+Upgrade workers sharing a source database together. Older Pgderive readers do
+not recognize the idle marker and can stop if they receive it.

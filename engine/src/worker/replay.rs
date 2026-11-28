@@ -195,6 +195,7 @@ mod tests {
             commit: "0/50".parse()?,
             end: "0/60".parse()?,
             checkpoint_end: "0/10".parse()?,
+            idle_end: None,
             published_time: 3,
             xid: Some(2),
         })

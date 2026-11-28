@@ -2617,7 +2617,7 @@
     "scripts/temporal_oracle.py": "f709e469177d6a1f41ae6f35fd0bd8f1f25616354cc608df4b2ccb6fa0b769f6",
     "scripts/unordered_harness.py": "c0ec6814ed5c54000e12fc1f4785b9699822e8fcf263a26662b00a39f4d59eb6",
     "scripts/worker_case_shard.py": "c9923643432a2a298bbb4195bdd04a6d5cd97061dd4c24a1eba3e4d6c4f0bd49",
-    "scripts/worker_harness.py": "9cedde304071163b36fe51b906f408cef462d33613947bc5163b3b827473641c"
+    "scripts/worker_harness.py": "a0a1d81a8a67853d1f36b82ef82f895e2bb46e0bf40728a44019006da348e331"
   },
   "fixture_sha256": "1f0469f71790f1770fa97f32383b7ba91fc8e568988c6305a50dec7f4e9c251d"
 }

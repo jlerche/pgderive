@@ -141,6 +141,7 @@ fn durable() -> Result<crate::catalog::Durable> {
         commit: "0/20".parse()?,
         end: "0/28".parse()?,
         checkpoint_end: "0/10".parse()?,
+        idle_end: None,
         published_time: 2,
         xid: Some(2),
     })

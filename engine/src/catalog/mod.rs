@@ -4,6 +4,7 @@ mod connection;
 pub use bootstrap::Snapshot;
 pub use connection::Connection;
 pub(crate) mod epoch;
+mod idle;
 mod maintenance;
 mod memtable;
 mod metadata;
@@ -94,6 +95,11 @@ impl Catalog {
                 checkpoint_lsn pg_lsn NOT NULL,published_time bigint NOT NULL,
                 source_commit_at timestamptz, publication_sample_at timestamptz, output_key jsonb);
              DO $catalog$ BEGIN
+                IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
+                    WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass
+                    AND attname='idle_end' AND NOT attisdropped) THEN
+                    ALTER TABLE {0}.pgderive_progress ADD COLUMN idle_end pg_lsn;
+                END IF;
                 IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
                     WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass
                     AND attname='source_commit_at' AND NOT attisdropped) THEN

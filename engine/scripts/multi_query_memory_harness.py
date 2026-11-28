@@ -54,7 +54,7 @@ def progress(fixtures, target):
         row = json.loads(fixture.sql(f"""SELECT json_build_object(
           'query',p.query_id,'end_lsn',p.end_lsn::text,'included',p.end_lsn>='{target}'::pg_lsn,
           'lag_bytes',greatest(0,pg_wal_lsn_diff('{target}'::pg_lsn,p.end_lsn)),
-          'ack_safe',s.confirmed_flush_lsn<=p.checkpoint_lsn AND p.checkpoint_lsn<=p.end_lsn)
+          'ack_safe',s.confirmed_flush_lsn<=GREATEST(p.checkpoint_lsn,p.idle_end) AND p.checkpoint_lsn<=p.end_lsn)
           FROM {fixture.name}.pgderive_progress p
           JOIN {fixture.name}.pgderive_worker_registration r USING(query_id)
           JOIN pg_replication_slots s ON s.slot_name=r.slot_name"""))

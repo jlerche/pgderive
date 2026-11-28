@@ -306,7 +306,7 @@ max_transactions={maximum}
         return self.sql(f"""SELECT count(*) FROM pg_replication_slots s
           JOIN {self.name}.pgderive_worker_registration r ON r.slot_name=s.slot_name
           CROSS JOIN {self.name}.pgderive_progress p
-          WHERE s.confirmed_flush_lsn>p.checkpoint_lsn""")
+          WHERE s.confirmed_flush_lsn>GREATEST(p.checkpoint_lsn,p.idle_end)""")
 
     def verify_memory(self, expected, parse_float=float):
         rows = json.loads(self.sql(f"SELECT COALESCE(json_agg(g),'[]') FROM {self.bag_relation()} g"),

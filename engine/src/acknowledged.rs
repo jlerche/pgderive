@@ -1,4 +1,5 @@
 //! Registered source stream whose feedback follows verified durable publication.
+mod idle;
 mod reader;
 use crate::replication::Client as ReplicationClient;
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     transaction::Transaction,
 };
 use anyhow::{Context, Result, ensure};
+pub use idle::IDLE_MARKER;
 
 pub struct Stream {
     queue: tokio::sync::mpsc::Receiver<reader::Decoded>,
@@ -18,6 +20,7 @@ pub struct Stream {
     acknowledged: Lsn,
     received: Lsn,
     decode_us: u128,
+    idle: idle::Progress,
 }
 impl Stream {
     pub(crate) async fn connect(config: &Config, durable: &Durable) -> Result<Self> {
@@ -30,10 +33,10 @@ impl Stream {
                 && source.identity.database == config.postgres.database,
             "registered source identity changed"
         );
-        source.identity.validate_resume(config, durable.checkpoint_end).await?;
+        source.identity.validate_resume(config, durable.resume_end()).await?;
         let replication = config
             .replication_config()
-            .with_start_lsn(durable.checkpoint_end.to_string().parse()?)
+            .with_start_lsn(durable.resume_end().to_string().parse()?)
             // Wire-frame allocation remains bounded independently of the decoded
             // transaction queue. Neither queue authorizes replication feedback.
             .with_buffer_size(1)
@@ -49,7 +52,8 @@ impl Stream {
         let bytes = u32::try_from(bytes.max(1))?;
         let (send, received) = tokio::sync::mpsc::channel(64);
         let (stop, signal) = tokio::sync::watch::channel(false);
-        let reader = reader::Reader::new(client, config, durable);
+        let (markers, latest) = tokio::sync::watch::channel(None);
+        let reader = reader::Reader::new(client, config, durable, markers);
         let task = tokio::spawn(reader.run(send, signal, bytes));
         Ok(Self {
             feedback,
@@ -57,9 +61,10 @@ impl Stream {
             stop,
             task: Some(task),
             source,
-            acknowledged: durable.checkpoint_end,
-            received: durable.checkpoint_end,
+            acknowledged: durable.resume_end(),
+            received: durable.resume_end(),
             decode_us: 0,
+            idle: idle::Progress::new(latest),
         })
     }
     pub(crate) async fn recv(&mut self) -> Result<Transaction> {
@@ -82,12 +87,13 @@ impl Stream {
     ) -> Result<()> {
         let durable = writer.confirmed(sql, plan).await?;
         ensure!(durable.binding.source == self.source, "acknowledgement source mismatch");
+        let position = durable.resume_end();
         ensure!(
-            durable.checkpoint_end >= self.acknowledged && durable.checkpoint_end <= self.received,
+            position >= self.acknowledged && position <= self.received,
             "acknowledgement outside received durable boundary"
         );
-        (self.feedback)(durable.checkpoint_end.to_string().parse()?);
-        self.acknowledged = durable.checkpoint_end;
+        (self.feedback)(position.to_string().parse()?);
+        self.acknowledged = position;
         Ok(())
     }
     pub(crate) async fn shutdown(&mut self) -> Result<()> {

@@ -211,7 +211,7 @@ impl Writer {
             "publication logical tick mismatch"
         );
         ensure!(
-            progress.commit >= self.boundary.end,
+            progress.commit >= self.boundary.end.max(self.boundary.resume_end()),
             "publication commit precedes durable source end"
         );
         ensure!(progress.end > self.boundary.end, "publication source end is stale");

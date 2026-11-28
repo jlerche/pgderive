@@ -22,6 +22,7 @@ pub fn summary(status: &Value) -> Value {
         "publication_history":status["publication_history"],
         "end_lsn":progress["end_lsn"],
         "checkpoint_lsn":progress["checkpoint_lsn"],
+        "resume_lsn":progress["resume_lsn"],
         "wal_distance_bytes":source["backlog_wal_bytes"],
         "slot_active":source["slot"]["active"],
         "slot_name":source["slot"]["name"],

@@ -47,6 +47,7 @@ impl Writer {
             boundary.xid,
             boundary.checkpoint_end.to_string(),
             boundary.published_time,
+            boundary.idle_end.map(|position| position.to_string()),
         ))?;
         // The progress CTE depends on the locked query CTE: keep the same query ->
         // progress lock order as claims, checkpoints and recovery. Compare every
@@ -80,7 +81,7 @@ pub(super) fn statement(schema: &str, marker: &str) -> String {
             ) SELECT q.format_version=3
                 AND pg_catalog.jsonb_send(jsonb_build_array(q.plan_identity,q.definition,q.logical_time,q.epoch,q.checkpoint,q.checkpoint_digest))=pg_catalog.jsonb_send($2)
                 AND pg_catalog.jsonb_send(p.binding)=pg_catalog.jsonb_send($3)
-                AND jsonb_build_array(p.sink_table,p.fence,p.commit_lsn::text,p.end_lsn::text,p.xid,p.checkpoint_lsn::text,p.published_time)=$4
+                AND jsonb_build_array(p.sink_table,p.fence,p.commit_lsn::text,p.end_lsn::text,p.xid,p.checkpoint_lsn::text,p.published_time,p.idle_end::text)=$4
                 AND EXISTS(SELECT 1 FROM {schema}.pgderive_source_slots s
                     WHERE s.source_key=$5 AND s.query_id=$1 FOR SHARE OF s)
             FROM q CROSS JOIN p")

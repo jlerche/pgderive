@@ -440,7 +440,15 @@ async fn next_event(
     let (stop, metrics, pressure) = control;
     let seconds = open.settings.health.operation_timeout_secs;
     let retry = epochs.collector.retry_at();
+    let idle = stream.idle_deadline();
     tokio::select! {
+        ()=tokio::time::sleep_until(idle) => {
+            timeout(
+                Duration::from_secs(seconds),
+                stream.advance_idle(&mut open.session.client, &mut open.writer, open.query.plan()),
+            ).await.context("idle progress timed out")??;
+            Ok(Event::Wake)
+        },
         changed=pressure.changed() => { changed.context("capacity monitor closed")?; Ok(Event::Wake) },
         ()=tokio::time::sleep_until(retry.unwrap_or(timer.0)), if retry.is_some() => Ok(Event::Retry),
         signal=stop.changed() => {signal.context("worker stop monitor closed")?; Ok(Event::Wake)}
