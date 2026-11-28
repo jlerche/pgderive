@@ -4,7 +4,7 @@ import { queryErrorCategories, sqlLocation } from "./query-errors.js";
 export function QueryError({ error, sql, id, connectionHref }) {
   if (!error) return null;
   const diagnostic = error.diagnostic;
-  const location = diagnostic && typeof sql === "string" ? sqlLocation(sql, diagnostic.position) : null;
+  const location = diagnostic && typeof sql === "string" ? sqlLocation(sql, diagnostic.position, diagnostic.end_position) : null;
   return <div className="query-error" role="alert" id={id}>
     {diagnostic && <strong>{Object.hasOwn(queryErrorCategories, diagnostic.category) ? queryErrorCategories[diagnostic.category] : "Query error"}</strong>}
     <p>{typeof error === "string" ? error : error.message}</p>

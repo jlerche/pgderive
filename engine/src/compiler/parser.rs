@@ -63,16 +63,28 @@ pub(super) enum Parsed {
 
 pub(super) fn parse(sql: &str, contract: &Contract) -> Result<Parsed> {
     ensure!(sql.len() <= 16_384 && !sql.contains('\0'), "SQL exceeds size limit or contains NUL");
-    scan_budget(sql)?;
+    let tokens = scan_budget(sql)?;
     let parsed = pg_query::parse(sql).context("SQL parse (PostgreSQL 17.7)")?;
     ensure!(parsed.protobuf.version == 170_007, "unexpected PostgreSQL parser version");
     let [statement] = parsed.protobuf.stmts.as_slice() else {
-        anyhow::bail!("SQL requires exactly one statement");
+        let span = parsed.protobuf.stmts.get(1).and_then(|second| {
+            super::source_span::first_at_or_after(sql, &tokens, second.stmt_location)
+        });
+        return Err(annotate("SQL requires exactly one statement", span));
     };
     let NodeEnum::SelectStmt(select) = node(statement.stmt.as_ref().context("empty statement")?)?
     else {
-        anyhow::bail!("SQL requires SELECT");
+        let span = super::source_span::first_at_or_after(sql, &tokens, statement.stmt_location);
+        return Err(annotate("SQL requires SELECT", span));
     };
+    for (node, _, _, _) in parsed.protobuf.nodes() {
+        if let pg_query::NodeRef::RangeTableSample(sample) = node {
+            return Err(annotate(
+                "TABLESAMPLE is outside the maintained-query contract",
+                super::source_span::token_at(sql, &tokens, sample.location),
+            ));
+        }
+    }
     let mut select = (**select).clone();
     let validation = cte::expand(&mut select, contract)?;
     let inner = query(&select).context("SQL lower: unsupported SELECT")?;
@@ -95,13 +107,21 @@ pub(super) fn parse(sql: &str, contract: &Contract) -> Result<Parsed> {
     })
 }
 
+fn annotate(message: &'static str, span: Option<super::SourceSpan>) -> anyhow::Error {
+    let rejection = anyhow::Error::msg(message);
+    match span {
+        Some(span) => rejection.context(span),
+        None => rejection,
+    }
+}
+
 // Bound native parser recursion before parsing, using PostgreSQL's scanner so
 // parentheses inside comments, strings and quoted identifiers do not count.
-fn scan_budget(sql: &str) -> Result<()> {
+fn scan_budget(sql: &str) -> Result<Vec<pg::ScanToken>> {
     let scanned = pg_query::scan(sql).context("SQL scan")?;
     ensure!(scanned.tokens.len() <= 2_048, "SQL exceeds token budget");
     let mut depth = 0_u32;
-    for token in scanned.tokens {
+    for token in &scanned.tokens {
         if token.token == i32::from(pg::Token::Ascii40) {
             depth += 1;
             ensure!(depth <= 64, "SQL exceeds nesting budget");
@@ -109,7 +129,7 @@ fn scan_budget(sql: &str) -> Result<()> {
             depth = depth.saturating_sub(1);
         }
     }
-    Ok(())
+    Ok(scanned.tokens)
 }
 
 fn validate_query(select: &pg::SelectStmt) -> Result<()> {

@@ -5,6 +5,8 @@ RUN npm ci
 COPY apps/dashboard/index.html apps/dashboard/support-docs.mjs ./
 COPY apps/dashboard/src ./src
 COPY engine/docs /contracts
+ARG VITE_TERMS_URL
+ARG VITE_PRIVACY_URL
 ENV PGDERIVE_SQL_DOCS_DIR=/contracts
 RUN npm test && npm run build
 

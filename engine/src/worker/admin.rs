@@ -236,9 +236,15 @@ pub async fn status(config: &Config) -> Result<Value> {
     let attempt = super::health::attempts::observed(&tx, settings).await?;
     let health =
         super::health::observe(&tx, &native, registration.as_ref(), progress.as_ref()).await?;
+    let history_observation = progress
+        .as_ref()
+        .and_then(|_| health.pointer("/observation/observed_at"))
+        .and_then(Value::as_str);
+    let publication_history =
+        super::health::publication_history(&tx, &native, history_observation).await?;
     tx.commit().await?;
     Ok(json!({"version":1,"query_id":settings.query_id,"state":state,
-        "registration":registration,"progress":progress,"lifecycle":lifecycle,"health":health,"worker_attempt":attempt}))
+        "registration":registration,"progress":progress,"lifecycle":lifecycle,"health":health,"worker_attempt":attempt,"publication_history":publication_history}))
 }
 
 pub(super) fn quote(name: &str) -> String {

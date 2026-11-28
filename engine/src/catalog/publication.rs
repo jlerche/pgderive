@@ -179,6 +179,18 @@ impl Writer {
     ) -> Result<()> {
         self.publish_timed(sql, plan, publication, false).await.map(|_| ())
     }
+    pub(crate) async fn record_output_key(
+        &self,
+        sql: &tokio_postgres::Client,
+        key: &[String],
+    ) -> Result<()> {
+        sql.execute(
+            &format!("UPDATE {}.pgderive_progress SET output_key=to_jsonb($3::text[]) WHERE query_id=$1 AND fence=$2 AND output_key IS DISTINCT FROM to_jsonb($3::text[])", self.catalog.schema),
+            &[&self.catalog.query, &self.boundary.fence, &key],
+        ).await?;
+        Ok(())
+    }
+
     pub(crate) async fn publish_timed(
         &mut self,
         sql: &mut crate::catalog::Connection,

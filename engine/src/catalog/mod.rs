@@ -92,14 +92,26 @@ impl Catalog {
                 end_lsn pg_lsn NOT NULL CHECK(end_lsn>=commit_lsn),
                 xid bigint CHECK(xid>=0 AND xid<=4294967295),
                 checkpoint_lsn pg_lsn NOT NULL,published_time bigint NOT NULL,
-                source_commit_at timestamptz);
+                source_commit_at timestamptz, output_key jsonb);
              DO $catalog$ BEGIN
                 IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
                     WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass
                     AND attname='source_commit_at' AND NOT attisdropped) THEN
                     ALTER TABLE {0}.pgderive_progress ADD COLUMN source_commit_at timestamptz;
                 END IF;
+                IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
+                    WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass
+                    AND attname='output_key' AND NOT attisdropped) THEN
+                    ALTER TABLE {0}.pgderive_progress ADD COLUMN output_key jsonb;
+                END IF;
              END $catalog$;
+             CREATE TABLE IF NOT EXISTS {0}.pgderive_publication_minutes (
+                query_id text NOT NULL REFERENCES {0}.pgderive_queries(query_id) ON DELETE CASCADE,
+                bucket smallint NOT NULL CHECK(bucket BETWEEN 0 AND 59),
+                minute timestamptz NOT NULL,
+                transactions bigint NOT NULL CHECK(transactions>0),
+                changes bigint NOT NULL CHECK(changes>=0),
+                PRIMARY KEY(query_id,bucket));
              CREATE TABLE IF NOT EXISTS {0}.pgderive_sink_ownership (
                 sink_table text PRIMARY KEY,query_id text NOT NULL UNIQUE
                 REFERENCES {0}.pgderive_queries(query_id) ON DELETE CASCADE,

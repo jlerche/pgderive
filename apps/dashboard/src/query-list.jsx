@@ -1,4 +1,5 @@
 import React from "react";
+import { TableLoading } from "./table-loading.jsx";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useObservationClock, useLiveResource } from "./resources.js";
 import { StatusBadge, queryStatuses } from "./status.jsx";
@@ -32,7 +33,7 @@ export function Queries({ connectionId = null }) {
   return <>
     <div className="page-heading"><div>{connectionId ? <h2>Queries</h2> : <h1>Queries</h1>}</div><Link className="button" to={create}>New query</Link></div>
     {error && <p role="alert">{error}</p>}
-    {!scoped && !error && <p role="status">Loading queries…</p>}
+    {!scoped && !error && <TableLoading label="Loading queries" columns={connectionId ? 5 : 6} />}
     {scoped && <>
       {scoped.length === 0 ? <div className="empty-state"><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={create}>New query →</Link></div> : <>
         <div className="query-list-filters" role="search" aria-label="Filter queries">
@@ -44,14 +45,17 @@ export function Queries({ connectionId = null }) {
           {filtered && <button className="secondary" onClick={clear}>Clear filters</button>}
         </div>
         <p className="field-help" role="status">{items.length} of {scoped.length} {scoped.length === 1 ? "query" : "queries"}{error ? " · Refresh failed; showing the last loaded list." : ""}</p>
-        {items.length === 0 ? <div className="empty-state"><h2>No matching queries</h2><p>Try another search or status.</p><button className="secondary" onClick={clear}>Clear filters</button></div> : <div className="table-wrap"><table className="query-list-table">
-          <thead><tr><th scope="col">Name</th><th scope="col">Status</th>{!connectionId && <th scope="col">Connection</th>}<th scope="col" className="numeric">Rows</th><th scope="col">Last observation</th><th scope="col">Created</th></tr></thead>
+        {items.length === 0 ? <div className="empty-state"><h2>No matching queries</h2><p>Try another search or status.</p><button className="secondary" onClick={clear}>Clear filters</button></div> : <div className="table-wrap"><table className="query-list-table linked-rows">
+          <thead><tr><th scope="col">Name</th><th scope="col">Status</th>{!connectionId && <th scope="col">Connection</th>}<th scope="col" className="numeric">Rows</th><th scope="col">Last source commit</th><th scope="col">Created</th></tr></thead>
           <tbody>{items.map((query) => <tr key={query.id}>
-            <td><Link to={base + "/queries/" + query.id}>{query.name}</Link><span className="query-list-secondary">Publication: {query.publication}</span></td>
+            <td><Link className="row-link" to={base + "/queries/" + query.id}>{query.name}</Link><span className="query-list-secondary">Publication: {query.publication}</span></td>
             <td><StatusBadge state={query.state} /></td>
             {!connectionId && <td><Link to={base + "/connections/" + query.connection_id}>{query.connection_name}</Link><Endpoint endpoint={query.connection_endpoint} /></td>}
             <CountCell count={query.output_count} elapsedMs={Math.max(0, now - (requestedAt ?? now))} failed={Boolean(error)} />
-            <td>{query.operational?.source_observed_at ? <time dateTime={query.operational.source_observed_at}>{timestamp(query.operational.source_observed_at)}</time> : <span className="muted">Not observed yet</span>}</td>
+            <td>{query.operational?.source_commit_at
+              ? <time dateTime={query.operational.source_commit_at} title="Last published source commit">{timestamp(query.operational.source_commit_at)}</time>
+              : <span className="muted">No source commit recorded</span>}
+              <div className="query-list-secondary">Observed {query.operational?.source_observed_at ? <time dateTime={query.operational.source_observed_at}>{timestamp(query.operational.source_observed_at)}</time> : "never"}</div></td>
             <td><time dateTime={query.created_at}>{timestamp(query.created_at)}</time></td>
           </tr>)}</tbody>
         </table></div>}

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { TableLoading } from "./table-loading.jsx";
 import { useLiveResource, useMounted, useObservationClock } from "./resources.js";
 import { timestamp } from "./operational.jsx";
 import { isNumeric, resultValue } from "./result-values.js";
@@ -45,8 +46,10 @@ function SampleTools({ result, filename, stale }) {
 }
 
 export function QueryResults({ path, queryId }) {
-  const { value: result, error, requestedAt } = useLiveResource(path);
+  const { value: result, error, requestedAt, receivedAt } = useLiveResource(path);
   const now = useObservationClock();
+  const checkedSeconds = Math.floor(Math.max(0, now - (receivedAt ?? now)) / 1000);
+  const checked = checkedSeconds < 60 ? `${checkedSeconds}s` : `${Math.floor(checkedSeconds / 60)}m`;
   const stale = Boolean(error) || (result?.ready && (!Number.isFinite(requestedAt) || now - requestedAt >= 10000));
   const [comparison, setComparison] = useState({ result: null, changes: sampleChanges(null, null) });
   useEffect(() => {
@@ -58,15 +61,18 @@ export function QueryResults({ path, queryId }) {
     <p className="muted">Sample of the latest committed result, refreshed automatically. Up to 100 rows.</p>
     {error && <p role="alert">{error}</p>}
     {stale && result?.ready && <p role="status">Showing the last successful sample. Exports are disabled until a fresh sample arrives.</p>}
-    {!result && !error && <p role="status">Loading results…</p>}
+    {!result && !error && <TableLoading label="Loading results" columns={4} />}
     {result && !result.ready && <p>No committed result is available yet.</p>}
     {result?.ready && <>
-      <p className="field-help">{result.rows.length} sample rows · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
+      {result.proven_key?.length > 0 && <p className="field-help">
+        Proven result key {result.proven_key.map((name) => <code key={name}>{name}</code>).reduce((items, name) => [items, ", ", name])}
+      </p>}
+      <p className="field-help">{result.rows.length} sample rows · {stale ? "Last successful check" : "Checked"} {checked} ago · snapshot {timestamp(result.measured_at)} · source position <code>{result.end_lsn}</code></p>
       <SampleTools result={result} filename={`pgderive-query-${queryId}-sample`} stale={stale} />
       <p className="sample-change-status" role="status">{current.comparable && (added.size || current.removed) ? `${added.size} ${added.size === 1 ? "row" : "rows"} appeared · ${current.removed} ${current.removed === 1 ? "row" : "rows"} left the sample since the previous refresh.` : ""}</p>
       <p className="field-help">Highlights show new sample rows. Sample order and membership can change.</p>
       {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap"><table>
-        <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
+        <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}{result.proven_key?.includes(column.name) && <span className="result-key-marker" title="Part of the proven result key">Key</span>}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
         <tbody>{result.rows.map((row, index) => <tr key={index} className={added.has(index) ? "sample-row-added" : undefined} title={added.has(index) ? "New in this sample" : undefined}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</td>)}</tr>)}</tbody>
       </table></div>}
       {result.has_more && <p className="muted">More rows exist. This view and its exports contain only 100 sample rows.</p>}

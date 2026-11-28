@@ -18,6 +18,7 @@ pub fn summary(status: &Value) -> Value {
         "logical_time":progress["logical_time"].as_u64().map(|time| time.to_string()),
         "commit_lsn":if progress["xid"].is_null() { Value::Null } else { progress["commit_lsn"].clone() },
         "source_commit_at":progress["source_commit_at"],
+        "publication_history":status["publication_history"],
         "end_lsn":progress["end_lsn"],
         "checkpoint_lsn":progress["checkpoint_lsn"],
         "wal_distance_bytes":source["backlog_wal_bytes"],

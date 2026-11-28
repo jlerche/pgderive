@@ -91,9 +91,12 @@ async fn read(dsn: &str, id: i64, view: View) -> anyhow::Result<Value> {
         };
         // Count/sample and source position share one MVCC snapshot. This position
         // is independent of the worker's asynchronously copied health observation.
-        let row=client.query_one(&format!("SELECT (to_jsonb(transaction_timestamp())#>>'{{}}'),end_lsn::text FROM {schema}.pgderive_progress WHERE sink_table='results'"),&[]).await?;
+        let row=client.query_one(&format!("SELECT (to_jsonb(transaction_timestamp())#>>'{{}}'),end_lsn::text,to_jsonb(p)->'output_key' FROM {schema}.pgderive_progress p WHERE sink_table='results'"),&[]).await?;
         result["measured_at"] = json!(row.try_get::<_, String>(0)?);
         result["end_lsn"] = json!(row.try_get::<_, String>(1)?);
+        if matches!(view, View::Sample) {
+            result["proven_key"] = row.try_get::<_, Option<Value>>(2)?.unwrap_or(Value::Null);
+        }
         client.batch_execute("COMMIT").await?;
         Ok(result)
     };

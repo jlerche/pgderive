@@ -13,6 +13,7 @@ pub struct ReplayEpoch {
 /// Source metadata for the complete transactions included in one published tick.
 pub struct SourceEpoch {
     pub transactions: u64,
+    pub changes: usize,
     /// Final WAL-ordered commit, in `PostgreSQL` epoch microseconds.
     pub commit_time_micros: Option<i64>,
 }
@@ -41,6 +42,7 @@ impl super::validation::LockedBoundary<'_, '_> {
                     &i64::from(progress.xid),
                     &i64::try_from(source.transactions)?,
                     &source.commit_time_micros,
+                    &i64::try_from(source.changes)?,
                 ],
             )
             .await?;
@@ -116,6 +118,21 @@ pub(super) fn statement(schema: &str) -> String {
                         + pg_catalog.make_interval(days => ($8::bigint / 86400000000)::integer)
                         + ($8 % 86400000000) * interval '1 microsecond') AT TIME ZONE 'UTC'
                 WHERE query_id=$1 RETURNING query_id
+            ), measurement AS (
+                SELECT a.query_id, date_bin(interval '1 minute', statement_timestamp(),
+                    timestamptz '2000-01-01 00:00:00+00') AS minute
+                FROM advanced a
+            ), counted AS (
+                INSERT INTO {schema}.pgderive_publication_minutes AS history
+                    (query_id,bucket,minute,transactions,changes)
+                SELECT query_id,mod(mod(floor(extract(epoch FROM minute)/60),60)+60,60)::smallint,
+                    minute,$7,$9::bigint
+                FROM measurement
+                ON CONFLICT(query_id,bucket) DO UPDATE SET minute=excluded.minute,
+                    transactions=excluded.transactions +
+                        CASE WHEN history.minute=excluded.minute THEN history.transactions ELSE 0 END,
+                    changes=excluded.changes +
+                        CASE WHEN history.minute=excluded.minute THEN history.changes ELSE 0 END
             ) INSERT INTO {schema}.pgderive_epoch_boundaries
                 (query_id,logical_time,previous_end_lsn,commit_lsn,end_lsn,xid,transactions)
             SELECT a.query_id,$2,$3::text::pg_lsn,$4::text::pg_lsn,$5::text::pg_lsn,$6,$7

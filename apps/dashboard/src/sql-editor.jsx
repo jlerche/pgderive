@@ -79,7 +79,7 @@ export default function SqlEditor({ value, onChange, disabled, describedBy, diag
   useEffect(() => {
     const view = editor.current;
     if (!view) return;
-    const location = sqlLocation(value, diagnostic?.position);
+    const location = sqlLocation(value, diagnostic?.position, diagnostic?.end_position);
     const decorations = [];
     if (location) {
       decorations.push(Decoration.line({ class: "cm-sql-error-line" }).range(view.state.doc.lineAt(location.from).from));

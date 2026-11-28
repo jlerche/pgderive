@@ -430,3 +430,24 @@ fn source_key_proofs_only_certify_inputs_with_unit_integrated_weights() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn exposed_key_uses_only_proven_projected_labels() -> Result<()> {
+    let native = contract();
+    for (sql, mut expected) in [
+        ("SELECT id AS renamed FROM public.items", vec!["renamed"]),
+        ("SELECT category AS id FROM public.items", vec![]),
+        (
+            "SELECT id,category,COUNT(*) FROM public.items GROUP BY id,category",
+            vec!["category", "id"],
+        ),
+        ("SELECT optional,COUNT(*) FROM public.items GROUP BY optional", vec![]),
+    ] {
+        let compiled = crate::compiler::compile(sql, &native)?;
+        let mut key = compiled.proven_output_key(&native)?;
+        expected.sort_unstable();
+        key.sort_unstable();
+        assert_eq!(key, expected, "{sql}");
+    }
+    Ok(())
+}

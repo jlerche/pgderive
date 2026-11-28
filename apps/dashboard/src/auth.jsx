@@ -4,6 +4,18 @@ import { safeReturnPath } from "./auth-values.js";
 import { useMounted } from "./resources.js";
 import { request } from "./request.js";
 
+function legalUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+const termsUrl = legalUrl(import.meta.env.VITE_TERMS_URL);
+const privacyUrl = legalUrl(import.meta.env.VITE_PRIVACY_URL);
+
 export function AuthPage({ user, home, signup, onAuthenticated, loadError }) {
   const location = useLocation();
   const mounted = useMounted();
@@ -45,6 +57,10 @@ export function AuthPage({ user, home, signup, onAuthenticated, loadError }) {
         <p className="auth-switch"><Link to={signup ? "/sign-in" : "/sign-up"} state={location.state}>
           {signup ? "Already have an account? Sign in" : "New to Pgderive? Create an account"}
         </Link></p>
+        {termsUrl && privacyUrl && <nav className="auth-legal" aria-label="Legal">
+          <a href={termsUrl} target="_blank" rel="noopener noreferrer">Terms of Service</a>
+          <a href={privacyUrl} target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+        </nav>}
       </main>
     </div>
   );

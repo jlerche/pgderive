@@ -458,10 +458,12 @@ def check_queries(owner, outsider, path, other, owner_headers):
     initial_lsn = observed["end_lsn"]
     assert observed["commit_lsn"] is None, "Bootstrap boundary must not be labeled a source commit"
     assert observed["source_commit_at"] is None, observed
+    assert observed["publication_history"] == [], observed
     sample = request(owner, results)
     assert sample["ready"] and not sample["has_more"], sample
     assert {"product_id": "1", "total": "100"} in sample["rows"], sample
     assert [c["name"] for c in sample["columns"]] == ["product_id", "total"]
+    assert sample["proven_key"] == ["product_id"], sample
     # Mutate only newly allocated fixture rows, preserving any preview data.
     product = int(uuid.uuid4().hex[:10], 16)
     before_insert = datetime.fromisoformat(source_sql("SELECT clock_timestamp()").strip())
@@ -481,7 +483,13 @@ def check_queries(owner, outsider, path, other, owner_headers):
     ).strip().split("|")
     assert before_insert <= datetime.fromisoformat(published_at) <= after_insert, published_at
     assert datetime.fromisoformat(published_at) == datetime.fromisoformat(durable_commit[0]), durable_commit
-    assert request(owner, detail)["operational"]["commit_lsn"] == durable_commit[1], durable_commit
+    published = request(owner, detail)["operational"]
+    assert published["commit_lsn"] == durable_commit[1], durable_commit
+    history = published["publication_history"]
+    assert len(history) == 1 and history[0]["transactions"] == "1" and history[0]["changes"] == "1", history
+    listed = next(item for item in request(owner, own) if item["id"] == saved["id"])
+    assert listed["operational"]["source_commit_at"] == published_at
+    assert "publication_history" not in listed["operational"]
     assert request(owner, results)["measured_at"]
     source_sql(f"UPDATE public.orders SET amount=220 WHERE id={product}")
     eventually(lambda: total(220), "incremental update")
@@ -674,6 +682,8 @@ def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers
     restarted = request(owner,detail)
     assert restarted["operational"]["slot_name"] == slot, "Restart must preserve the physical slot"
     assert restarted["operational"]["source_commit_at"] == current["operational"]["source_commit_at"], restarted
+    history = current["operational"]["publication_history"]
+    assert history and restarted["operational"]["publication_history"] == history, restarted
     assert request(owner,results)["rows"] == sample["rows"], "Restart preserves committed output"
     assert request(owner,results)["end_lsn"] == sample["end_lsn"], "Idle restart must not bootstrap another snapshot"
 

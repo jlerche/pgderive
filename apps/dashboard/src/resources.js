@@ -12,7 +12,7 @@ function useFetchedResource(path, intervalMs) {
       const requestedAt = performance.now();
       try {
         const result = await request(path);
-        if (active) setResource({ path, value: result, error: "", requestedAt });
+        if (active) setResource({ path, value: result, error: "", requestedAt, receivedAt: performance.now() });
       } catch (failure) {
         if (active) setResource((current) => ({ ...current, error: failure.message }));
       }

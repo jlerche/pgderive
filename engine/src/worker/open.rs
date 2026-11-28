@@ -92,7 +92,7 @@ impl Open {
             bootstrap(&replication, settings, &mut session, &catalog, &mut query).await?;
         }
         let (writer, nonce) =
-            reopen(&mut session, &catalog, &mut query, (&contract, settings)).await?;
+            reopen(&mut session, &catalog, &mut query, (&contract, settings, &compiled)).await?;
         Ok(Self {
             source_keys: super::epoch::features::Keys::new(&contract, config.execution)?,
             maintenance: super::checkpoint::debt::Controller::default(),
@@ -114,9 +114,9 @@ async fn reopen(
     session: &mut Session,
     catalog: &Catalog,
     query: &mut relational::Query,
-    binding: (&Contract, &Settings),
+    binding: (&Contract, &Settings, &crate::compiler::Compiled),
 ) -> Result<(Writer, String)> {
-    let (contract, settings) = binding;
+    let (contract, settings, compiled) = binding;
     let prior = catalog
         .load_durable(&mut session.client, query.plan())
         .await?
@@ -127,7 +127,7 @@ async fn reopen(
     );
     ensure!(
         prior.binding.sink
-            == settings.query.compile_bound(&*session.client, contract).await?.sink(
+            == compiled.sink(
                 contract,
                 &settings.sink_table,
                 settings.sink_output,
@@ -161,6 +161,8 @@ async fn reopen(
     );
     pin.reader_finished(&mut session.client).await?;
     writer.seal_fenced_uploads(&mut session.client, query.plan()).await?;
+    let output_key = compiled.proven_output_key(contract)?;
+    writer.record_output_key(&session.client, &output_key).await?;
     Ok((writer, nonce))
 }
 async fn bootstrap(

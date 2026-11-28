@@ -87,49 +87,43 @@ This tracks the supplied November 25 review. Work continues on
   mandatory. Code-based account errors, generic resource fallbacks and local
   loopback canonicalization preserve strict server origins.
 
-## Partial
+## Dashboard review closeout
 
 - Operational freshness: real observations expire, but physical WAL distance is
   not query time lag. Query Overview shows the PostgreSQL commit timestamp of
   the final WAL-ordered transaction in the latest durable publication. It stays
   fixed while idle and across checkpoints and worker restarts. Bootstrap and
   publications recorded before timestamp collection have no commit time.
-  Throughput counters, rate sparklines and history remain.
-- Failures: creation/rebuild and worker failures carry typed categories, stable
-  codes, safe guidance and PostgreSQL SQLSTATE when available. Original submitted
-  SQL positions are mapped to Unicode-safe editor underlines; compiler and
-  internal-query errors do not invent spans. SQL/source contract links open the
-  bundled canonical guide. Compiler-specific spans remain unavailable. Retry does
-  not make incompatible engine state compatible.
-- Results: bounded sample copy/JSON/CSV export and full-tuple multiset change
-  feedback are implemented. Sample changes do not claim source operations or row
-  identity. Cached exact row counts now appear on query and connection-scoped
-  lists, with measurement time, stale/unavailable labels and local aging.
-  Background collection also supplies query details; list reads never count
-  source tables. Proven key markers remain; bag semantics mean keys cannot
-  be inferred merely from a displayed column name.
-- Navigation/polish: breadcrumbs, page titles and colour tokens are present.
-  The favicon, account disclosure, mobile workspace navigation and sidebar SQL
-  docs link are implemented. Initial loading skeletons, relative result refresh
-  feedback, neutral link styling and improved row click targets remain.
-- Sign-in and sign-up explain what Pgderive does. Public Terms and Privacy links
-  need approved Pgderive destinations.
+  Query Overview charts durable per-minute source transaction and row-change
+  counts over a bounded hour. A publication is attributed to the source
+  database clock when its publication statement starts. The counts commit
+  atomically with results and progress. Gaps are minutes without recorded
+  publications, and the current bucket can be partial. The query list shows
+  last published commit and health observation time separately.
+- Failures: creation and rebuild show typed diagnostic categories, stable codes,
+  guidance and PostgreSQL SQLSTATE. The editor highlights original PostgreSQL
+  positions and exact compiler token spans for unsupported statement forms,
+  additional statements and TABLESAMPLE methods. Compiler errors without
+  source coordinates stay unannotated. SQL support opens in a separate tab.
+- Results: bounded sample exports and full-tuple multiset feedback preserve
+  duplicates. Exact output counts are cached with measurement time and
+  freshness. Result headers mark a complete key only when the engine proves
+  non-null uniqueness under supported equality. A successful sample poll has
+  a relative check time alongside the snapshot time and durable LSN.
+- Navigation and loading: the favicon, avatar menu, mobile navigation, SQL docs
+  link, accessible table skeletons and larger linked rows are implemented.
+  A query row retains a separately clickable connection link.
+- Sign-in and sign-up explain what Pgderive does. Auth pages can link to approved
+  Terms and Privacy URLs supplied at build time. The
+  [legal draft](dashboard-legal-draft.md) records the remaining business inputs.
 
-## Remaining functional slices
+## Outstanding external decisions
 
-1. Actual Terms and Privacy destinations.
-2. Additional operational telemetry and results presentation above.
-
-## Work remaining to close the review
-
-The two broad functional groups above overlap with the partial areas. Budget
-roughly **2–3 more focused slices** after structured diagnostics, depending on how the engine
-telemetry work divides:
-
-- Real Terms and Privacy destinations (business/legal content).
-- Supported key/identity markers when backed by proven engine metadata.
-- Throughput telemetry and useful history/sparklines.
-- Navigation/loading/account/mobile polish still listed above.
+- Approve and supply public Pgderive Terms of Service and Privacy Policy
+  destinations.
+- A source backlog duration would require an independent source-side progress
+  signal with defined idle behavior. The dashboard exposes the measured commit,
+  health observation, WAL distance and throughput independently.
 
 ## Deliberate product decisions
 

@@ -11,6 +11,7 @@ pub struct Diagnostic {
     guidance: &'static str,
     sqlstate: Option<String>,
     position: Option<u32>,
+    end_position: Option<u32>,
     documentation: &'static str,
 }
 impl Diagnostic {
@@ -27,6 +28,7 @@ impl Diagnostic {
             guidance,
             sqlstate: None,
             position: None,
+            end_position: None,
             documentation: "/support/sql",
         }
     }
@@ -121,6 +123,9 @@ pub fn classify(error: &anyhow::Error, validation: bool) -> Diagnostic {
             database.and_then(tokio_postgres::error::DbError::position)
     {
         diagnostic.position = Some(*position);
+    } else if query && let Some(span) = error.downcast_ref::<pgderive::compiler::SourceSpan>() {
+        diagnostic.position = Some(span.start);
+        diagnostic.end_position = Some(span.end);
     }
     diagnostic
 }

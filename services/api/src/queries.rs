@@ -92,13 +92,21 @@ fn query(row: &Row) -> Query {
         error_diagnostic: row.get("error_diagnostic"),
     }
 }
-const SELECT: &str = "SELECT *, {COUNT_AGE}, (to_jsonb(created_at)#>>'{}') AS created_at_text,
+const SELECT: &str = "SELECT id,created_by,connection_id,name,sql_text,publication,generation,operation,
+    pending_definition,error,error_diagnostic,output_count,{OPERATIONAL} AS operational,{COUNT_AGE}, (to_jsonb(created_at)#>>'{}') AS created_at_text,
     EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_endpoint, CASE WHEN state IN ('running','provisioning') AND
     COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
     FROM maintained_queries WHERE organization_id=$1";
 
-fn select() -> String {
-    SELECT.replace("{COUNT_AGE}", crate::output_counts::AGE)
+fn select(include_history: bool) -> String {
+    let operational = if include_history {
+        "operational"
+    } else {
+        "operational - 'publication_history'"
+    };
+    SELECT
+        .replace("{COUNT_AGE}", crate::output_counts::AGE)
+        .replace("{OPERATIONAL}", operational)
 }
 
 pub async fn list(
@@ -109,7 +117,7 @@ pub async fn list(
     organization_user(&org, &headers)?;
     let rows = state
         .database
-        .query(&format!("{} ORDER BY id", select()), &[&org])
+        .query(&format!("{} ORDER BY id", select(false)), &[&org])
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(rows.iter().map(query).collect()))
@@ -123,7 +131,7 @@ pub async fn detail(
     organization_user(&org, &headers)?;
     let row = state
         .database
-        .query_opt(&format!("{} AND id=$2", select()), &[&org, &id])
+        .query_opt(&format!("{} AND id=$2", select(true)), &[&org, &id])
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;

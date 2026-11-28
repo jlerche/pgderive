@@ -12,3 +12,11 @@ test("PostgreSQL Unicode positions map exactly to editor offsets and human lines
   assert.deepEqual(sqlLocation("a\n", 3), { from: 2, to: 2, line: 2, column: 1 });
   for (const invalid of [0, -1, null, "2", 1.5, 999]) assert.equal(sqlLocation(sql, invalid), null);
 });
+
+test("compiler token spans cover the full token after Unicode input", () => {
+  const sql = "/* 🐘 */ SELECT id FROM public.orders TABLESAMPLE SYSTEM (10)";
+  const start = [...sql.slice(0, sql.indexOf("SYSTEM"))].length + 1;
+  const location = sqlLocation(sql, start, start + 6);
+  assert.equal(sql.slice(location.from, location.to), "SYSTEM");
+  assert.equal(location.column, start);
+});

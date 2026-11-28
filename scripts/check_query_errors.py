@@ -11,6 +11,10 @@ def check_query_errors(owner, org_path, connection_id):
     assert error["category"]=="query" and error["code"]=="query_rejected",rejected
     assert error["position"] is None, "Compiler rejections must not invent locations"
     assert error["guidance"] and error["documentation"]=="/support/sql"
+    sql="/* 🐘 */ SELECT id FROM public.orders TABLESAMPLE SYSTEM (10)"
+    located=request(owner,endpoint,status=422,body={**draft,"sql":sql})["diagnostic"]
+    assert located["category"]=="query" and located["position"]==sql.index("SYSTEM")+1,located
+    assert located["end_position"]==located["position"]+len("SYSTEM"),located
     assert [q["id"] for q in request(owner,endpoint)]==[q["id"] for q in before],"Rejected SQL must not persist a query"
     setup=request(owner,endpoint,status=422,body={**draft,"publication":"missing_publication","sql":"SELECT id FROM public.orders"})
     assert setup["diagnostic"]["category"]=="source_setup",setup

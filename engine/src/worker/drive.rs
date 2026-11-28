@@ -580,6 +580,7 @@ async fn publish(
                 &deltas,
                 crate::catalog::epoch::SourceEpoch {
                     transactions: epoch.transactions(),
+                    changes: transaction.changes.len(),
                     commit_time_micros: transaction.commit_time_micros,
                 },
             ),
