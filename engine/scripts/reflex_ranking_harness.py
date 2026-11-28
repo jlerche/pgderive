@@ -19,7 +19,9 @@ class Ranking(Exposures):
         self.scores = self.name + '.opportunity_scores'
         self.minimum = '0.05' if mode == 'threshold' else None
         self.clamp = mode == 'clamp'
-        self.query = QUERY.with_name('reflex-ranking.sql').read_text().replace(
+        self.winners = mode == 'winners'
+        query = 'reflex-ranked-company-winners.sql' if self.winners else 'reflex-ranking.sql'
+        self.query = QUERY.with_name(query).read_text().replace(
             'reflex.', self.name + '.').strip().removesuffix(';')
         self.sql(f"""ALTER TABLE {self.companies} ALTER COLUMN name TYPE text COLLATE "C";
             ALTER TABLE {self.exposures} ADD COLUMN validation_status text DEFAULT 'pending';
@@ -77,7 +79,8 @@ class Ranking(Exposures):
             for exposed_event, exposed_company, exposure, evidence, status in exposures:
                 if (event, company) == (exposed_event, exposed_company):
                     value = float(score) if score is not None else 0.0
-                    key = (score is not None, -value,
+                    null_order = score is None if self.winners else score is not None
+                    key = (null_order, -value,
                            companies[company], identity, exposure)
                     payload = (score, day, event, events[event], companies[company], company,
                                *rest, evidence, status)
@@ -90,7 +93,14 @@ class Ranking(Exposures):
             f'{measure_fields},model_version,feature_ref,evidence_refs::text,validation_status'
             + (',bounded_score' if self.clamp else ''),
             self.name + '.groups')
-        assert Counter(map(tuple, actual)) == Counter(payload for _, payload in sorted(ranked)[:3])
+        if self.winners:
+            by_company = {}
+            for _, payload in sorted(ranked):
+                by_company.setdefault(payload[5], payload)
+            expected = Counter(by_company.values())
+        else:
+            expected = Counter(payload for _, payload in sorted(ranked)[:3])
+        assert Counter(map(tuple, actual)) == expected
         assert self.acknowledgement_ahead().strip() == '0'
 
 
@@ -106,7 +116,8 @@ def qualify(output, command, mode):
                 assert message in error, error
         fixture.run_history(command, History(
             changes=[
-                f"DELETE FROM {x} WHERE id='x2'",
+                (f"UPDATE {x} SET validation_status='fallback' WHERE id='x2'; "
+                 f"DELETE FROM {x} WHERE id='x1'") if fixture.winners else f"DELETE FROM {x} WHERE id='x2'",
                 f"""UPDATE {s} SET opportunity_score='5e-324' WHERE id='s4';
                     UPDATE {c} SET name='aardvark' WHERE id='c2';
                     UPDATE {e} SET name='renamed' WHERE id='e2';
@@ -127,4 +138,4 @@ def qualify(output, command, mode):
 
 
 if __name__ == '__main__':
-    run_modes(select_cases(('ranking', 'threshold', 'clamp')), qualify)
+    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners')), qualify)

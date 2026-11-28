@@ -87,11 +87,12 @@ fn distinct_keys(
     single_table: bool,
 ) -> Result<Vec<usize>> {
     ensure!(
-        (single_table || two_table_inner_join(select))
+        (single_table
+            || matches!(select.from_clause.as_slice(), [input] if inner_join_input(input, 0)))
             && select.group_clause.is_empty()
             && select.having_clause.is_none()
             && select.window_clause.is_empty(),
-        "DISTINCT ON requires a publication table or two-table INNER JOIN without grouping or windows"
+        "DISTINCT ON requires native INNER JOIN or publication-table input without grouping or windows"
     );
     for value in &select.target_list {
         column(super::target(value)?).context("DISTINCT ON payload requires plain columns")?;
@@ -108,14 +109,20 @@ fn distinct_keys(
         .collect()
 }
 
-fn two_table_inner_join(select: &pg::SelectStmt) -> bool {
-    let [Node { node: Some(NodeEnum::JoinExpr(join)) }] = select.from_clause.as_slice() else {
+fn inner_join_input(input: &Node, depth: usize) -> bool {
+    if depth >= 16 {
         return false;
-    };
-    join.jointype == i32::from(pg::JoinType::JoinInner)
-        && [join.larg.as_deref(), join.rarg.as_deref()].into_iter().all(|input| {
-            matches!(input.and_then(|value| value.node.as_ref()), Some(NodeEnum::RangeVar(_)))
-        })
+    }
+    match input.node.as_ref() {
+        Some(NodeEnum::RangeVar(_)) => true,
+        Some(NodeEnum::JoinExpr(join)) => {
+            join.jointype == i32::from(pg::JoinType::JoinInner)
+                && [join.larg.as_deref(), join.rarg.as_deref()]
+                    .into_iter()
+                    .all(|input| input.is_some_and(|input| inner_join_input(input, depth + 1)))
+        }
+        _ => false,
+    }
 }
 
 fn include_target(
