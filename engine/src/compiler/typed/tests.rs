@@ -641,6 +641,27 @@ fn float8_multiplication_preserves_bits_and_checks_range() -> Result<()> {
 }
 
 #[test]
+fn float8_subtraction_preserves_bits_and_checks_range() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, bits) in [
+        ("FLOAT8 '-0' - FLOAT8 '0'", (-0.0_f64).to_bits()),
+        ("FLOAT8 '1e-323' - FLOAT8 '5e-324'", 1),
+        ("FLOAT8 '0.05' - FLOAT8 '0.05'", 0),
+    ] {
+        let result = expression(sql)?.evaluate(&row)?.context("expected float8 difference")?;
+        assert_eq!(result.parse::<f64>()?.to_bits(), bits, "{sql}");
+    }
+    assert!(expression("NULL::float8 - FLOAT8 '0.05'")?.evaluate(&row)?.is_none());
+    let overflow =
+        expression("FLOAT8 '1e308' - FLOAT8 '-1e308'").and_then(|value| value.evaluate(&row));
+    assert!(
+        overflow.is_err_and(|error| format!("{error:#}").contains("float8 subtraction overflow"))
+    );
+    assert!(expression("FLOAT8 '1' - 2").is_err());
+    Ok(())
+}
+
+#[test]
 fn float8_coalesce_preserves_selected_representation_and_type() -> Result<()> {
     let row = crate::transaction::Row::new();
     for (sql, expected) in [
