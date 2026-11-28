@@ -127,10 +127,8 @@ fn binary(
         (Some(Native::Integer(left)), Some(Native::Integer(right))) => {
             Some(Native::Integer(integer(operation, left, right, oid)?))
         }
-        (Some(Native::Float8(left)), Some(Native::Float8(right)))
-            if operation == crate::compiler::capabilities::Arithmetic::Multiply =>
-        {
-            Some(Native::Float8(value::multiply_float8(&left, &right)?))
+        (Some(Native::Float8(left)), Some(Native::Float8(right))) => {
+            Some(Native::Float8(value::float8_arithmetic(operation, &left, &right)?))
         }
         (None, _) | (_, None) => None,
         (Some(left), Some(right))

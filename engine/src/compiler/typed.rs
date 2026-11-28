@@ -262,7 +262,10 @@ fn arithmetic(operation: Arithmetic, left: Option<Typed>, right: Typed) -> Resul
             Typed { oid: right.oid, value: Value::Literal(Some(0)) }
         }
     };
-    if operation == Arithmetic::Multiply && left.oid == 701 && right.oid == 701 {
+    if matches!(operation, Arithmetic::Multiply | Arithmetic::Subtract)
+        && left.oid == 701
+        && right.oid == 701
+    {
         return Ok(binary(701, operation, left, right, false));
     }
     if let Some(oid) = calendar::oid(left.oid, right.oid, operation)? {
