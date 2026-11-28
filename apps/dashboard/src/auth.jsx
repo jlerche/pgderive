@@ -31,6 +31,7 @@ export function AuthPage({ user, home, signup, onAuthenticated, loadError }) {
       <Link className="wordmark" to="/">pgderive<span>.</span></Link>
       <main className="auth-card">
         <h1>{signup ? "Create your account" : "Sign in to Pgderive"}</h1>
+        <p className="muted">Keep SQL query results in sync with PostgreSQL as your data changes.</p>
         {!signup && new URLSearchParams(location.search).get("reset") === "success" && <p role="status">Your password was updated. Sign in with your new password.</p>}
         <form key={signup} onSubmit={submit}><fieldset className="query-fields" disabled={pending}>
           {signup && <label>Name<input name="name" autoComplete="name" required /></label>}

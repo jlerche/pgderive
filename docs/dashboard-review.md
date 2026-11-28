@@ -108,15 +108,17 @@ This tracks the supplied November 25 review. Work continues on
   Background collection also supplies query details; list reads never count
   source tables. Proven key markers remain; bag semantics mean keys cannot
   be inferred merely from a displayed column name.
-- Navigation/polish: breadcrumbs/titles/tokens are present. Favicon, skeletons,
-  avatar/account menu, mobile hamburger navigation and consistent neutral link
-  styling and row hover/click-target improvements remain.
+- Navigation/polish: breadcrumbs, page titles and colour tokens are present.
+  The favicon, account disclosure, mobile workspace navigation and sidebar SQL
+  docs link are implemented. Initial loading skeletons, relative result refresh
+  feedback, neutral link styling and improved row click targets remain.
+- Sign-in and sign-up explain what Pgderive does. Public Terms and Privacy links
+  need approved Pgderive destinations.
 
 ## Remaining functional slices
 
-1. Auth-page value proposition and actual terms/privacy destinations.
-2. Result export/change feedback, cached list row counts, and additional
-   operational telemetry above.
+1. Actual Terms and Privacy destinations.
+2. Additional operational telemetry and results presentation above.
 
 ## Work remaining to close the review
 
@@ -124,7 +126,7 @@ The two broad functional groups above overlap with the partial areas. Budget
 roughly **2–3 more focused slices** after structured diagnostics, depending on how the engine
 telemetry work divides:
 
-- Auth-page copy and real terms/privacy destinations (business/legal content).
+- Real Terms and Privacy destinations (business/legal content).
 - Supported key/identity markers when backed by proven engine metadata.
 - Throughput telemetry and useful history/sparklines.
 - Navigation/loading/account/mobile polish still listed above.

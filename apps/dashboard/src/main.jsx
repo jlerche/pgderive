@@ -139,6 +139,8 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
   const location = useLocation();
   const [detail, setDetail] = useState(null);
   const [signOutError, setSignOutError] = useState("");
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const navigationToggle = useRef(null);
   const [pending, setPending] = useState(false);
   const organization = organizations?.find(({ slug }) => slug === organizationSlug);
   const organizationId = organization?.id;
@@ -153,7 +155,11 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
     document.title = [detailName, sectionLabel, "Pgderive"].filter(Boolean).join(" · ");
   }, [detailName, sectionLabel]);
 
+  useEffect(() => { setNavigationOpen(false); }, [location.pathname]);
+
   async function leave() {
+    if (pending) return;
+    setSignOutError("");
     setPending(true);
     try { await onSignOut(); } catch (failure) { setSignOutError(failure.message); }
     finally { setPending(false); }
@@ -163,8 +169,20 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
   if (!organization) return <div className="auth-card"><h1>Organization unavailable</h1><Link to="/">Choose an organization</Link></div>;
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className="app-shell" onKeyDown={(event) => {
+      if (event.key === "Escape" && navigationOpen && !event.defaultPrevented) {
+        setNavigationOpen(false);
+        navigationToggle.current?.focus();
+      }
+    }}>
+      <header className="mobile-header">
+        <Link className="wordmark" to={base + "/queries"}>pgderive<span>.</span></Link>
+        <button type="button" className="secondary" ref={navigationToggle} aria-label="Workspace navigation"
+          aria-expanded={navigationOpen} aria-controls="workspace-sidebar" onClick={() => setNavigationOpen((open) => !open)}>
+          <span aria-hidden="true">{navigationOpen ? "✕" : "☰"}</span>
+        </button>
+      </header>
+      <aside id="workspace-sidebar" className="sidebar" data-mobile-open={navigationOpen}>
         <Link className="wordmark" to={base + "/queries"}>pgderive<span>.</span></Link>
         <div className="organization-switcher">
           <span>Organization</span>
@@ -182,18 +200,34 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
             </div>
           </details>
         </div>
-        <nav aria-label="Workspace">
+        <nav aria-label="Workspace" onClick={(event) => {
+          const link = event.target.closest("a");
+          if (!navigationOpen || !link || link.target === "_blank" || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          setNavigationOpen(false);
+          navigationToggle.current?.focus();
+        }}>
           <Link to={base + "/queries"} aria-current={section === "queries" ? "page" : undefined}>Queries</Link>
           <Link to={base + "/connections"} aria-current={section === "connections" ? "page" : undefined}>Connections</Link>
           <Link to={base + "/settings"} aria-current={section === "settings" ? "page" : undefined}>Settings</Link>
+          <a href="/support/sql" target="_blank" rel="noopener">SQL docs <span aria-hidden="true">↗</span></a>
         </nav>
-        <div className="account">
-          <strong>{user.name}</strong><span>{user.email}</span>
-          {!user.emailVerified && <Link to="/verify-email">Verify email</Link>}
-          <Link to="/invitations">Your invitations</Link>
-          <button className="secondary" disabled={pending} onClick={leave}>Sign out</button>
-          {signOutError && <p role="alert">{signOutError}</p>}
-        </div>
+        <details className="account" onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }} onKeyDown={(event) => {
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.preventDefault();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }}>
+          <summary aria-label="Account options"><span className="avatar" aria-hidden="true">{Array.from(user.name?.trim() || user.email)[0]?.toLocaleUpperCase()}</span>Account</summary>
+          <div className="account-options">
+            <strong>{user.name}</strong><span className="muted">{user.email}</span>
+            {!user.emailVerified && <Link to="/verify-email">Verify email</Link>}
+            <Link to="/invitations">Your invitations</Link>
+            <button className="secondary" aria-disabled={pending} onClick={leave}>{pending ? "Signing out…" : "Sign out"}</button>
+            {signOutError && <p role="alert">{signOutError}</p>}
+          </div>
+        </details>
       </aside>
       <main className="workspace">
         <nav className="workspace-bar breadcrumbs" aria-label="Breadcrumb">
