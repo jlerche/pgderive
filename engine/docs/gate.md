@@ -46,7 +46,7 @@ or supplying a report with missing histories or oracle checks.
 
 ## Focused live boundaries
 
-The default worker suite retains 189 result reports plus rebuild and tenant reports:
+The default worker suite retains 190 result reports plus rebuild and tenant reports:
 
 - A memtable/checkpoint case and publication while a checkpoint upload is held.
 - Real result-table pgoutput decoding, PostgreSQL codec/support checks and
@@ -70,7 +70,7 @@ The default worker suite retains 189 result reports plus rebuild and tenant repo
 - Reflex Engine opportunity ranking with a retractable float8 cutoff and exact binary output.
 - Reflex Engine alert threshold audits with saved and NULL-defaulted native float8 thresholds.
 - Reflex Engine opportunity ranking filtered by its configured float8 threshold.
-- Reflex Engine opportunity ranking with a native float8 bounded score projection or magnitude filter.
+- Reflex Engine opportunity ranking with a native float8 bounded score, score magnitude, or float8 scaling.
 - Highest Reflex opportunity score per company using joined DISTINCT ON, including optional exposure details.
 - Multi-column latest-row LEFT, INNER and CROSS JOIN LATERAL, including all matching rows, distinct payloads, distinct offset pages, cutoff ties, post-cutoff predicates, and a joined left input.
 
@@ -126,7 +126,7 @@ phases and the semantic-report verifier to pass. A unit or semantic-report
 failure still waits for live cleanup/evidence preservation before returning an
 error. In the full profile, the same isolated lanes run replication, the
 PostgreSQL expression-error corpus, the complete query matrix and operational
-harnesses. The full worker verifier requires 966 distinct result reports and
+harnesses. The full worker verifier requires 967 distinct result reports and
 the named rebuild, health, TLS, recovery, container and capacity evidence. The expression-error shards retain all 1,286 cases in the original
 order within each shard; the gate verifies each shard against the pinned corpus.
 The 80 composition-matrix histories also run in shards with complete transactions

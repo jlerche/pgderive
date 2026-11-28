@@ -20,6 +20,7 @@ class Ranking(Exposures):
         self.minimum = '0.05' if mode == 'threshold' else None
         self.clamp = mode == 'clamp'
         self.magnitude = mode == 'magnitude'
+        self.scaling = mode == 'scaling'
         self.optional_exposure = mode == 'optional-exposure'
         self.winners = mode in ('winners', 'optional-exposure')
         query = {
@@ -50,6 +51,14 @@ class Ranking(Exposures):
                    ('s4','-5e-324','2024-01-31','e2','c2','subnormal'),
                    ('s5','-Infinity','2024-01-31','e2','c2','negative'),
                    ('other',NULL,'2024-02-01','e2','c2','other date')""")
+        if self.scaling:
+            labels = ', '.join(f'r.{label}' for label in LABELS)
+            self.query = (f"SELECT {labels}, r.opportunity_score * FLOAT8 '0.08' AS scaled_score "
+                          f"FROM ({self.query}) r")
+            self.sql(f"""UPDATE {self.scores} SET opportunity_score='-1e-322' WHERE id='s4';
+                UPDATE {self.scores} SET opportunity_score='0.5' WHERE id='s3';
+                INSERT INTO {self.scores}(id,opportunity_score,score_date,event_id,company_id,feature_ref)
+                VALUES ('s6','-5e-324','2024-01-31','e2','c2','below cutoff')""")
         if self.magnitude:
             self.query = self.query.replace(
                 'ece.validation_status', 'ece.validation_status, abs(os.opportunity_score) AS magnitude')
@@ -71,7 +80,8 @@ class Ranking(Exposures):
                     ELSE opportunity_score END""")
 
     def verify(self):
-        extra = 'magnitude' if self.magnitude else 'bounded_score' if self.clamp else None
+        extra = ('scaled_score' if self.scaling else 'magnitude' if self.magnitude
+                 else 'bounded_score' if self.clamp else None)
         self.verify_native([*LABELS, extra] if extra else LABELS)
         events = dict(self.read_rows('id,name', self.events))
         companies = dict(self.read_rows('id,name', self.companies))
@@ -105,14 +115,16 @@ class Ranking(Exposures):
                     payload = (*payload, bounded)
                 if self.magnitude:
                     payload = (*payload, abs(value))
+                if self.scaling:
+                    payload = (*payload, value * 0.08 if score is not None else None)
                 ranked.append((key, payload))
         actual = self.read_rows(
             'opportunity_score::text,score_date::text,event_id,event_name,company_name,company_id,'
             f'{measure_fields},model_version,feature_ref,evidence_refs::text,validation_status'
-            + (',magnitude::text' if self.magnitude else ',bounded_score' if self.clamp else ''),
+            + (f',{extra}::text' if self.scaling or self.magnitude else ',bounded_score' if self.clamp else ''),
             self.name + '.groups')
-        if self.magnitude:
-            actual = [(*row[:-1], float(row[-1])) for row in actual]
+        if self.magnitude or self.scaling:
+            actual = [(*row[:-1], None if row[-1] is None else float(row[-1])) for row in actual]
         if self.winners:
             by_company = {}
             for _, payload in sorted(ranked):
@@ -127,6 +139,7 @@ class Ranking(Exposures):
 def qualify(output, command, mode):
     fixture = Ranking(output, mode)
     s, x, c, e = fixture.scores, fixture.exposures, fixture.companies, fixture.events
+    small_score = "1e-322" if fixture.scaling else "5e-324"
     with fixture.managed():
         if fixture.minimum is not None:
             for value, message in (('1e-400', 'float8 literal underflow'),
@@ -138,7 +151,7 @@ def qualify(output, command, mode):
             changes=[
                 (f"UPDATE {x} SET validation_status='fallback' WHERE id='x2'; "
                  f"DELETE FROM {x} WHERE id='x1'") if fixture.winners else f"DELETE FROM {x} WHERE id='x2'",
-                f"""UPDATE {s} SET opportunity_score='5e-324' WHERE id='s4';
+                f"""UPDATE {s} SET opportunity_score='{small_score}' WHERE id='s4';
                     UPDATE {c} SET name='aardvark' WHERE id='c2';
                     UPDATE {e} SET name='renamed' WHERE id='e2';
                     UPDATE {x} SET validation_status='verified' WHERE id='x4'""",
@@ -149,6 +162,7 @@ def qualify(output, command, mode):
                 + (f"; DELETE FROM {x} WHERE id='x2'" if fixture.optional_exposure else ''),
             ],
             final=f"DELETE FROM {s} WHERE id IN ('s2','s4'); UPDATE {s} SET opportunity_score='-0' WHERE id='s3'"
+            + (f"; DELETE FROM {s} WHERE id='s6'" if fixture.scaling else '')
             + (f"; INSERT INTO {x}(id,event_id,company_id,evidence_refs,validation_status) "
                "VALUES ('restored','e1','c1','[]','restored')" if fixture.optional_exposure else ''),
             normalized=fixture.query.replace('SELECT', 'select'),
@@ -161,4 +175,4 @@ def qualify(output, command, mode):
 
 
 if __name__ == '__main__':
-    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners', 'optional-exposure', 'magnitude')), qualify)
+    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners', 'optional-exposure', 'magnitude', 'scaling')), qualify)

@@ -49,6 +49,22 @@ pub fn float8_order_key(value: &str) -> Result<u64> {
     let bits = if bits == sign { 0 } else { bits };
     Ok(if bits & sign == 0 { bits ^ sign } else { !bits })
 }
+pub(super) fn multiply_float8(left: &str, right: &str) -> Result<String> {
+    let left = left.parse::<f64>()?;
+    let right = right.parse::<f64>()?;
+    let product = left * right;
+    ensure!(!product.is_nan(), "NaN is outside the float8 multiplication domain");
+    ensure!(
+        !product.is_infinite() || left.is_infinite() || right.is_infinite(),
+        "float8 multiplication overflow"
+    );
+    ensure!(product != 0.0 || left == 0.0 || right == 0.0, "float8 multiplication underflow");
+    if product.is_infinite() {
+        return Ok(if product.is_sign_negative() { "-Infinity" } else { "Infinity" }.into());
+    }
+    Ok(product.to_string())
+}
+
 fn uuid(text: &str) -> Result<[u8; 16]> {
     let text = text.strip_prefix('{').and_then(|text| text.strip_suffix('}')).unwrap_or(text);
     let mut digits = [0_u8; 32];
