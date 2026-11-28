@@ -8,13 +8,20 @@ import tempfile
 import unittest
 
 
-STUB = '''import os, pathlib, sys, time
+STUB = '''import json, os, pathlib, sys, time
 root=pathlib.Path(os.environ['PHASE_EVIDENCE'])
 role=sys.argv[1]
 if role=='llvm-cov':
     if sys.argv[2]=='report':
         assert (root/'unit.done').exists() and (root/'live.done').exists()
+        assert sys.argv[sys.argv.index('--fail-under-lines')+1] == '80'
+        assert not (root/'reported').exists(), 'coverage should be merged once'
+        totals = {key: {'count': 1, 'covered': 1, 'percent': 100}
+                  for key in ('lines', 'functions', 'regions')}
+        pathlib.Path(sys.argv[sys.argv.index('--output-path')+1]).write_text(
+            json.dumps({'data': [{'totals': totals}]}))
         (root/'reported').touch()
+        sys.exit(int(os.environ.get('FAIL_REPORT', '0')))
     sys.exit(0)
 role='unit' if role=='test' else role
 (root/(role+'.started')).touch()
@@ -37,6 +44,7 @@ class CoveragePhasesTests(unittest.TestCase):
         scripts=root/'scripts';scripts.mkdir()
         source=pathlib.Path(__file__).with_name('check_coverage.sh')
         shutil.copy(source,scripts/source.name)
+        shutil.copy(source.with_name("gate_tee.sh"), scripts)
         stub=root/'stub.py';stub.write_text(STUB)
         cargo=root/'cargo'
         cargo.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub}" "$@"\n')
@@ -57,14 +65,16 @@ class CoveragePhasesTests(unittest.TestCase):
 
     def test_phases_overlap_and_both_must_pass_before_reporting(self):
         for profile,failure in (('core',None),('full',None),('core','unit'),
-                                ('core','verify'),('core','live'),('full','live')):
+                                ('core','verify'),('core','live'),('full','live'),('core','report')):
             with self.subTest(profile=profile,failure=failure), tempfile.TemporaryDirectory() as directory:
                 root=pathlib.Path(directory)
                 result=self.run_gate(root,profile,failure)
                 self.assertEqual(result.returncode,7 if failure else 0,result.stdout+result.stderr)
                 self.assertTrue((root/'unit.done').exists())
                 self.assertTrue((root/'live.done').exists())
-                self.assertEqual((root/'reported').exists(),failure is None)
+                reported = failure in (None, 'report')
+                self.assertEqual((root/'reported').exists(),reported)
+                self.assertEqual(bool(list(root.glob('artifacts/coverage/*/summary.txt'))), reported)
 
 
 class GateParallelChecksTests(unittest.TestCase):

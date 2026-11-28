@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 LIVE_COUNTS = {'memtable': 1, 'checkpoint': 1, 'result-table': 2, 'operation-budget': 1,
-               'transactions': 7, 'crashes': 5, 'query-lifecycle': 1, 'projection-compiler': 2, 'postgres-support': 1,
+               'transactions': 7, 'crashes': 5, 'query-lifecycle': 1, 'projection-compiler': 2, 'postgres-support': 4,
                'quantified-subqueries': 36, 'residual-subqueries': 48, 'grouping-sets': 10, 'string-agg': 3, 'text-ordering': 13, 'bytea-projection': 1, 'bytea-ordering': 2, 'bytea-join': 1, 'jsonb-projection': 2, 'jsonb-extraction': 2, 'text-array-projection': 2, 'text-array-operations': 1, 'nexmark-q14': 2, 'nexmark-calendar': 6, 'nexmark-q21': 3, 'nexmark-q22': 4, 'query-expression-calendar': 2, 'correlated-top-one': 1, 'scalar-cardinality': 3, 'correlated-grouped-scalar': 2, 'lateral-top-one': 11, 'reflex-exposures': 1, 'reflex-ranking': 4, 'reflex-alert-threshold': 2, 'reflex-company-winners': 1}
 
 
@@ -26,6 +26,14 @@ def qualifications(output):
         raise ValueError('Missing manifest COMMIT fault coverage')
     for report in commits:
         successful(report,['passed','oracle_equal','cold_reopen_equal','ack_safe'])
+    support = [json.loads(path.read_text()) for path in (output/'postgres-support').rglob('result.json')]
+    matrix = json.loads(pathlib.Path('docs/postgres-support-matrix.json').read_text())
+    for observed, declared in {'strict_signatures': 'scalar_functions', 'coercion_cases': 'coercion_cases',
+                               'rejected_cases': 'rejections', 'unsupported_source_types': 'source_rejections'}.items():
+        if sum(item.get(observed, 0) for item in support) != len(matrix[declared]):
+            raise ValueError(f'Incomplete PostgreSQL support evidence: {observed}')
+    if sum(item.get('histories', 0) for item in support) != 2:
+        raise ValueError('Missing PostgreSQL support histories')
     queries=read('multi-query/comparison.json')
     if len(queries)!=1 or queries[0].get('queries')!=2:
         raise ValueError('Missing multi-query live coverage')

@@ -86,7 +86,7 @@ class ManagedFixtureTests(unittest.TestCase):
 
             class OwnedFixture(Fixture):
                 def __init__(self):
-                    pass
+                    self.sql_session = None
 
                 def cleanup(self):
                     events.append('cleanup')
@@ -219,7 +219,7 @@ class ProxyFixtureLifecycleTests(unittest.TestCase):
         class OwnedFixture(Fixture):
             port = '123'
             def __init__(self, *args):
-                pass
+                self.sql_session = None
             def preserve(self):
                 evidence.append('preserved')
         with patch.object(query_binding_harness, 'BindingFixture', OwnedFixture), \

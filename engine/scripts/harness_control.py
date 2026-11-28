@@ -108,7 +108,7 @@ class Server:
             (output/(metadata or f'{label}-postgres.json')).write_text(json.dumps({'container':self.name,
                 'port':self.port,'tmpfs':info['HostConfig']['Tmpfs'],'mounts':info['Mounts']})+'\n')
             deadline=time.monotonic()+30
-            while subprocess.run(['docker','exec',self.name,'pg_isready','-h','127.0.0.1','-U','postgres'],capture_output=True).returncode:
+            while subprocess.run(['pg_isready','-h','127.0.0.1','-p',self.port,'-U','postgres'],capture_output=True).returncode:
                 assert time.monotonic()<deadline
                 time.sleep(.1)
         except BaseException:

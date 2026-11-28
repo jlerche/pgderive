@@ -11,6 +11,7 @@ import queue
 import subprocess
 import sys
 import time
+from worker_case_shard import select_cases
 from worker_harness import Fixture
 
 
@@ -220,7 +221,8 @@ if __name__ == '__main__':
     command = args.command[1:] if args.command and args.command[0] == '--' else args.command
     if not command:
         parser.error('provide worker command after --')
-    for index, name in enumerate(('bootstrap-put', 'restore', 'publication', 'maintenance', 'gc-delete')):
+    cases = ('bootstrap-put', 'restore', 'publication', 'maintenance', 'gc-delete')
+    for index, name in select_cases(list(enumerate(cases))):
         output = args.output / name
         output.mkdir()
         if index < 2 or index == 4:

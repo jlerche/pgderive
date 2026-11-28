@@ -4,6 +4,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 import urllib.request
 import uuid
@@ -15,13 +16,16 @@ from check_auth_recovery import check_auth_recovery
 from check_query_errors import check_query_errors
 
 
-def check_connections(owner, outsider, path, suffix, owner_headers):
-    own = path + "/connections"
-    other_org = request(
+def other_connections(outsider, suffix):
+    organization = request(
         outsider, "/api/auth/organization/create",
         body={"name": "Other organization", "slug": f"other-{suffix}"},
     )
-    other = f"/api/v1/organizations/{other_org['id']}/connections"
+    return f"/api/v1/organizations/{organization['id']}/connections"
+
+
+def check_connections(owner, outsider, path, other, owner_headers):
+    own = path + "/connections"
     fixture = "postgresql://pgderive_fixture:local_fixture@control-db:5432/pgderive_fixture"
     item = {"name": "Local fixture", "dsn": fixture}
     request(owner, own, status=400, body={**item, "dsn": "file:///invalid"})
@@ -42,10 +46,7 @@ def check_connections(owner, outsider, path, suffix, owner_headers):
 
     check_connection_edits(owner, outsider, own, other, fixture, owner_headers)
     partial = check_partial_metadata(owner, own)
-    check_queries(owner, outsider, path, other, owner_headers)
-    check_tls(owner, own, path)
     check_sources(owner, outsider, path, other, owner_headers)
-    check_credential_rotation(owner, outsider, path, other, owner_headers)
     eventually(lambda: request(owner, f"{own}/{partial['id']}")["diagnostics"], "metadata recovery")
     request(outsider, own, status=403, headers=owner_headers)
     assert all(row["id"] != saved["id"] for row in request(outsider, other))
@@ -204,8 +205,8 @@ def check_tls(owner, connections, org_path):
     request(owner,connections,status=400,body={"name":"Unverified mode","dsn":source+"?sslmode=require"})
     connection=request(owner,connections,status=201,body={"name":"Verified TLS source","dsn":source+"?sslmode=verify-full"})
     assert connection["endpoint"]["transport"] == "TLS (verified)",connection
-    def tls_sql(sql):
-        return subprocess.check_output(["docker","exec",os.environ["PGDERIVE_TEST_TLS_SOURCE_CONTAINER"],"psql","-U","postgres","-d","pgderive_fixture","-Atc",sql],text=True).strip()
+    def tls_sql(sql, *, database="pgderive_fixture"):
+        return subprocess.check_output(["docker","exec",os.environ["PGDERIVE_TEST_TLS_SOURCE_CONTAINER"],"psql","-U","postgres","-d",database,"-Atc",sql],text=True,timeout=10).strip()
     # Keep a catalog lock held after the HTTP timeout. An owned driver must
     # close its socket rather than leave the publication query waiting forever.
     command=["docker","exec","-i",os.environ["PGDERIVE_TEST_TLS_SOURCE_CONTAINER"],"psql","-U","postgres","-d","pgderive_fixture","-At","-v","ON_ERROR_STOP=1"]
@@ -217,7 +218,13 @@ def check_tls(owner, connections, org_path):
             assert holder.poll() is None, "catalog lock fixture failed"
         request(owner,f"{connections}/{connection['id']}/publications",status=502)
         deadline=time.monotonic()+2
-        while tls_sql("SELECT count(*) FROM pg_stat_activity WHERE usename='pgderive_fixture' AND wait_event_type='Lock'") != "0":
+        # A new session in the fixture database can itself need the locked
+        # catalog during startup. Observe that database from the maintenance DB.
+        cutoff = tls_sql("SELECT clock_timestamp()", database="postgres")
+        blocked = ("SELECT count(*) FROM pg_stat_activity WHERE datname='pgderive_fixture' "
+                   "AND usename='pgderive_fixture' AND wait_event_type='Lock' "
+                   f"AND coalesce(query_start,backend_start) <= '{cutoff}'::timestamptz")
+        while tls_sql(blocked, database="postgres") != "0":
             assert time.monotonic()<deadline,"timed-out publication query retained its transport"
             time.sleep(.1)
     finally:
@@ -284,9 +291,11 @@ def check_connection_edits(owner, outsider, own, other, fixture, owner_headers):
 
 
 def source_sql(sql):
-    container = os.environ["PGDERIVE_TEST_SOURCE_CONTAINER"]
-    return subprocess.check_output(["docker", "exec", container, "psql", "-U", "postgres",
-                                   "-d", "pgderive_fixture", "-v", "ON_ERROR_STOP=1", "-Atc", sql], text=True)
+    return subprocess.check_output(
+        ["psql", "-h", "127.0.0.1", "-p", os.environ["PGDERIVE_TEST_SOURCE_PORT"],
+         "-U", "postgres", "-d", "pgderive_fixture", "-v", "ON_ERROR_STOP=1", "-Atc", sql],
+        env={**os.environ, "PGPASSWORD": "local_source"}, text=True, timeout=15,
+    )
 
 
 def check_output_cache(owner, detail, listing, query_id):
@@ -300,12 +309,12 @@ def check_output_cache(owner, detail, listing, query_id):
     control_sql(f"UPDATE maintained_queries SET output_count=output_count || jsonb_build_object('cached_at',clock_timestamp()-interval '2 minutes','checked_at',clock_timestamp()+interval '1 minute') WHERE id={query_id}")
     stale=request(owner,output)
     assert stale["status"]=="stale" and stale["row_count"]=="1",stale
-    control_sql(f"UPDATE maintained_queries SET output_count=output_count || jsonb_build_object('cached_at',clock_timestamp(),'checked_at',clock_timestamp()-interval '1 minute') WHERE id={query_id}")
     container=os.environ["PGDERIVE_TEST_SOURCE_CONTAINER"]
     holder=subprocess.Popen(["docker","exec","-i",container,"psql","-U","postgres","-d","pgderive_fixture","-v","ON_ERROR_STOP=1"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
     holder.stdin.write(f"BEGIN; LOCK TABLE pgderive_query_{query_id}.results IN ACCESS EXCLUSIVE MODE;\n"); holder.stdin.flush()
     try:
         eventually(lambda: source_sql(f"SELECT count(*) FROM pg_locks WHERE relation='pgderive_query_{query_id}.results'::regclass AND mode='AccessExclusiveLock' AND granted").strip()=="1","isolated result lock")
+        control_sql(f"UPDATE maintained_queries SET output_count=output_count || jsonb_build_object('cached_at',clock_timestamp(),'checked_at',clock_timestamp()-interval '1 minute') WHERE id={query_id}")
         baseline=request(owner,output)
         started=time.monotonic()
         for _ in range(3):
@@ -372,12 +381,24 @@ def check_partial_metadata(owner, endpoint):
             raise AssertionError(f"Metadata lock fixture failed: {output} {error}")
 
 
+QUERY_SOURCE = "postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture"
+
+
+def connect_query_source(owner, path):
+    return request(owner, path + "/connections", status=201,
+                   body={"name": "Maintained source", "dsn": QUERY_SOURCE})
+
+
+def query_definition(connection):
+    return {"connection_id": connection["id"], "name": "Product totals",
+            "publication": "pgderive_demo",
+            "sql": "SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id"}
+
+
 def check_queries(owner, outsider, path, other, owner_headers):
     own = path + "/queries"
     foreign = other.removesuffix("/connections") + "/queries"
-    fixture = "postgresql://pgderive_fixture:local_fixture@source-db:5432/pgderive_fixture"
-    connection = request(owner, path + "/connections", status=201,
-                         body={"name": "Maintained source", "dsn": fixture})
+    connection = connect_query_source(owner, path)
     assert connection["diagnostics"]["wal_level"] == "logical", connection
     assert connection["diagnostics"]["direct_replication_role"], connection
     assert connection["diagnostics"]["can_create_schema"] and connection["diagnostics"]["can_inspect_identity"], connection
@@ -387,9 +408,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     request(outsider, publications, status=403, headers=owner_headers)
     other_publications = f"{other}/{connection['id']}/publications"
     request(outsider, other_publications, status=404)
-    query = {"connection_id": connection["id"], "name": "Product totals",
-             "publication": "pgderive_demo",
-             "sql": "SELECT product_id, sum(amount) AS total FROM public.orders GROUP BY product_id"}
+    query = query_definition(connection)
     assert request(owner, own) == []
     request(owner, own, status=400, body={**query, "sql": " "})
     request(owner, own, status=400, body={**query, "publication": ""})
@@ -402,7 +421,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
         request(owner, own, status=422, body={**query, "sql": sql})
     request(owner, own, status=422, body={**query, "publication": "missing_publication"})
     restricted = request(owner, path + "/connections", status=201, body={
-        "name": "Restricted source", "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_restricted:local_restricted@"),
+        "name": "Restricted source", "dsn": QUERY_SOURCE.replace("pgderive_fixture:local_fixture@", "pgderive_restricted:local_restricted@"),
     })
     request(owner, own, status=422, body={**query, "connection_id": restricted["id"]})
     assert request(owner, own) == [], "Invalid requests must not create queries"
@@ -420,10 +439,9 @@ def check_queries(owner, outsider, path, other, owner_headers):
     assigned = request(owner,connection_detail)
     assert assigned["query_count"] == 1, assigned
     request(owner,connection_detail+"/delete",status=409,body={"revision":assigned["revision"]})
-    request(owner,connection_detail,status=409,body={"name":"Cannot retarget","dsn":fixture,"revision":assigned["revision"]})
+    request(owner,connection_detail,status=409,body={"name":"Cannot retarget","dsn":QUERY_SOURCE,"revision":assigned["revision"]})
     renamed = request(owner,connection_detail,body={"name":"Renamed maintained source","revision":assigned["revision"]})
     assert renamed["query_count"] == 1
-    check_query_errors(owner, path, connection["id"])
     detail = f"{own}/{saved['id']}"
     assert request(owner,detail)["connection_name"] == renamed["name"]
     results = detail + "/results"
@@ -453,7 +471,6 @@ def check_queries(owner, outsider, path, other, owner_headers):
     exact = eventually(lambda: (value if (value := request(owner, output))["ready"] else None), "background output measurement")
     assert exact["ready"] and exact["row_count"] == "1" and exact["measured_at"], exact
     assert exact["end_lsn"] == source_sql(f"SELECT end_lsn::text FROM pgderive_query_{saved['id']}.pgderive_progress").strip(), exact
-    check_output_cache(owner, detail, own, saved["id"])
     check_slots(owner, outsider, path, other, connection, query, saved, observed, owner_headers)
     initial_lsn = observed["end_lsn"]
     assert observed["commit_lsn"] is None, "Bootstrap boundary must not be labeled a source commit"
@@ -493,31 +510,98 @@ def check_queries(owner, outsider, path, other, owner_headers):
     assert request(owner, results)["measured_at"]
     source_sql(f"UPDATE public.orders SET amount=220 WHERE id={product}")
     eventually(lambda: total(220), "incremental update")
-    check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers, product, results, output)
+    source_sql(f"DELETE FROM public.orders WHERE id={product}")
+    eventually(lambda: all(r["product_id"] != str(product) for r in request(owner, results)["rows"]), "incremental delete")
+    print("Verified query provisioning, live results, source changes and organization isolation.")
+
+
+def check_query_restart(owner, outsider, path, other, owner_headers, *, lifecycle=False):
+    own = path + "/queries"
+    foreign = other.removesuffix("/connections") + "/queries"
+    connection = connect_query_source(owner, path)
+    query = query_definition(connection)
+    saved = request(owner, own, status=202, body=query)
+    detail = f"{own}/{saved['id']}"
+    results = detail + "/results"
+    output = detail + "/output"
+
+    def running():
+        state = request(owner, detail)
+        assert state["state"] != "failed", state
+        return state["state"] == "running"
+
+    eventually(running, "restart fixture starts")
+    product = int(uuid.uuid4().hex[:10], 16)
+    source_sql(f"INSERT INTO public.orders VALUES ({product},{product},220)")
+
+    def total(expected):
+        return {"product_id": str(product), "total": str(expected)} in request(owner, results)["rows"]
+
+    eventually(lambda: total(220), "restart fixture CDC")
+    if lifecycle:
+        committed = request(owner, results)["end_lsn"]
+
+        def counted():
+            snapshot = request(owner, output)
+            return snapshot["ready"] and snapshot["end_lsn"] == committed
+
+        eventually(counted, "restart fixture count for the pre-pause result")
+        check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers, product, results, output)
+        source_sql(f"DELETE FROM public.orders WHERE id={product}")
+        eventually(lambda: all(r["product_id"] != str(product) for r in request(owner, results)["rows"]), "incremental delete")
+        print("Verified pause, resume and durable restart.")
+        return
+    committed = request(owner, results)["end_lsn"]
+    eventually(
+        lambda: (request(owner, detail)["operational"] or {}).get("end_lsn") == committed,
+        "worker restart fixture observes committed progress",
+    )
     # Persisted desired state resumes through a real worker-container restart.
     worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
     subprocess.check_call(["docker", "stop", worker], stdout=subprocess.DEVNULL)
     eventually(lambda: request(owner, detail)["state"] == "recovering", "lost worker heartbeat")
     stale = request(owner, detail)
     assert stale["observation_age_seconds"] >= 10, stale
-    assert stale["operational"]["end_lsn"], "Last durable progress must remain available when observations are stale"
+    assert stale["operational"]["end_lsn"] == committed, stale
+    early = request(owner,own,status=202,body={**query,"name":"Paused before bootstrap"})
+    request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"pause","generation":early["generation"]})
     subprocess.check_call(["docker", "start", worker], stdout=subprocess.DEVNULL)
     eventually(running, "worker restart")
     source_sql(f"UPDATE public.orders SET amount=250 WHERE id={product}")
     eventually(lambda: total(250), "CDC after worker restart")
     source_sql(f"DELETE FROM public.orders WHERE id={product}")
     eventually(lambda: all(r["product_id"] != str(product) for r in request(owner, results)["rows"]), "incremental delete")
-    early = request(owner,own,status=202,body={**query,"name":"Paused before bootstrap"})
-    request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"pause","generation":early["generation"]})
     eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "paused", "pause during provisioning")
     request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"restart","generation":early["generation"]})
     eventually(lambda: request(owner,f"{own}/{early['id']}")["state"] == "running", "restart paused provisioning")
+    print("Verified stale observations, CDC after worker restart and early pause.")
+
+
+def check_cached_results(owner, path):
+    connection = connect_query_source(owner, path)
+    listing = path + "/queries"
+    saved = request(owner, listing, status=202, body=query_definition(connection))
+    detail = f"{listing}/{saved['id']}"
+    eventually(lambda: request(owner, detail)["state"] == "running", "cache fixture starts")
+    eventually(lambda: request(owner, detail + "/output")["status"] == "fresh", "cache fixture count")
+    check_output_cache(owner, detail, listing, saved["id"])
+
+
+def check_query_operations(owner, outsider, path, other, owner_headers):
+    connection = connect_query_source(owner, path)
+    own = path + "/queries"
+    foreign = other.removesuffix("/connections") + "/queries"
+    query = query_definition(connection)
     check_query_rebuild_delete(owner, outsider, own, foreign, query, owner_headers)
+
+
+def check_provisioning_recovery(owner, path):
     # Source access can pass compilation but lack destination-schema privileges.
     readonly = request(owner, path + "/connections", status=201, body={
-        "name": "Read-only source", "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_readonly:local_readonly@"),
+        "name": "Read-only source", "dsn": QUERY_SOURCE.replace("pgderive_fixture:local_fixture@", "pgderive_readonly:local_readonly@"),
     })
-    failed = request(owner, own, status=202, body={**query, "connection_id": readonly["id"], "name": "Cannot provision"})
+    own = path + "/queries"
+    failed = request(owner, own, status=202, body={**query_definition(readonly), "name": "Cannot provision"})
     eventually(lambda: request(owner, f"{own}/{failed['id']}")["state"] == "failed", "provisioning failure")
     unavailable = request(owner, f"{own}/{failed['id']}/results")
     assert not unavailable["ready"], unavailable
@@ -529,13 +613,13 @@ def check_queries(owner, outsider, path, other, owner_headers):
     eventually(lambda: request(owner, f"{own}/{failed['id']}")["state"] == "running", "retry after correcting source permission")
     assert request(owner, f"{own}/{failed['id']}/results")["ready"]
     health = request(owner, path + "/connections", status=201, body={
-        "name": "Health monitor", "dsn": fixture.replace("pgderive_fixture:local_fixture@", "pgderive_health:local_health@"),
+        "name": "Health monitor", "dsn": QUERY_SOURCE.replace("pgderive_fixture:local_fixture@", "pgderive_health:local_health@"),
     })
     source_sql("ALTER ROLE pgderive_health NOLOGIN")
     eventually(lambda: request(owner, f"{path}/connections/{health['id']}")["status"] == "unreachable", "connection health failure")
     source_sql("ALTER ROLE pgderive_health LOGIN")
     eventually(lambda: request(owner, f"{path}/connections/{health['id']}")["status"] == "ready", "connection health recovery")
-    print("Verified automatic connection onboarding/status, query provisioning, live results, source changes, restart, failures, and org isolation.")
+    print("Verified provisioning failure recovery and connection health.")
 
 
 def check_query_rebuild_delete(owner, outsider, own, foreign, original, owner_headers):
@@ -711,16 +795,18 @@ def check_slots(owner, outsider, path, other, connection, query, saved, observed
     assert all(row["name"] != slot["name"] for row in foreign_slots["slots"]), foreign_slots
 
 
-def main():
+def check_routes(suffix):
     base = f"http://localhost:{os.environ.get('PGDERIVE_HTTP_PORT', '8080')}"
     with urllib.request.urlopen(base + "/nope") as response:
         assert response.status == 200 and b'<div id="root"' in response.read(), "Unknown UI routes must reach the SPA"
     request(browser(), "/api/unknown", status=404)
     request(browser(), "/assets/missing.js", status=404)
-    check_auth_recovery(uuid.uuid4().hex)
+    check_auth_recovery(suffix)
+
+
+def check_workspace(lane, suffix):
     owner = browser()
     outsider = browser()
-    suffix = uuid.uuid4().hex
     owner_id = register(owner, f"owner-{suffix}")
     outsider_id = register(outsider, f"outsider-{suffix}")
     org = request(
@@ -737,13 +823,34 @@ def main():
     if result != expected:
         raise RuntimeError(f"Envoy returned unexpected identity: {result!r}")
 
-    check_organizations(owner, outsider, org, suffix)
-    check_api_keys(owner, outsider, org, suffix)
-    check_connections(owner, outsider, path, suffix, owner_headers)
+    if lane == "access":
+        check_organizations(owner, outsider, org, suffix)
+        check_api_keys(owner, outsider, org, suffix)
+        connection = connect_query_source(owner, path)
+        check_query_errors(owner, path, connection["id"])
+    elif lane == "tls":
+        check_tls(owner, path + "/connections", path)
+    elif lane == "counts":
+        check_cached_results(owner, path)
+    elif lane == "lifecycle":
+        check_query_restart(owner, outsider, path, other_connections(outsider, suffix), owner_headers, lifecycle=True)
+    elif lane == "connections":
+        check_connections(owner, outsider, path, other_connections(outsider, suffix), owner_headers)
+        check_provisioning_recovery(owner, path)
+    else:
+        other = other_connections(outsider, suffix)
+        cases = {"queries": check_queries, "worker-restart": check_query_restart,
+                 "operations": check_query_operations, "rotation": check_credential_rotation}
+        cases[lane](owner, outsider, path, other, owner_headers)
     request(owner, "/api/auth/sign-out", body={})
     request(owner, path, status=401)
-    print("Verified authentication, PostgreSQL connection testing, and organization isolation.")
+    print(f"Verified authentication and organization isolation for {lane}.")
 
 
 if __name__ == "__main__":
-    main()
+    lane, = sys.argv[1:]
+    suffix = uuid.uuid4().hex
+    if lane == "recovery":
+        check_routes(suffix)
+    else:
+        check_workspace(lane, suffix)

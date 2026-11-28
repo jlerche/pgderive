@@ -87,12 +87,16 @@ class LatencyTests(unittest.TestCase):
 
     def test_http_forwarding_preserves_s3_body_headers_ranges_and_failure(self):
         observed = []
+        upstream_connections = []
         class Upstream(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
             def log_message(self, *_):
                 pass
             def handle_request(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 observed.append((self.command, self.path, dict(self.headers), body))
+                upstream_connections.append(self.client_address)
                 self.send_response(206 if self.command == "GET" else 200)
                 self.send_header("Content-Length", "3")
                 self.send_header("ETag", '"immutable"')
@@ -105,23 +109,29 @@ class LatencyTests(unittest.TestCase):
         threads = [threading.Thread(target=server.serve_forever) for server in (upstream, proxy)]
         for thread in threads:
             thread.start()
+        connection = http.client.HTTPConnection("127.0.0.1", proxy.server_port, timeout=5)
         try:
+            connection.connect()
+            socket = connection.sock
             for method, body, headers in [("PUT", b"payload", {"If-None-Match": "*"}),
                                           ("GET", None, {"Range": "bytes=2-4"}),
                                           ("HEAD", None, {}), ("GET", None, {})]:
-                connection = http.client.HTTPConnection("127.0.0.1", proxy.server_port)
                 connection.request(method, "/bucket/object?part=1", body, headers)
                 response = connection.getresponse()
                 self.assertEqual(response.status, 503 if len(observed) == 3 and method == "GET" else 206 if method == "GET" else 200)
-                response.read()
-                connection.close()
+                payload = response.read()
+                if response.status != 503:
+                    self.assertEqual(payload, b"" if method == "HEAD" else b"abc")
+                    self.assertIs(connection.sock, socket)
             self.assertEqual(observed[0][3], b"payload")
             self.assertEqual(observed[0][2]["If-None-Match"], "*")
             self.assertEqual(observed[1][2]["Range"], "bytes=2-4")
             self.assertEqual(observed[1][1], "/bucket/object?part=1")
             self.assertEqual(observed[0][2]["Host"], f"127.0.0.1:{proxy.server_port}")
             self.assertEqual(len(observed), 3)
+            self.assertEqual(len(set(upstream_connections)), 1)
         finally:
+            connection.close()
             for server in (proxy, upstream):
                 server.shutdown()
                 server.server_close()

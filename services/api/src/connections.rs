@@ -181,7 +181,7 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(connection(&row))))
 }
 
-pub async fn monitor(database: std::sync::Arc<Client>) {
+pub async fn monitor(database: std::sync::Arc<Client>, interval: Duration) {
     loop {
         if let Ok(rows) = database
             .query("SELECT id,credential,revision,organization_id AS credential_org,id AS credential_id FROM connections ORDER BY id", &[])
@@ -211,7 +211,7 @@ pub async fn monitor(database: std::sync::Arc<Client>) {
                 }
             }
         }
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(interval).await;
     }
 }
 

@@ -12,6 +12,7 @@ from functions_compiler_harness import substring
 from native_mv_oracle import binary_difference, expected
 from sql_compiler_harness import SqlFixture
 from worker_harness import History, harness_arguments, blocked_recovery
+from worker_case_shard import select_cases
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MATRIX = ROOT / 'docs/postgres-support-matrix.json'
@@ -205,16 +206,30 @@ class SupportFixture(SqlFixture):
 
 
 def verify_types(fixture):
+    checks = []
     for case in fixture.cases:
-        actual = int(fixture.sql(f"SELECT pg_typeof({case['expression']})::oid FROM {fixture.name}.auction a LIMIT 1"))
-        assert actual == case['result_oid'], (case, actual)
-        for argument, oid in zip(case['arguments'], case['input_oids']):
+        checks.append((case['expression'], case['result_oid'], case))
+        for argument, oid in zip(case['arguments'], case['input_oids'], strict=True):
             if 'column' in argument:
-                actual = int(fixture.sql(f"SELECT pg_typeof(a.{argument['column']})::oid FROM {fixture.name}.auction a LIMIT 1"))
-                assert actual == oid, (case, argument, actual)
+                checks.append((f"a.{argument['column']}", oid, (case, argument)))
+    projections = ','.join(f'pg_typeof({expression})::oid' for expression, _, _ in checks)
+    observed = json.loads(fixture.sql(
+        f'SELECT to_json(ARRAY[{projections}]) FROM {fixture.name}.auction a LIMIT 1'
+    ))
+    for actual, (_, wanted, witness) in zip(observed, checks, strict=True):
+        assert int(actual) == wanted, (witness, actual)
 
 
-def verify_rejections(fixture, output, command, matrix):
+def verify_no_activation(fixture):
+    actual = fixture.sql(f"""SELECT
+        to_regclass('{fixture.name}.pgderive_worker_registration') IS NULL,
+        to_regclass('{fixture.name}.groups') IS NULL,
+        NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name='{fixture.name}')
+    """).strip()
+    assert actual == 't|t|t', ('registration, result and slot must all be absent', actual)
+
+
+def verify_sql_rejections(fixture, output, command, matrix):
     admitted = json.loads(fixture.sql(f"SELECT json_agg(DISTINCT a.atttypid::integer) FROM pg_publication_rel pr JOIN pg_publication p ON p.oid=pr.prpubid JOIN pg_attribute a ON a.attrelid=pr.prrelid AND a.attnum>0 AND NOT a.attisdropped WHERE p.pubname='{fixture.name}'"))
     assert set(admitted) == set(matrix['source_type_oids']), admitted
     for case in matrix['rejections']:
@@ -223,18 +238,17 @@ def verify_rejections(fixture, output, command, matrix):
         fixture.rejected(command, case['id'], query)
         diagnostic = (output / case['id'] / 'stderr.log').read_text()
         assert case['error_contains'] in diagnostic, (case['id'], diagnostic)
-        assert fixture.sql(f"SELECT to_regclass('{fixture.name}.pgderive_worker_registration') IS NULL").strip() == 't'
-        assert fixture.sql(f"SELECT to_regclass('{fixture.name}.groups') IS NULL").strip() == 't'
-        assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name='{fixture.name}'").strip() == '0'
+        verify_no_activation(fixture)
+
+
+def verify_source_rejections(fixture, output, command, matrix):
     for case in matrix['source_rejections']:
         assert int(fixture.sql(f"SELECT pg_typeof(NULL::{case['sql_type']})::oid")) == case['oid']
         fixture.sql(f"ALTER TABLE {fixture.name}.auction ADD COLUMN unsupported {case['sql_type']}")
         fixture.rejected(command, 'source-' + str(case['oid']), fixture.query)
         diagnostic = (output / ('source-' + str(case['oid'])) / 'stderr.log').read_text()
         assert case['error_contains'] in diagnostic, diagnostic
-        assert fixture.sql(f"SELECT to_regclass('{fixture.name}.pgderive_worker_registration') IS NULL").strip() == 't'
-        assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name='{fixture.name}'").strip() == '0'
-        assert fixture.sql(f"SELECT to_regclass('{fixture.name}.groups') IS NULL").strip() == 't'
+        verify_no_activation(fixture)
         fixture.sql(f'ALTER TABLE {fixture.name}.auction DROP COLUMN unsupported')
 
 
@@ -272,29 +286,41 @@ def verify_recovery(fixture, output, command, scenario):
 
 def qualify(output, command):
     matrix = load_matrix()
-    signatures = output / 'signatures'
-    coercions = output / 'coercions'
-    signatures.mkdir()
-    coercions.mkdir()
-    fixture = SupportFixture(signatures, matrix['scalar_functions'])
-    with fixture.managed():
-        verify_types(fixture)
-        verify_rejections(fixture, signatures, command, matrix)
-        transactions = verify_history(fixture, command)
-        verify_recovery(fixture, signatures, command, ('overflow', -32768, 'out of range', 'overflow'))
-    fixture = SupportFixture(coercions, matrix['coercion_cases'])
-    with fixture.managed():
-        verify_types(fixture)
-        transactions += verify_history(fixture, command)
-        verify_recovery(fixture, coercions, command, ('division-by-zero', 0, 'division by zero', 'division by zero'))
-    (output / 'result.json').write_text(json.dumps({
-        'strict_signatures': len(matrix['scalar_functions']),
-        'coercion_cases': len(matrix['coercion_cases']), 'rejected_cases': len(matrix['rejections']),
-        'unsupported_source_types': len(matrix['source_rejections']),
-        'native_oracle': 'refreshed original SQL, weighted bag, send bytes and column metadata',
-        'independent_oracle': 'Python Unicode, integer widths, Decimal rounding and exact quotients',
-        'transactions': transactions, 'histories': 2, 'restart': 'same slot and durable state',
-        'duplicates_nulls_retractions': 'exact'}) + '\n')
+    report = {'strict_signatures': 0, 'coercion_cases': 0, 'rejected_cases': 0,
+              'unsupported_source_types': 0, 'transactions': 0, 'histories': 0}
+    selected = select_cases(('signatures', 'coercions', 'sql-rejections', 'source-rejections'))
+    for part in selected:
+        directory = output / part
+        directory.mkdir()
+        cases = matrix['coercion_cases' if part == 'coercions' else 'scalar_functions']
+        fixture = SupportFixture(directory, cases)
+        with fixture.managed():
+            if part == 'sql-rejections':
+                verify_sql_rejections(fixture, directory, command, matrix)
+                report['rejected_cases'] = len(matrix['rejections'])
+            elif part == 'source-rejections':
+                verify_source_rejections(fixture, directory, command, matrix)
+                report['unsupported_source_types'] = len(matrix['source_rejections'])
+            else:
+                verify_types(fixture)
+                report['transactions'] += verify_history(fixture, command)
+                report['histories'] += 1
+                if part == 'signatures':
+                    report['strict_signatures'] = len(cases)
+                    verify_recovery(fixture, directory, command, ('overflow', -32768, 'out of range', 'overflow'))
+                else:
+                    report['coercion_cases'] = len(cases)
+                    verify_recovery(fixture, directory, command, ('division-by-zero', 0, 'division by zero', 'division by zero'))
+            if part.endswith('-rejections'):
+                accepted = fixture.start(command, 'accepted-after-rejections')
+                accepted.event('ready')
+                fixture.verify()
+                accepted.finish(graceful=True)
+    report.update(native_oracle='refreshed original SQL, weighted bag, send bytes and column metadata',
+                  independent_oracle='Python Unicode, integer widths, Decimal rounding and exact quotients',
+                  restart='same slot and durable state', duplicates_nulls_retractions='exact')
+    report_directory = output / selected[0] if len(selected) == 1 else output
+    (report_directory / 'result.json').write_text(json.dumps(report) + '\n')
 
 
 if __name__ == '__main__':

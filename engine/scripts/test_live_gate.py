@@ -13,6 +13,24 @@ from verify_worker_core import LIVE_COUNTS
 from worker_case_shard import select_cases
 
 
+class FixturePool:
+    def __init__(self, name, count):
+        self.name = name
+
+    def lane(self, index, output):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(output=output, container=self.name, name=f'{self.name}:{index}',
+                               port=str(index), system_identifier=index + 1,
+                               ready=lambda: None, preserve=lambda: None)
+
+    def cleanup(self):
+        pass
+
+    def preserve_logs(self, output):
+        pass
+
+
 class LiveGateTests(unittest.TestCase):
     def test_inventory_keeps_every_live_boundary_and_builds_explicit_commands(self):
         names=[name for name, _ in live_gate.SUITES]
@@ -84,10 +102,10 @@ class LiveGateTests(unittest.TestCase):
 
     def test_parallelism_uses_distinct_servers_and_is_sequential_within_each(self):
         finished=[]; ports={}; lock=threading.Lock(); barrier=threading.Barrier(4)
-        class Server:
-            def __init__(self,output,label,**options):
-                self.output=output;self.name=options['name'];self.port=output.name.removeprefix('lane-')
-            def finish(self,success):finished.append((self.port,success))
+        shard_counts = {name: count for name, _, count in live_gate.tasks(True)}
+        class Pool(FixturePool):
+            def cleanup(self):
+                finished.append(self.name)
         class Commands:
             def __init__(self, timeout):
                 pass
@@ -100,7 +118,7 @@ class LiveGateTests(unittest.TestCase):
                 name, _, shard = str(log.parent.relative_to(root)).partition('/')
                 self.assert_environment(environment, name)
                 if shard:
-                    count = dict(live_gate.SUITES)[name]
+                    count = shard_counts[name]
                     assert environment['PGDERIVE_TEST_CASE_SHARD'] == f'{int(shard.split("-")[1])-1}/{count}'
                 else:
                     assert 'PGDERIVE_TEST_CASE_SHARD' not in environment
@@ -110,7 +128,7 @@ class LiveGateTests(unittest.TestCase):
                 else:assert environment['PGDERIVE__WORKER__RETRY_DELAY_MS']=='1'
                 assert 'PGDERIVE__POSTGRES__DATABASE' not in environment
             def cancel(self, *, kill_active):raise AssertionError('unexpected cancellation')
-        with tempfile.TemporaryDirectory() as directory, patch.object(live_gate,'prepare'), patch.object(live_gate,'Server',Server), patch.object(live_gate,'Commands',Commands), patch.object(live_gate,'verify_worker'), patch.dict(os.environ,{'PGDERIVE_GATE_REPLICATION':'1','PGDERIVE__POSTGRES__DATABASE':'foreign', 'PGDERIVE_GATE_LANES':'4'}):
+        with tempfile.TemporaryDirectory() as directory, patch.object(live_gate,'prepare'), patch.object(live_gate,'PostgresPool',Pool), patch.object(live_gate,'Commands',Commands), patch.object(live_gate,'verify_worker'), patch.dict(os.environ,{'PGDERIVE_GATE_REPLICATION':'1','PGDERIVE__POSTGRES__DATABASE':'foreign', 'PGDERIVE_GATE_LANES':'4'}):
             root=pathlib.Path(directory)
             live_gate.run(root,{'worker':'/worker','admin':'/admin'})
             evidence=json.loads((root/'lanes.json').read_text())
@@ -121,26 +139,29 @@ class LiveGateTests(unittest.TestCase):
         self.assertEqual(len(completed), len(expected))
         self.assertEqual(set(completed), expected)
         self.assertEqual(set(evidence['elapsed_seconds']), expected)
-        self.assertTrue(all(success for _,success in finished))
+        self.assertEqual(len(finished), 1)
         self.assertTrue(evidence['passed'])
 
     def test_failed_lane_cancels_workers_and_preserves_servers(self):
-        finished=[]; cancelled=[]; archived=[]
-        class Server:
-            def __init__(self,output,label,**options):self.output=output;self.name=options['name'];self.port=output.name.removeprefix('lane-')
-            def finish(self,success):finished.append(success)
+        cancelled=[]; archived=[]
+        class Pool(FixturePool):
+            def lane(self, index, output):
+                lane = super().lane(index, output)
+                lane.preserve = lambda: archived.append(lane.name)
+                return lane
+
+            def cleanup(self):
+                raise AssertionError('failed pool removed')
         class Commands:
             def __init__(self, timeout):
                 pass
             def run(self,*args):raise RuntimeError('fault witness')
             def cancel(self, *, kill_active):cancelled.append(kill_active)
-        with tempfile.TemporaryDirectory() as directory, patch.object(live_gate,'prepare'), patch.object(live_gate,'Server',Server), patch.object(live_gate,'Commands',Commands), patch.object(live_gate,'archive',side_effect=lambda server:archived.append(server.name)):
+        with tempfile.TemporaryDirectory() as directory, patch.object(live_gate,'prepare'), patch.object(live_gate,'PostgresPool',Pool), patch.object(live_gate,'Commands',Commands), patch.dict(os.environ, {'PGDERIVE_GATE_LANES': '4'}):
             with self.assertRaisesRegex(RuntimeError,'fault witness'):
                 live_gate.run(pathlib.Path(directory),{'worker':'/worker','admin':'/admin'})
         self.assertEqual(cancelled, [True])
-        self.assertTrue(finished)
-        self.assertTrue(all(not success for success in finished))
-        self.assertEqual(len(archived),len(finished))
+        self.assertEqual(len(set(archived)), 4)
 
     def test_full_failure_lets_active_harness_finish_before_archiving(self):
         import sys
@@ -183,15 +204,6 @@ class LiveGateTests(unittest.TestCase):
         packaged = threading.Event()
         verified = []
 
-        class Server:
-            def __init__(self, output, label, **options):
-                self.output = output
-                self.name = options['name']
-                self.port = output.name.removeprefix('lane-')
-
-            def finish(self, success):
-                assert success
-
         class Commands:
             def __init__(self, timeout):
                 pass
@@ -210,7 +222,7 @@ class LiveGateTests(unittest.TestCase):
                 raise AssertionError('unexpected cancellation')
 
         with tempfile.TemporaryDirectory() as directory, \
-                patch.object(live_gate, 'prepare'), patch.object(live_gate, 'Server', Server), \
+                patch.object(live_gate, 'prepare'), patch.object(live_gate, 'PostgresPool', FixturePool), \
                 patch.object(live_gate, 'Commands', Commands), \
                 patch.object(full_live_gate, 'verify', side_effect=lambda *args: verified.append(args)), \
                 patch.dict(os.environ, {'PGDERIVE_GATE_REPLICATION': '1', 'PGDERIVE_GATE_LANES': '2'}):

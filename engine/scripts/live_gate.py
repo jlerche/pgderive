@@ -6,8 +6,6 @@ an instance. Failure retains every owned server and prevents new work.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-import gzip
-import tarfile
 import uuid
 import os
 import pathlib
@@ -18,9 +16,9 @@ import sys
 import threading
 import time
 import full_live_gate
-from harness_control import Server
+from gate_postgres import PostgresPool
 from run_with_s3_proxy import prepare
-from verify_worker_core import main as verify_worker
+from verify_worker_core import LIVE_COUNTS, main as verify_worker
 
 # Start slow suites early. Each shard still runs complete histories and
 # each lane owns one isolated PostgreSQL instance.
@@ -45,6 +43,10 @@ def tasks(with_replication, full=False, replication_only=False):
             scheduled.extend(('error-order', index, count) for index in range(count))
         return scheduled
     suites = SUITES
+    if not full:
+        split = {'crashes', 'transactions', 'postgres-support'}
+        suites = [(name, LIVE_COUNTS[name] if name in split else shards)
+                  for name, shards in suites]
     if full:
         shards_by_name = dict(SUITES)
         names = full_live_gate.suites()
@@ -64,6 +66,20 @@ def tasks(with_replication, full=False, replication_only=False):
     pending = [(name, index, shards) for name, shards in suites
                if with_replication or name not in (*full_live_gate.REPLICATION, 'error-order')
                for index in range(shards)]
+    if not full:
+        # Start long histories before short shards to limit the tail of the pool.
+        long_histories = {
+            'tenant-storage', 'string-agg', 'replication-stream', 'replication-paged',
+            'query-rebuild', 'projection-compiler', 'memtable', 'query-lifecycle',
+        }
+        def priority(task):
+            name, shard, shards = task
+            if name in long_histories or name == 'crashes' and shard == shards - 1:
+                return 0
+            if name in {'residual-subqueries', 'postgres-support'}:
+                return 1
+            return 2
+        pending.sort(key=priority)
     if full:
         # Interleave the long histories with replication and the error corpus
         # so no single suite occupies the entire pool while peers are pending.
@@ -76,8 +92,8 @@ def tasks(with_replication, full=False, replication_only=False):
     return pending
 
 
-def workers(task_count):
-    default = min(8, os.cpu_count() or 1)
+def workers(task_count, full=False):
+    default = min(8 if full else 40, os.cpu_count() or 1)
     configured = int(os.environ.get('PGDERIVE_GATE_LANES', default))
     if configured < 1:
         raise ValueError('PGDERIVE_GATE_LANES must be positive')
@@ -136,11 +152,11 @@ class Commands:
                 with self.lock:self.active.discard(process)
 
 
-def provision(index, output, servers):
+def provision(index, output, servers, postgres):
     evidence=output/f'lane-{index}'; evidence.mkdir()
-    server=Server(evidence,'postgres',name=f'pgderive-gate-{os.getpid()}-{index}-{uuid.uuid4().hex[:8]}',
-                  flags=['max_replication_slots=96','max_wal_senders=96','max_connections=300'])
+    server=postgres.lane(index,evidence)
     servers.put(server)
+    server.ready()
     return server
 
 
@@ -150,10 +166,11 @@ def lane(index, pending, output, binaries, commands, server, completed, timings,
            if not key.startswith('PGDERIVE__') and key != 'PGDERIVE_TEST_CASE_SHARD'},
         # Each lane can start several Rust processes. Keep their async pools
         # small so runnable threads scale with the lane count, not CPU count squared.
-        'TOKIO_WORKER_THREADS': os.environ.get('TOKIO_WORKER_THREADS') or '2',
+        'TOKIO_WORKER_THREADS': os.environ.get('TOKIO_WORKER_THREADS') or ('2' if full else '1'),
         'PGDERIVE_TEST_POSTGRES_PORT': str(server.port),
         'PGPASSWORD': 'postgres', 'PGDERIVE__POSTGRES__PASSWORD': 'postgres',
         'PGDERIVE_S3_LATENCY_SCALE': '0',
+        'PGDERIVE_GATE_STORAGE_READY': '1',
         'PGDERIVE_CHECK_PROFILE': 'full' if full else 'core',
     }
     if not full:
@@ -208,19 +225,25 @@ def run(output, binaries, full=False, replication_only=False):
     commands = Commands(timeout=None if full else 1800)
     servers = queue.Queue()
     success = False
+    started = time.monotonic()
+    phases = {}
     with_replication = os.environ.get('PGDERIVE_GATE_REPLICATION') == '1'
     scheduled = tasks(with_replication, full, replication_only)
     pending = queue.Queue()
     for task in scheduled:
         pending.put(task)
-    lane_count = workers(len(scheduled))
+    lane_count = workers(len(scheduled), full)
     print(f'Live gate: {len(scheduled)} tasks across {lane_count} PostgreSQL lanes', flush=True)
     completed = [[] for _ in range(lane_count)]
     timings = [{} for _ in range(lane_count)]
     package_required = full and not replication_only
+    postgres = None
     try:
         # Initialize the shared object service/bucket once, before any lane.
         prepare()
+        pool_name = f'pgderive-gate-{os.getpid()}-{uuid.uuid4().hex[:8]}'
+        print(f'PostgreSQL fixture container: {pool_name}', flush=True)
+        postgres = PostgresPool(pool_name, lane_count)
         with ThreadPoolExecutor(max_workers=lane_count + int(package_required)) as pool:
             try:
                 package = None
@@ -228,16 +251,31 @@ def run(output, binaries, full=False, replication_only=False):
                     package = pool.submit(commands.run,
                                           ['bash', 'scripts/package_release.sh', str(output / 'package')],
                                           os.environ.copy(), output / 'package.log')
-                prepared=[pool.submit(provision,index,output,servers) for index in range(lane_count)]
-                owned=[job.result() for job in prepared]
-                if len({server.port for server in owned})!=lane_count or len({server.name for server in owned})!=lane_count:
-                    raise RuntimeError('Live lanes do not have distinct PostgreSQL servers')
-                jobs = [pool.submit(lane, index, pending, output, binaries, commands, server,
-                                    completed[index], timings[index], package, full) for index, server in enumerate(owned)]
+                prepared = {pool.submit(provision, index, output, servers, postgres): index
+                            for index in range(lane_count)}
+                owned = {}
+                ports, identities = set(), set()
+                jobs = []
+                executing = None
+                for completed_server in as_completed(prepared):
+                    index = prepared[completed_server]
+                    server = completed_server.result()
+                    if server.port in ports or server.system_identifier in identities:
+                        raise RuntimeError('Live lanes do not have distinct PostgreSQL servers')
+                    owned[index] = server
+                    ports.add(server.port)
+                    identities.add(server.system_identifier)
+                    if executing is None:
+                        executing = time.monotonic()
+                    jobs.append(pool.submit(lane, index, pending, output, binaries, commands, server,
+                                            completed[index], timings[index], package, full))
+                phases['provision'] = time.monotonic() - started
                 if package is not None:
                     jobs.append(package)
                 for job in as_completed(jobs):
                     job.result()
+                phases['execute'] = time.monotonic() - executing
+                verifying = time.monotonic()
                 if replication_only:
                     if full:
                         full_live_gate.verify_error_order(output)
@@ -245,6 +283,7 @@ def run(output, binaries, full=False, replication_only=False):
                     full_live_gate.verify(output, binaries, str(owned[0].port), with_replication)
                 else:
                     verify_worker(output,[binaries['worker'],binaries['admin']])
+                phases['verify'] = time.monotonic() - verifying
                 success=True
             except BaseException:
                 # Full harnesses may own additional fixtures. Let active jobs
@@ -252,41 +291,38 @@ def run(output, binaries, full=False, replication_only=False):
                 commands.cancel(kill_active=not full)
                 raise
     finally:
-        records=[]
+        cleaning = time.monotonic()
+        owned = []
         while not servers.empty():
-            server=servers.get()
-            records.append({'lane': server.output.name, 'container': server.name, 'port': server.port})
-            if not success:
-                try:archive(server)
-                except Exception as error:print(f'Archive failed; server retained: {server.name}: {error}',file=sys.stderr)
-            server.finish(success)
+            owned.append(servers.get())
+        records = [{'lane': server.output.name, 'container': server.container,
+                    'cluster': server.name, 'port': server.port}
+                   for server in owned]
+        cleanup_error = None
+        if success:
+            try:
+                postgres.cleanup()
+            except Exception as error:
+                cleanup_error = error
+        else:
+            for server in owned:
+                try:
+                    server.preserve()
+                except Exception as error:
+                    print(f'Archive failed; server retained: {server.name}: {error}', file=sys.stderr)
+            if postgres is not None:
+                postgres.preserve_logs(output)
+                print(f'Preserved failed owned tmpfs PostgreSQL: {postgres.name}', file=sys.stderr)
         records.sort(key=lambda record: int(record['lane'].split('-')[1]))
-        evidence = {'passed': success, 'servers': records, 'groups': completed,
+        phases['cleanup'] = time.monotonic() - cleaning
+        phases['total'] = time.monotonic() - started
+        evidence = {'passed': success and cleanup_error is None, 'servers': records, 'groups': completed,
+                    'phase_seconds': phases,
                     'elapsed_seconds': {task: seconds for lane_timings in timings
                                         for task, seconds in lane_timings.items()}}
         (output / 'lanes.json').write_text(json.dumps(evidence, indent=2) + '\n')
-
-
-def archive(server):
-    """Preserve the owned PG cluster even on an ephemeral CI runner."""
-    loop='for task in /proc/[0-9]*; do IFS= read -r name < "$task/comm" || continue; if [ "$name" = postgres ]; then kill -SIGNAL "${task##*/}"; fi; done'
-    path=server.output/'postgres-evidence.tar.gz'
-    try:
-        # Stop the postmaster first, then any already-forking backends.
-        for _ in range(2):
-            subprocess.run(['docker','exec',server.name,'sh','-c',loop.replace('SIGNAL','STOP')],check=True)
-        with gzip.open(path,'wb',compresslevel=1) as target:
-            source=subprocess.Popen(['docker','exec',server.name,'tar','-C','/var/lib/postgresql','-cf','-','data'],stdout=subprocess.PIPE)
-            try:
-                while chunk:=source.stdout.read(1024*1024):target.write(chunk)
-            finally:
-                source.stdout.close()
-                if source.wait(timeout=30):raise RuntimeError('PG evidence archive failed')
-    finally:
-        subprocess.run(['docker','exec',server.name,'sh','-c',loop.replace('SIGNAL','CONT')],check=True)
-    with tarfile.open(path,'r:gz') as saved:
-        names=saved.getnames()
-    assert 'data/global/pg_control' in names and any(n.startswith('data/pg_wal/') and len(n.rsplit('/',1)[-1])==24 for n in names)
+        if cleanup_error is not None:
+            raise cleanup_error
 
 
 def interrupted(_signal,_frame):

@@ -18,6 +18,8 @@ if [[ -z ${PGDERIVE_GATE_BUILD:-} ]]; then
 fi
 if [[ ${PGDERIVE_COVERAGE:-0} == 1 ]]; then
     source "$(dirname "$PGDERIVE_GATE_BUILD")/coverage.env"
+    # LLVM pools and locks profiles by binary signature across short-lived workers.
+    export LLVM_PROFILE_FILE="${CARGO_LLVM_COV_TARGET_DIR}/engine-live-%32m.profraw"
 fi
 export PGDERIVE_GATE_REPLICATION=${PGDERIVE_GATE_REPLICATION:-1}
 mkdir -p artifacts/worker

@@ -1,4 +1,5 @@
 //! Pgderive control plane HTTP API.
+mod cadence;
 mod connection_diagnostics;
 mod connection_edit;
 mod connection_slots;
@@ -70,6 +71,17 @@ async fn organization_context(
     }))
 }
 
+fn start_monitors(
+    database: Arc<pgderive::SqlConnection>,
+    dsn: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let monitor_interval_ms = cadence::milliseconds("PGDERIVE_MONITOR_INTERVAL_MS", 30_000)?;
+    let monitor_interval = std::time::Duration::from_millis(u64::from(monitor_interval_ms));
+    tokio::spawn(connections::monitor(database, monitor_interval));
+    tokio::spawn(output_counts::monitor(dsn, monitor_interval_ms));
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1);
@@ -97,8 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let origin = std::env::var("PGDERIVE_ORIGIN")?;
     let database = Arc::new(connections::initialize(&dsn).await?);
     database.batch_execute(queries::SCHEMA).await?;
-    tokio::spawn(connections::monitor(database.clone()));
-    tokio::spawn(output_counts::monitor(dsn.clone()));
+    start_monitors(database.clone(), dsn.clone())?;
     let app = Router::new()
         .route(
             "/api/v1/organizations/{organization_id}",

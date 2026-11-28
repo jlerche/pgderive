@@ -8,6 +8,7 @@ import argparse
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from harness_control import commit_proxy
+from worker_case_shard import select_cases
 import json
 import uuid
 import os
@@ -150,6 +151,7 @@ class Fixture:
         assert 1 <= int(self.port) <= 65535, 'invalid test PostgreSQL port'
         self.pg = ['psql', '-h', '127.0.0.1', '-p', self.port, '-U', 'postgres',
                    '-d', self.database, '-v', 'ON_ERROR_STOP=1', '-Atc']
+        self.sql_session = None
         self.workers = []
         self.rows = rows
         self.auctions = auctions
@@ -163,7 +165,18 @@ class Fixture:
           CREATE PUBLICATION {self.name} FOR TABLE {self.name}.auction,{self.name}.bid''')
 
     def sql(self, text):
-        return subprocess.check_output(self.pg + [text], env=self.environment, text=True)
+        from fixture_sql import Session
+
+        arguments = tuple(self.pg)
+        if self.sql_session is None or self.sql_session.argv != arguments:
+            self.close_sql_session()
+            self.sql_session = Session(arguments, self.environment['PGPASSWORD'])
+        return self.sql_session.query(text)
+
+    def close_sql_session(self):
+        if self.sql_session is not None:
+            self.sql_session.close()
+            self.sql_session = None
 
     def config(self, maximum=0, *, query=None, execution=True):
         credentials = self.output / 's3.json'
@@ -311,6 +324,8 @@ max_transactions={maximum}
         except BaseException:
             self.preserve()
             raise
+        finally:
+            self.close_sql_session()
 
     def cleanup_storage(self):
         # The control database is independent of the source fixture database.
@@ -324,8 +339,10 @@ max_transactions={maximum}
         for slot in slots:
             self.sql(f"SELECT pg_drop_replication_slot('{slot}')")
         self.sql(f'DROP PUBLICATION {self.name}; DROP SCHEMA {self.name} CASCADE')
+        self.close_sql_session()
 
     def preserve(self):
+        self.close_sql_session()
         for worker in self.workers:
             worker.abort()
         subprocess.run(['pg_dump', '-h', '127.0.0.1', '-p', self.port, '-U', 'postgres',
@@ -418,12 +435,14 @@ if __name__ == '__main__':
         command = command[1:]
     if not command:
         parser.error('provide the worker command after --')
-    qualify(arguments.output, command, arguments.ticks, kill=arguments.kill, burst=arguments.burst, rows=arguments.rows, auctions=arguments.auctions)
-    if arguments.faults:
-        index = 1
-        for target in ('journal', 'activation', 'publication'):
-            for mode in ('before', 'after'):
-                output = arguments.output / f'{mode}-{target}'
-                output.mkdir()
-                qualify(output, command, 3, index=index, mode=mode, target=target)
-                index += 1
+    faults = [(mode, target) for target in ('journal', 'activation', 'publication')
+              for mode in ('before', 'after')] if arguments.faults else []
+    cases = [(None, None), *faults]
+    for index, (mode, target) in select_cases(list(enumerate(cases))):
+        if index == 0:
+            qualify(arguments.output, command, arguments.ticks, kill=arguments.kill,
+                    burst=arguments.burst, rows=arguments.rows, auctions=arguments.auctions)
+        else:
+            output = arguments.output / f'{mode}-{target}'
+            output.mkdir()
+            qualify(output, command, 3, index=index, mode=mode, target=target)

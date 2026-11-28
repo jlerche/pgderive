@@ -45,5 +45,5 @@ def eventually(check, label):
         value = check()
         if value:
             return value
-        time.sleep(1)
+        time.sleep(0.25)
     raise AssertionError(f"Timed out waiting for {label}")

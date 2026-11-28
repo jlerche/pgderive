@@ -125,6 +125,7 @@ def qualify(output, binary):
         with dump.open('wb') as file, (output/'dump.log').open('w') as log:
             subprocess.run(['docker','exec',source.name,'pg_dump','-U','postgres','-d','pgderive_dev','-Fc'],stdout=file,stderr=log,check=True)
         dump_hash=hashlib.sha256(dump.read_bytes()).hexdigest()
+        fixture.close_sql_session()
         subprocess.run(['docker','stop',source.name],check=True,capture_output=True)
         target=Server(output,'restored', flags=['max_slot_wal_keep_size=64MB']);servers.append(target)
         began=time.monotonic()

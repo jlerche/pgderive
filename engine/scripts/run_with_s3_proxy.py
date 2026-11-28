@@ -12,6 +12,10 @@ import urllib.request
 from harness_control import commit_proxy as start_commit_proxy, start_recorded
 
 
+UPSTREAM = "http://127.0.0.1:8333"
+BUCKET = "pgderive-mvp-tests"
+
+
 def request(url, method="GET"):
     with urllib.request.urlopen(urllib.request.Request(url, method=method), timeout=2) as response:
         return response.read()
@@ -23,7 +27,7 @@ def commit_proxy(output, mode):
 
 
 def prepare():
-    upstream = "http://127.0.0.1:8333"
+    upstream = UPSTREAM
     try:
         request(upstream)
     except (OSError, urllib.error.URLError):
@@ -38,9 +42,9 @@ def prepare():
                 time.sleep(.1)
         else:
             raise RuntimeError("SeaweedFS did not become ready")
-    bucket = "pgderive-mvp-tests"
+    bucket = BUCKET
     try:
-        request(f"{upstream}/{bucket}")
+        request(f"{upstream}/{bucket}", "HEAD")
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise
@@ -48,11 +52,14 @@ def prepare():
     return upstream, bucket
 
 
-def run(output, command):
+def run(output, command, *, sql_commit=False):
     timeout = float(os.environ.get("PGDERIVE_HARNESS_TIMEOUT_SECONDS", "600"))
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("PGDERIVE_HARNESS_TIMEOUT_SECONDS must be finite and positive")
-    upstream, bucket = prepare()
+    if os.environ.get("PGDERIVE_GATE_STORAGE_READY") == "1":
+        upstream, bucket = UPSTREAM, BUCKET
+    else:
+        upstream, bucket = prepare()
     scale = os.environ.get("PGDERIVE_S3_LATENCY_SCALE", "1")
     seed = os.environ.get("PGDERIVE_S3_LATENCY_SEED", "42")
     fail = os.environ.get("PGDERIVE_S3_FAIL")
@@ -67,7 +74,8 @@ def run(output, command):
         environment["PGDERIVE__OBJECT_STORE__ENDPOINT"] = f"http://127.0.0.1:{ready['port']}"
         if fail:
             environment["PGDERIVE_EXPECT_STORAGE_FAILURE"] = "1"
-        for mode in ("before", "after", "hold"):
+        modes = ("before", "after", "hold") if sql_commit else ()
+        for mode in modes:
             process, port = commit_proxy(output, mode)
             commit_processes.append(process)
             environment[f"PGDERIVE_SQL_COMMIT_{mode.upper()}_PORT"] = str(port)
@@ -90,11 +98,11 @@ def run(output, command):
         proxy.wait(timeout=10)
 
 
-def timed_run(output, command):
+def timed_run(output, command, *, sql_commit=False):
     started = time.monotonic()
     code = None
     try:
-        code = run(output, command)
+        code = run(output, command, sql_commit=sql_commit)
         return code
     finally:
         elapsed = time.monotonic() - started
@@ -106,4 +114,8 @@ def timed_run(output, command):
 
 
 if __name__ == "__main__":
-    sys.exit(timed_run(pathlib.Path(sys.argv[1]), sys.argv[2:]))
+    args = sys.argv[1:]
+    sql_commit = args[0] == "--sql-commit"
+    if sql_commit:
+        args = args[1:]
+    sys.exit(timed_run(pathlib.Path(args[0]), args[1:], sql_commit=sql_commit))

@@ -2589,7 +2589,7 @@
     "scripts/export_semantics.py": "0c113ea19159c4da3eeba1b4fd840fc6168f4e559d3d75e6dfbbf53f53c2dcf1",
     "scripts/expression_composition_harness.py": "9dda5ce9df02ad2e6b59500261f5bf5ab4f87e9cb3225ca0978e9cad9a812c88",
     "scripts/functions_compiler_harness.py": "5a95750210017cc1b6751c856c3386de3a0ceacf7d5700b9a00c31a16fe8c3ef",
-    "scripts/harness_control.py": "75c66f7afa7bffed56f1375b57a2210215f6e910f4af67a7fb62a3fd4ca6d4a4",
+    "scripts/harness_control.py": "c089b6ff8727a98e2357a3956a16f1b2a71062405e212baa8001e385397aac85",
     "scripts/join_predicate_harness.py": "48e34bcb0da7ccc8618f21980632b1079ad4b662b6e57e03d76476b59efb24da",
     "scripts/lookup_compiler_harness.py": "500a62a056e1e09b2da1f852536bda0a481fbb9adb5e3732b0ed557252512afb",
     "scripts/native_compiler_harness.py": "450451ae23ee0e4dc13d9162c31dbc8dae99ee2b2746a9a332fdcfb8daec2185",
@@ -2617,7 +2617,7 @@
     "scripts/temporal_oracle.py": "f709e469177d6a1f41ae6f35fd0bd8f1f25616354cc608df4b2ccb6fa0b769f6",
     "scripts/unordered_harness.py": "c0ec6814ed5c54000e12fc1f4785b9699822e8fcf263a26662b00a39f4d59eb6",
     "scripts/worker_case_shard.py": "c9923643432a2a298bbb4195bdd04a6d5cd97061dd4c24a1eba3e4d6c4f0bd49",
-    "scripts/worker_harness.py": "005ab8aa6a1a488755973a0c728dbb41bd922d07d6065666379a26de047ff032"
+    "scripts/worker_harness.py": "9cedde304071163b36fe51b906f408cef462d33613947bc5163b3b827473641c"
   },
   "fixture_sha256": "1f0469f71790f1770fa97f32383b7ba91fc8e568988c6305a50dec7f4e9c251d"
 }

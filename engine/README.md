@@ -108,6 +108,7 @@ Use Rust 1.95.0, pinned in `rust-toolchain.toml`, a C toolchain and libclang
 ```bash
 cargo install cargo-machete --version 0.9.2 --locked
 cargo install cargo-llvm-cov --version 0.8.4 --locked
+python3 -m pip install -r scripts/requirements.txt
 ./scripts/check.sh
 ```
 
@@ -124,14 +125,17 @@ compiler and engine with paused Tokio time, plus the pinned expression-error
 corpus and virtual checkpoint/epoch/upload-batching timer tests. It then runs
 focused live checks for CDC, result-table decoding, checkpoint publication,
 COMMIT faults, process kills, tenant isolation/offline reclamation, lifecycle and
-rebuild. Synthetic S3 latency is disabled. Live tasks use a pool of up to eight
-independent tmpfs PostgreSQL instances by default. Long suites distribute their
+rebuild. Synthetic S3 latency is disabled. The local gate uses up to 40
+independent PostgreSQL clusters, each with its own tmpfs data directory. The
+clusters share one disposable Docker container. Long suites distribute their
 complete histories across lanes while writes remain sequential on each
 instance. Set `PGDERIVE_GATE_LANES` to adjust the pool size. The root gate runs
 control-plane and engine checks concurrently. The engine runs its independent
 checks alongside the coverage phase, which overlaps instrumented Rust tests and
-live suites after their shared build. Coverage reporting waits for both phases
-to pass and enforces at least 80% production line coverage.
+live suites after their shared build. Live fixtures reuse libpq connections and
+reset the session after every SQL call. Coverage reporting waits for both phases
+to pass and enforces at least 80% production line coverage. The gate prefers GNU
+`gnutee` or `gtee` when available and records live phase timings in `lanes.json`.
 
 `./scripts/check.sh --full` retains the exhaustive live query matrix and operational
 release qualification, including native-oracle refresh, TLS, backup recovery,

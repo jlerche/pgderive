@@ -96,6 +96,8 @@ def qualify(output, command):
             check(fixtures)
             (output/'manifest-before.json').write_text(json.dumps(initial, indent=2))
             offline_ids = {f.sql(f'SELECT catalog_id::text FROM {f.name}.pgderive_tenant_owner').strip() for f in fixtures[:2]}
+            for fixture in fixtures[:2]:
+                fixture.close_sql_session()
             sql(f'ALTER DATABASE {databases[0]} ALLOW_CONNECTIONS false')
             unavailable = True
             sql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='{databases[0]}'")

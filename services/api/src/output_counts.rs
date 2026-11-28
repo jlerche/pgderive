@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tokio_postgres::Row;
 
 pub const AGE: &str = "EXTRACT(epoch FROM clock_timestamp()-(output_count->>'cached_at')::timestamptz)::double precision AS count_age_seconds";
-const DUE: &str = "q.operation='run' AND q.state IN ('running','paused','failed') AND (q.state='running' OR q.operational->>'end_lsn' IS NOT NULL) AND (q.output_count IS NULL OR q.output_count->>'generation'<>q.generation::text OR (q.output_count->>'checked_at')::timestamptz < clock_timestamp()-interval '30 seconds')";
+const DUE: &str = "q.operation='run' AND q.state IN ('running','paused','failed') AND (q.state='running' OR q.operational->>'end_lsn' IS NOT NULL) AND (q.output_count IS NULL OR q.output_count->>'generation'<>q.generation::text OR (q.output_count->>'checked_at')::timestamptz < clock_timestamp()-($1::bigint * interval '1 millisecond'))";
 
 pub fn summary(row: &Row) -> Value {
     project(
@@ -31,34 +31,36 @@ fn project(cache: Option<Value>, generation: i64, age: Option<f64>) -> Value {
     json!({"ready":ready,"status":status,"row_count":cache["row_count"],"measured_at":cache["measured_at"],"end_lsn":cache["end_lsn"],"age_seconds":age,"checked_at":cache["checked_at"]})
 }
 
-pub async fn monitor(dsn: String) {
+pub async fn monitor(dsn: String, interval_ms: u32) {
+    let interval = std::time::Duration::from_millis(u64::from(interval_ms));
+    let interval_ms = i64::from(interval_ms);
     loop {
-        if collect(&dsn).await.is_err() {
+        if collect(&dsn, interval_ms).await.is_err() {
             // Errors may contain source credentials. Keep this diagnostic generic.
             eprintln!("Output count collection could not complete");
         }
-        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        tokio::time::sleep(interval).await;
     }
 }
 
-async fn collect(dsn: &str) -> Result<()> {
+async fn collect(dsn: &str, interval_ms: i64) -> Result<()> {
     let mut database = execution::connect(dsn).await?;
     let rows = database
         .query(
             &format!("SELECT q.id FROM maintained_queries q WHERE {DUE} ORDER BY q.id"),
-            &[],
+            &[&interval_ms],
         )
         .await?;
     for row in rows {
         let id = row.get("id");
-        if refresh(&mut database, id).await.is_err() {
+        if refresh(&mut database, id, interval_ms).await.is_err() {
             eprintln!("Output count metadata update failed for query {id}");
         }
     }
     Ok(())
 }
 
-async fn refresh(database: &mut pgderive::SqlConnection, id: i64) -> Result<()> {
+async fn refresh(database: &mut pgderive::SqlConnection, id: i64, interval_ms: i64) -> Result<()> {
     let tx = database.transaction().await?;
     tx.batch_execute("SET LOCAL statement_timeout='7s'; SET LOCAL lock_timeout='1s'")
         .await?;
@@ -71,7 +73,7 @@ async fn refresh(database: &mut pgderive::SqlConnection, id: i64) -> Result<()> 
     if !locked {
         return Ok(());
     }
-    let Some(row) = tx.query_opt(&format!("SELECT q.generation,c.revision,c.credential,c.organization_id AS credential_org,c.id AS credential_id FROM maintained_queries q JOIN connections c ON c.id=q.connection_id AND c.organization_id=q.organization_id WHERE q.id=$1 AND {DUE}"), &[&id]).await? else {
+    let Some(row) = tx.query_opt(&format!("SELECT q.generation,c.revision,c.credential,c.organization_id AS credential_org,c.id AS credential_id FROM maintained_queries q JOIN connections c ON c.id=q.connection_id AND c.organization_id=q.organization_id WHERE q.id=$2 AND {DUE}"), &[&interval_ms,&id]).await? else {
         return Ok(());
     };
     let generation: i64 = row.get("generation");

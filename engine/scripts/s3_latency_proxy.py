@@ -48,9 +48,12 @@ class Model:
         with self.lock:
             self.counters[kind] += 1
             ordinal = self.counters[kind]
-        digest = hashlib.sha256(f"{self.seed}:{kind}:{ordinal}".encode()).digest()
-        probability = int.from_bytes(digest[:8], "big") / 2**64
-        return kind, ordinal, quantile(kind, probability) * self.scale, self.fail == f"{kind}:{ordinal}"
+        delay_ms = 0.0
+        if self.scale:
+            digest = hashlib.sha256(f"{self.seed}:{kind}:{ordinal}".encode()).digest()
+            probability = int.from_bytes(digest[:8], "big") / 2**64
+            delay_ms = quantile(kind, probability) * self.scale
+        return kind, ordinal, delay_ms, self.fail == f"{kind}:{ordinal}"
 
 
 class Proxy(ThreadingHTTPServer):
@@ -92,6 +95,15 @@ class Proxy(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+
+    def setup(self):
+        super().setup()
+        self.upstream_connection = http.client.HTTPConnection(*self.server.upstream, timeout=30)
+
+    def finish(self):
+        self.upstream_connection.close()
+        super().finish()
 
     def log_message(self, *_):
         pass
@@ -99,9 +111,9 @@ class Handler(BaseHTTPRequestHandler):
     def forward(self):
         started = time.monotonic()
         kind, ordinal, delay_ms, fail = self.server.model.sample(self.command)
-        time.sleep(delay_ms / 1000)
-        self.close_connection = True
-        connection = http.client.HTTPConnection(*self.server.upstream, timeout=30)
+        if delay_ms:
+            time.sleep(delay_ms / 1000)
+        connection = self.upstream_connection
         status = 502
         request_bytes = 0
         response_bytes = 0
@@ -121,7 +133,6 @@ class Handler(BaseHTTPRequestHandler):
             chunked = self.headers.get("Transfer-Encoding", "").lower() == "chunked"
             if chunked:
                 connection.putheader("Transfer-Encoding", "chunked")
-            connection.putheader("Connection", "close")
             connection.endheaders()
             if chunked:
                 request_bytes = None  # Chunk framing is forwarded without payload accounting.
@@ -141,19 +152,26 @@ class Handler(BaseHTTPRequestHandler):
             for name, value in response.getheaders():
                 if name.lower() not in HOP_HEADERS:
                     self.send_header(name, value)
-            self.send_header("Connection", "close")
+            # The proxy decodes upstream chunking. A response without a
+            # downstream body boundary needs EOF, even on HTTP/1.1.
+            framed = self.command == "HEAD" or status in (204, 304) or (
+                not response.chunked and response.getheader("Content-Length") is not None
+            )
+            if self.close_connection or not framed:
+                self.close_connection = True
+                self.send_header("Connection", "close")
             self.end_headers()
-            if self.command != "HEAD":
-                while chunk := response.read(65536):
-                    self.wfile.write(chunk)
-                    response_bytes += len(chunk)
+            while chunk := response.read(65536):
+                self.wfile.write(chunk)
+                response_bytes += len(chunk)
         except (OSError, EOFError, ValueError, http.client.HTTPException) as error:
+            self.close_connection = True
+            connection.close()
             # Request/response logs are retained by the harness. No retry in proxy.
             self.server.record({"completed_monotonic": time.monotonic(), "error": str(error), "method": self.command})
             if status == 502:
                 self.send_error(502, "upstream request failed")
         finally:
-            connection.close()
             self.server.record({"completed_monotonic": time.monotonic(),
                               "method": self.command, "range": self.headers.get("Range"),
                               "path": parsed.path, "listing": "list-type=" in parsed.query,

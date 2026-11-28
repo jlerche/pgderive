@@ -81,3 +81,8 @@ lz4-sys = { path = "vendor/lz4-sys" }
 [dev-dependencies]
 # Paused Tokio time exercises production scheduling and timeout paths without real sleeps.
 tokio = { version = "1", features = ["test-util"] }
+
+[profile.gate]
+inherits = "dev"
+opt-level = 1
+debug = 1

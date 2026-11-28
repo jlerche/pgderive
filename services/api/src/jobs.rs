@@ -8,6 +8,11 @@ use tokio::{
     time::sleep,
 };
 
+fn worker_poll_interval() -> Result<Duration> {
+    let millis = crate::cadence::milliseconds("PGDERIVE_WORKER_POLL_INTERVAL_MS", 1_000)?;
+    Ok(Duration::from_millis(u64::from(millis)))
+}
+
 struct Managed {
     process: Child,
     generation: i64,
@@ -42,10 +47,11 @@ pub async fn supervise(dsn: &str) -> Result<()> {
         anyhow::ensure!(attempt < 29, "API schema did not become ready");
         sleep(Duration::from_secs(1)).await;
     }
+    let interval = worker_poll_interval()?;
     let mut children: BTreeMap<i64, Managed> = BTreeMap::new();
     loop {
         tokio::select! {
-            () = sleep(Duration::from_secs(1)) => {},
+            () = sleep(interval) => {},
             signal = tokio::signal::ctrl_c() => { signal?; break; }
         }
         let mut completed = Vec::new();
@@ -195,10 +201,11 @@ async fn maintain(
         shutdown,
     );
     tokio::pin!(engine);
+    let interval = worker_poll_interval()?;
     loop {
         tokio::select! {
             result = &mut engine => return result,
-            () = sleep(Duration::from_secs(1)) => {
+            () = sleep(interval) => {
                 // Losing the control connection fences this process rather than allowing
                 // an unobserved worker to continue after its supervisor lease is lost.
                 database.execute("UPDATE maintained_queries SET heartbeat=now() WHERE id=$1 AND generation=$2", &[&id,&generation]).await?;
