@@ -92,12 +92,17 @@ impl Catalog {
                 end_lsn pg_lsn NOT NULL CHECK(end_lsn>=commit_lsn),
                 xid bigint CHECK(xid>=0 AND xid<=4294967295),
                 checkpoint_lsn pg_lsn NOT NULL,published_time bigint NOT NULL,
-                source_commit_at timestamptz, output_key jsonb);
+                source_commit_at timestamptz, publication_sample_at timestamptz, output_key jsonb);
              DO $catalog$ BEGIN
                 IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
                     WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass
                     AND attname='source_commit_at' AND NOT attisdropped) THEN
                     ALTER TABLE {0}.pgderive_progress ADD COLUMN source_commit_at timestamptz;
+                END IF;
+                IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
+                    WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass
+                    AND attname='publication_sample_at' AND NOT attisdropped) THEN
+                    ALTER TABLE {0}.pgderive_progress ADD COLUMN publication_sample_at timestamptz;
                 END IF;
                 IF NOT EXISTS (SELECT FROM pg_catalog.pg_attribute
                     WHERE attrelid='{0}.pgderive_progress'::pg_catalog.regclass

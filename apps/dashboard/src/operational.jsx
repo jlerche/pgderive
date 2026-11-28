@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useObservationClock, useLiveResource } from "./resources.js";
-import { observationHealth } from "./operational-values.js";
+import { idleWalGrowth, observationHealth, publicationLag, trackIdleWal } from "./operational-values.js";
 import { outputCount } from "./output-count.js";
 import { PublicationHistory, publicationBuckets } from "./publication-history.jsx";
 import { byteSize, CopyButton, InfoTip, RelativeTime } from "./console-controls.jsx";
@@ -32,11 +32,18 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
   const latest = buckets?.at(-2);
   const rate = latest && Number.isFinite(Number(latest.changes)) ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(Number(latest.changes) / 60) : null;
   const caughtUp = healthy && observation.wal_distance_bytes != null && Number(observation.wal_distance_bytes) === 0;
-  const freshness = caughtUp ? "Up to date" : "Not measured";
+  const lag = publicationLag(observation);
+  const lagText = lag == null ? "Not measured" : lag < 1000 ? lag + " ms" : (lag / 1000).toFixed(1) + " s";
+  const [trend, setTrend] = useState(null);
+  useEffect(() => {
+    setTrend((previous) => stale ? null : trackIdleWal(previous, observation, query.generation));
+  }, [observation, query.generation, stale]);
+  const growth = !stale && trend?.generation === query.generation &&
+    trend?.slot === observation?.slot_name && trend?.position === observation?.end_lsn ? idleWalGrowth(trend) : null;
   return <>
     <div className="metric-grid">
-      <Metric label="Freshness" value={freshness} note={<span className="inline-label"><span className={"health-indicator " + (healthy ? "healthy" : "")} aria-hidden="true" />{healthLabel}{age != null && " · " + Math.floor(age) + "s ago"}</span>}>
-        Up to date means a healthy engine observed no WAL beyond its published position. A nonzero WAL distance can include unrelated writes and cannot establish query lag in seconds.
+      <Metric label="Last publication lag" value={lagText} note={<span className="inline-label"><span className={"health-indicator " + (healthy ? "healthy" : "")} aria-hidden="true" />{healthLabel}{caughtUp && " · Up to date"}{age != null && " · " + Math.floor(age) + "s ago"}</span>}>
+        Time from the latest published source commit to the progress write inside its publication transaction. It excludes subsequent sink writes and the final commit round trip. This last sample is not the age of unpublished work.
       </Metric>
       <Metric label="Result rows" value={count.text} note={count.label}>
         {output?.ready ? <>Exact count measured {timestamp(output.measured_at)} at {output.end_lsn}.</> : "Counts are collected in the background with a three-second statement limit."}
@@ -45,6 +52,10 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
         Published source row changes per second over the previous completed minute. Blank minutes have no recorded publication.
       </Metric>
     </div>
+    {growth != null && <div className="operational-alert" role="status">
+      <strong>Retained WAL is growing without query progress</strong>
+      <p>The slot retained {byteSize(growth)} more WAL while the published position stayed unchanged. Check source storage and slot activity.</p>
+    </div>}
     {observation?.alerts?.length > 0 && <div className="operational-alert" role="alert"><h2>Engine health needs attention</h2><ul>{observation.alerts.map((alert) => <li key={alert}>{alerts[alert] || "The engine reported an unexpected health alert. Contact support."}</li>)}</ul></div>}
     <div className="operational-sections">
       <section><h2 className="inline-label">Source progress <InfoTip label="About source progress">WAL distance measures bytes beyond the published query position. Retained WAL measures bytes kept by the replication slot. Both can include unrelated writes.</InfoTip></h2><dl className="details-grid compact-details">

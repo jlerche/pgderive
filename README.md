@@ -84,7 +84,17 @@ physical WAL distance, and retained WAL. The worker copies observations into the
 control database; age is measured there, and observations older than ten seconds
 cannot establish health. Browser observations keep aging even when polling stops.
 WAL distances include unrelated and engine writes and are not query time lag.
-Source commit wall-clock times and transaction/change rates are not collected.
+The query overview shows the time from the latest published source commit to
+the progress write inside its publication transaction. The sample becomes
+visible only after that transaction commits. It excludes subsequent sink writes and the final commit
+round trip and does not measure unpublished work. A snapshot or older progress
+record has no sample until the next source transaction is published.
+
+On the query overview, a warning appears after at least one minute of fresh
+observations for the same slot and published position with at least 1 MiB of
+retained WAL growth. The dashboard tracks this while the overview is open.
+Progress, slot or generation changes, missing observations, or a drop in
+retained WAL restart the comparison.
 
 Exact row counts are collected in the API background and cached in the control
 PostgreSQL database. Each bounded source read uses a three-second statement

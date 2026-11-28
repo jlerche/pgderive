@@ -114,6 +114,7 @@ pub(super) fn statement(schema: &str) -> String {
         "/* pgderive:epoch */ WITH advanced AS (
                 UPDATE {schema}.pgderive_progress SET published_time=$2,
                     commit_lsn=$4::text::pg_lsn,end_lsn=$5::text::pg_lsn,xid=$6,
+                    publication_sample_at=clock_timestamp(),
                     source_commit_at=(timestamp '2000-01-01'
                         + pg_catalog.make_interval(days => ($8::bigint / 86400000000)::integer)
                         + ($8 % 86400000000) * interval '1 microsecond') AT TIME ZONE 'UTC'

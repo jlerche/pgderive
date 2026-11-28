@@ -475,6 +475,7 @@ def check_queries(owner, outsider, path, other, owner_headers):
     initial_lsn = observed["end_lsn"]
     assert observed["commit_lsn"] is None, "Bootstrap boundary must not be labeled a source commit"
     assert observed["source_commit_at"] is None, observed
+    assert observed["publication_sample_at"] is None, observed
     assert observed["publication_history"] == [], observed
     sample = request(owner, results)
     assert sample["ready"] and not sample["has_more"], sample
@@ -496,12 +497,15 @@ def check_queries(owner, outsider, path, other, owner_headers):
         "published source commit timestamp",
     )
     durable_commit = source_sql(
-        f"SELECT source_commit_at,commit_lsn FROM pgderive_query_{saved['id']}.pgderive_progress"
+        f"SELECT source_commit_at,commit_lsn,publication_sample_at FROM pgderive_query_{saved['id']}.pgderive_progress"
     ).strip().split("|")
     assert before_insert <= datetime.fromisoformat(published_at) <= after_insert, published_at
     assert datetime.fromisoformat(published_at) == datetime.fromisoformat(durable_commit[0]), durable_commit
     published = request(owner, detail)["operational"]
     assert published["commit_lsn"] == durable_commit[1], durable_commit
+    sample_time = datetime.fromisoformat(published["publication_sample_at"])
+    assert sample_time >= datetime.fromisoformat(published_at), published
+    assert sample_time == datetime.fromisoformat(durable_commit[2]), durable_commit
     history = published["publication_history"]
     assert len(history) == 1 and history[0]["transactions"] == "1" and history[0]["changes"] == "1", history
     listed = next(item for item in request(owner, own) if item["id"] == saved["id"])
@@ -766,6 +770,7 @@ def check_query_lifecycle(owner, outsider, detail, foreign, saved, owner_headers
     restarted = request(owner,detail)
     assert restarted["operational"]["slot_name"] == slot, "Restart must preserve the physical slot"
     assert restarted["operational"]["source_commit_at"] == current["operational"]["source_commit_at"], restarted
+    assert restarted["operational"]["publication_sample_at"] == current["operational"]["publication_sample_at"], restarted
     history = current["operational"]["publication_history"]
     assert history and restarted["operational"]["publication_history"] == history, restarted
     assert request(owner,results)["rows"] == sample["rows"], "Restart preserves committed output"
