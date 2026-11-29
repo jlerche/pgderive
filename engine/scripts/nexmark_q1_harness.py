@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Exact terminal decimal q1: independent Decimal bag and PostgreSQL, CDC/restart."""
+"""Qualify Nexmark q1 currency conversion against PostgreSQL through CDC and restart."""
 from worker_harness import run_modes, History
 import collections
 import decimal
 import json
 import pathlib
 from sql_compiler_harness import SqlFixture
-from native_mv_oracle import expected as native_expected
+from native_mv_oracle import binary_difference, expected as native_expected
 
 SQL = pathlib.Path(__file__).resolve().parents[1]/'queries/nexmark/q1.sql'
 decimal.getcontext().prec = 100
@@ -17,9 +17,9 @@ class Q1Fixture(SqlFixture):
         self.mode = mode
         self.factor = '0.0' if mode=='zero' else '0.908'
         self.sql(f'UPDATE {self.name}.auction SET enabled=true WHERE id=1')
-        native = {'int2':'smallint','int4':'integer','int8':'bigint','join':'bigint','zero':'bigint'}[mode]
+        native = {'int2':'smallint','int4':'integer','int8':'bigint','join':'bigint','zero':'bigint','float8':'bigint'}[mode]
         self.sql(f'ALTER TABLE {self.name}.bid ALTER COLUMN price TYPE {native}; ALTER TABLE {self.name}.bid ADD COLUMN bidder bigint,ADD COLUMN date_time timestamp,ADD COLUMN extra text; UPDATE {self.name}.bid SET bidder=5,date_time=\'2000-01-01 12:00:00.123456\',extra=\'é🙂\'')
-        bound = {'int2':32767,'int4':2147483647,'int8':9223372036854775807,'join':9223372036854775807,'zero':9223372036854775807}[mode]
+        bound = {'int2':32767,'int4':2147483647,'int8':9223372036854775807,'join':9223372036854775807,'zero':9223372036854775807,'float8':9223372036854775807}[mode]
         self.sql(f"INSERT INTO {self.name}.bid(id,auction,price,bidder,date_time,extra) VALUES(300,1,{bound},5,NULL,'extreme'),(301,1,{-bound-1},5,NULL,'extreme'),(302,1,NULL,NULL,NULL,NULL),(303,1,0,5,NULL,'zero'),(304,1,0,5,NULL,'zero')")
         self.query = SQL.read_text().replace('nexmark.bid',f'{self.name}.bid').strip().removesuffix(';')
         if mode=='join':
@@ -27,11 +27,22 @@ class Q1Fixture(SqlFixture):
         if mode=='zero':
             self.query = self.query.replace('0.908',self.factor)
             self.sql(f"UPDATE {self.name}.bid SET extra='zero' WHERE id IN(300,301)")
+        if mode == 'float8':
+            self.query = self.query.replace('0.908 * price', "FLOAT8 '0.908' * price::float8")
+            self.sql(f"""INSERT INTO {self.name}.bid(id,auction,price,bidder,date_time,extra)
+                VALUES (305,1,9007199254740992,5,NULL,'rounding'),
+                       (306,1,9007199254740993,5,NULL,'rounding')""")
         self.labels = ['auction','bidder','price','date_time','extra']
 
     def verify(self):
         expected = native_expected(self,self.labels)
         self.verify_sql(expected)
+        if self.mode == 'float8':
+            assert binary_difference(self) == '0'
+            for table in ('groups', 'pgderive_native_oracle'):
+                oid = self.sql(f"""SELECT atttypid FROM pg_attribute
+                    WHERE attrelid='{self.name}.{table}'::regclass AND attname='price'""").strip()
+                assert oid == '701', (table, oid)
         source = json.loads(self.sql(f"SELECT COALESCE(json_agg(b),'[]') FROM {self.name}.bid b"))
         auctions = {a['id']:a for a in json.loads(self.sql(f"SELECT COALESCE(json_agg(a),'[]') FROM {self.name}.auction a"))}
         memory = collections.Counter()
@@ -40,9 +51,24 @@ class Q1Fixture(SqlFixture):
                 a = auctions.get(row['auction'])
                 if a is None or (a['enabled'] is not True and row['price'] is not None):
                     continue
-            price = None if row['price'] is None else decimal.Decimal(row['price'])*decimal.Decimal(self.factor)
+            price = None
+            if row['price'] is not None:
+                if self.mode == 'float8':
+                    price = float(row['price']) * float(self.factor)
+                else:
+                    price = decimal.Decimal(row['price']) * decimal.Decimal(self.factor)
             memory[(row['auction'],row['bidder'],price,row['date_time'],row['extra'])] += 1
-        self.verify_memory(dict(memory), parse_float=decimal.Decimal)
+        if self.mode == 'float8':
+            actual = json.loads(self.sql(f"""SELECT COALESCE(json_agg(
+                json_build_array(auction,bidder,price::text,date_time,extra)), '[]')
+                FROM {self.name}.groups"""))
+            actual = collections.Counter(
+                (auction, bidder, None if price is None else float(price), date_time, extra)
+                for auction, bidder, price, date_time, extra in actual)
+            assert actual == memory, (actual, memory)
+            assert self.acknowledgement_ahead().strip() == '0'
+        else:
+            self.verify_memory(dict(memory), parse_float=decimal.Decimal)
 
 
 def qualify(output,command,mode):
@@ -58,16 +84,21 @@ def qualify(output,command,mode):
             f"UPDATE {fixture.name}.bid SET price=0,extra=NULL WHERE id=400; DELETE FROM {fixture.name}.auction WHERE id=400",
             f"UPDATE {fixture.name}.auction SET group_id=NULL WHERE id=2",
         ]
+        if mode == 'float8':
+            changes[1] += f"; UPDATE {fixture.name}.bid SET price=9007199254740994 WHERE id=306"
         def initial():
             assert int(fixture.sql(f'SELECT max(weight) FROM {fixture.bag_relation()}'))>1
             fixture.sql(f'BEGIN; DELETE FROM {fixture.name}.bid; ROLLBACK')
+        rejected = [('changed-factor', fixture.query.replace(fixture.factor, '0.909'))]
+        if mode != 'float8':
+            rejected.append(('changed-scale', fixture.query.replace(fixture.factor, fixture.factor + '0')))
         fixture.run_history(command, History(
             changes=changes,
             final=f'DELETE FROM {fixture.name}.bid',
             normalized=fixture.query.replace(fixture.factor, '0' + fixture.factor),
-            rejected=[('changed-factor', fixture.query.replace(fixture.factor, '0.909')),('changed-scale', fixture.query.replace(fixture.factor, fixture.factor + '0'))],
+            rejected=rejected,
         ), initial=initial)
-        (output/'result.json').write_text(json.dumps({'query':'q1','mode':mode,'postgres':'exact weighted numeric bag','memory':'independent Decimal multiplication','restart':'cold same slot','factor_change':'rejected before progress change','simultaneous':'both source changes','execution':'engine exact numeric multiplication'})+'\n')
+        (output/'result.json').write_text(json.dumps({'query':'q1','mode':mode,'postgres':'exact float8 binary bag' if mode == 'float8' else 'exact weighted numeric bag','memory':'independent binary64 multiplication' if mode == 'float8' else 'independent Decimal multiplication','restart':'cold same slot','factor_change':'rejected before progress change','simultaneous':'both source changes','execution':'engine float8 multiplication' if mode == 'float8' else 'engine exact numeric multiplication'})+'\n')
 
 if __name__=='__main__':
     run_modes(('int2', 'int4', 'int8', 'join', 'zero'), qualify)

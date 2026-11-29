@@ -110,6 +110,11 @@ The ranking report can display the score plus a weighted evidence contribution
 after the ranking cutoff. NULLs propagate. Finite overflow and NaN-producing
 sums fail evaluation.
 
+Compatibility backlog D3 admits explicit casts from smallint, integer and
+bigint to float8. Bigint inputs beyond binary64 precision round to the nearest
+representable value, with ties to even. Nexmark q1 qualifies a floating-point
+currency conversion through this cast and native float8 multiplication.
+
 ## Relational capabilities
 
 All maintenance and finalization below run locally.

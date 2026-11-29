@@ -702,6 +702,26 @@ fn float8_addition_preserves_bits_and_checks_range() -> Result<()> {
 }
 
 #[test]
+fn integral_float8_casts_round_at_binary_precision() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        ("(-32768)::smallint::float8", -32768.0_f64),
+        ("2147483647::integer::float8", 2_147_483_647.0_f64),
+        ("9007199254740993::bigint::float8", 9_007_199_254_740_992.0_f64),
+        ("9223372036854775807::bigint::float8", 9_223_372_036_854_775_808.0_f64),
+        ("'-9223372036854775808'::bigint::float8", -9_223_372_036_854_775_808.0_f64),
+    ] {
+        let value = expression(sql)?;
+        assert_eq!(value.oid(), 701, "{sql}");
+        let text = value.evaluate(&row)?.context("expected float8")?;
+        assert_eq!(text.parse::<f64>()?.to_bits(), expected.to_bits(), "{sql}");
+    }
+    assert!(expression("NULL::bigint::float8")?.evaluate(&row)?.is_none());
+    assert!(expression("1.0::numeric::float8").is_err());
+    Ok(())
+}
+
+#[test]
 fn float8_coalesce_preserves_selected_representation_and_type() -> Result<()> {
     let row = crate::transaction::Row::new();
     for (sql, expected) in [
