@@ -636,7 +636,6 @@ fn float8_multiplication_preserves_bits_and_checks_range() -> Result<()> {
         assert!(expression(sql).and_then(|value| value.evaluate(&row)).is_err(), "{sql}");
     }
     assert!(expression("FLOAT8 '1' * 2").is_err());
-    assert!(expression("FLOAT8 '1' + FLOAT8 '2'").is_err());
     Ok(())
 }
 
@@ -680,6 +679,25 @@ fn float8_division_handles_zero_and_range_boundaries() -> Result<()> {
         assert!(result.is_err_and(|error| format!("{error:#}").contains(diagnostic)), "{sql}");
     }
     assert!(expression("FLOAT8 '1' / 2").is_err());
+    Ok(())
+}
+
+#[test]
+fn float8_addition_preserves_bits_and_checks_range() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, bits) in [
+        ("FLOAT8 '-0' + FLOAT8 '-0'", (-0.0_f64).to_bits()),
+        ("FLOAT8 '5e-324' + FLOAT8 '5e-324'", 2),
+        ("FLOAT8 '1' + FLOAT8 '-1'", 0),
+    ] {
+        let result = expression(sql)?.evaluate(&row)?.context("expected float8 sum")?;
+        assert_eq!(result.parse::<f64>()?.to_bits(), bits, "{sql}");
+    }
+    assert!(expression("NULL::float8 + FLOAT8 '1'")?.evaluate(&row)?.is_none());
+    let overflow =
+        expression("FLOAT8 '1e308' + FLOAT8 '1e308'").and_then(|value| value.evaluate(&row));
+    assert!(overflow.is_err_and(|error| format!("{error:#}").contains("float8 addition overflow")));
+    assert!(expression("FLOAT8 '1' + 2").is_err());
     Ok(())
 }
 

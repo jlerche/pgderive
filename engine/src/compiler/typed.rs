@@ -262,8 +262,10 @@ fn arithmetic(operation: Arithmetic, left: Option<Typed>, right: Typed) -> Resul
             Typed { oid: right.oid, value: Value::Literal(Some(0)) }
         }
     };
-    if matches!(operation, Arithmetic::Multiply | Arithmetic::Subtract | Arithmetic::Divide)
-        && left.oid == 701
+    if matches!(
+        operation,
+        Arithmetic::Add | Arithmetic::Multiply | Arithmetic::Subtract | Arithmetic::Divide
+    ) && left.oid == 701
         && right.oid == 701
     {
         return Ok(binary(701, operation, left, right, false));

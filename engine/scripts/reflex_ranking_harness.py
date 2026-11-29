@@ -21,6 +21,7 @@ class Ranking(Exposures):
         self.clamp = mode == 'clamp'
         self.magnitude = mode == 'magnitude'
         self.scaling = mode == 'scaling'
+        self.adjusted = mode == 'adjusted'
         self.optional_exposure = mode == 'optional-exposure'
         self.winners = mode in ('winners', 'optional-exposure')
         query = {
@@ -59,6 +60,12 @@ class Ranking(Exposures):
                 UPDATE {self.scores} SET opportunity_score='0.5' WHERE id='s3';
                 INSERT INTO {self.scores}(id,opportunity_score,score_date,event_id,company_id,feature_ref)
                 VALUES ('s6','-5e-324','2024-01-31','e2','c2','below cutoff')""")
+        if self.adjusted:
+            labels = ', '.join(f'r.{label}' for label in LABELS)
+            self.query = (f"SELECT {labels}, r.opportunity_score + r.evidence_quality * FLOAT8 '0.08' "
+                          f"AS adjusted_score FROM ({self.query}) r")
+            self.sql(f"""UPDATE {self.scores} SET evidence_quality='-0' WHERE id='s2';
+                UPDATE {self.scores} SET evidence_quality=NULL WHERE id='s3'""")
         if self.magnitude:
             self.query = self.query.replace(
                 'ece.validation_status', 'ece.validation_status, abs(os.opportunity_score) AS magnitude')
@@ -80,7 +87,8 @@ class Ranking(Exposures):
                     ELSE opportunity_score END""")
 
     def verify(self):
-        extra = ('scaled_score' if self.scaling else 'magnitude' if self.magnitude
+        extra = ('adjusted_score' if self.adjusted else 'scaled_score' if self.scaling
+                 else 'magnitude' if self.magnitude
                  else 'bounded_score' if self.clamp else None)
         self.verify_native([*LABELS, extra] if extra else LABELS)
         events = dict(self.read_rows('id,name', self.events))
@@ -117,13 +125,18 @@ class Ranking(Exposures):
                     payload = (*payload, abs(value))
                 if self.scaling:
                     payload = (*payload, value * 0.08 if score is not None else None)
+                if self.adjusted:
+                    evidence_quality = rest[5]
+                    adjusted = (value + float(evidence_quality) * 0.08
+                                if score is not None and evidence_quality is not None else None)
+                    payload = (*payload, adjusted)
                 ranked.append((key, payload))
         actual = self.read_rows(
             'opportunity_score::text,score_date::text,event_id,event_name,company_name,company_id,'
             f'{measure_fields},model_version,feature_ref,evidence_refs::text,validation_status'
-            + (f',{extra}::text' if self.scaling or self.magnitude else ',bounded_score' if self.clamp else ''),
+            + (f',{extra}::text' if self.adjusted or self.scaling or self.magnitude else ',bounded_score' if self.clamp else ''),
             self.name + '.groups')
-        if self.magnitude or self.scaling:
+        if self.adjusted or self.magnitude or self.scaling:
             actual = [(*row[:-1], None if row[-1] is None else float(row[-1])) for row in actual]
         if self.winners:
             by_company = {}
@@ -163,6 +176,7 @@ def qualify(output, command, mode):
             ],
             final=f"DELETE FROM {s} WHERE id IN ('s2','s4'); UPDATE {s} SET opportunity_score='-0' WHERE id='s3'"
             + (f"; DELETE FROM {s} WHERE id='s6'" if fixture.scaling else '')
+            + (f"; UPDATE {s} SET evidence_quality='0.8' WHERE id='s3'" if fixture.adjusted else '')
             + (f"; INSERT INTO {x}(id,event_id,company_id,evidence_refs,validation_status) "
                "VALUES ('restored','e1','c1','[]','restored')" if fixture.optional_exposure else ''),
             normalized=fixture.query.replace('SELECT', 'select'),
@@ -175,4 +189,4 @@ def qualify(output, command, mode):
 
 
 if __name__ == '__main__':
-    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners', 'optional-exposure', 'magnitude', 'scaling')), qualify)
+    run_modes(select_cases(('ranking', 'threshold', 'clamp', 'winners', 'optional-exposure', 'magnitude', 'scaling', 'adjusted')), qualify)
