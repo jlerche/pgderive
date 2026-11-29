@@ -5,6 +5,7 @@ import { TableLoading } from "./table-loading.jsx";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useObservationClock, useLiveResource } from "./resources.js";
 import { StatusBadge, queryStatuses } from "./status.jsx";
+import { observationHealth } from "./operational-values.js";
 import { outputCount } from "./output-count.js";
 import { timestamp } from "./operational.jsx";
 
@@ -52,7 +53,8 @@ export function Queries({ connectionId = null }) {
           <thead><tr><th scope="col">Name</th><th scope="col">Status</th>{!connectionId && <th scope="col">Connection</th>}<th scope="col" className="numeric">Rows</th><th scope="col">Last source commit</th><th scope="col">Created</th></tr></thead>
           <tbody>{items.map((query) => <tr key={query.id}>
             <td><Link className="row-link" to={base + "/queries/" + query.id}>{query.name}</Link><span className="query-list-secondary">Publication: {query.publication}</span></td>
-            <td><StatusBadge state={query.state} /></td>
+            <td><StatusBadge state={query.state} />{query.state === "running" && !observationHealth(query, observationNow, requestedAt, error).stale &&
+              query.operational?.idle_wal_warning && <div className="field-help">Idle query retaining WAL</div>}</td>
             {!connectionId && <td><Link to={base + "/connections/" + query.connection_id}>{query.connection_name}</Link><Endpoint endpoint={query.connection_endpoint} /></td>}
             <CountCell count={query.output_count} elapsedMs={Math.max(0, observationNow - (requestedAt ?? observationNow))} failed={Boolean(error)} />
             <td>{query.operational?.source_commit_at

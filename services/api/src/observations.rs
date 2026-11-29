@@ -1,6 +1,31 @@
 //! Customer-safe projection of the engine's production status contract.
 use serde_json::{Value, json};
 
+// Carry the idle window across observations of the same slot and published LSN.
+pub const RECORD_RUNNING: &str = "
+    UPDATE maintained_queries
+    SET state=$2, error=NULL, error_diagnostic=NULL, heartbeat=now(),
+        operational=(
+            SELECT $3::jsonb || jsonb_build_object(
+                'publication_unchanged_since', since,
+                'idle_wal_warning', COALESCE(
+                    clock_timestamp()-since >= interval '15 minutes'
+                    AND ($3::jsonb->>'retained_wal_bytes')::numeric >= 67108864,
+                    false))
+            FROM (SELECT CASE
+                WHEN $2 <> 'running' OR $3::jsonb->>'slot_name' IS NULL
+                    OR $3::jsonb->>'end_lsn' IS NULL THEN NULL
+                WHEN state='running'
+                    AND operational->>'slot_name' = $3::jsonb->>'slot_name'
+                    AND operational->>'end_lsn' = $3::jsonb->>'end_lsn'
+                    THEN COALESCE((operational->>'publication_unchanged_since')::timestamptz,
+                                  observed_at, clock_timestamp())
+                ELSE clock_timestamp()
+            END AS since) AS idle
+        ),
+        observed_at=clock_timestamp()
+    WHERE id=$1 AND generation=$4 AND desired_state='running'";
+
 pub fn summary(status: &Value) -> Value {
     let health = &status["health"];
     let worker = &health["worker"];
@@ -53,5 +78,46 @@ mod tests {
         assert!(!value.to_string().contains("private"));
         assert!(summary(&json!({}))["end_lsn"].is_null());
         assert!(summary(&json!({"progress":{"commit_lsn":"0/100","end_lsn":"0/100","xid":null}}))["commit_lsn"].is_null());
+    }
+
+    #[tokio::test]
+    async fn idle_retention_requires_elapsed_time_and_resets_on_progress() -> anyhow::Result<()> {
+        let (_fixture, client) = crate::test_postgres::fixture().await?;
+        client
+            .batch_execute(
+                "
+            CREATE TEMP TABLE maintained_queries (
+                id bigint, state text, heartbeat timestamptz, error text, error_diagnostic jsonb,
+                operational jsonb, observed_at timestamptz, generation bigint, desired_state text
+            );
+            INSERT INTO maintained_queries (id,state,generation,desired_state)
+            VALUES (1,'running',1,'running')",
+            )
+            .await?;
+        let check = client
+            .prepare("SELECT operational->'idle_wal_warning' FROM maintained_queries")
+            .await?;
+        let record = client.prepare(super::RECORD_RUNNING).await?;
+        for (slot, lsn, bytes, backdate, warning) in [
+            ("first", "0/42", "67108864", false, false),
+            ("first", "0/42", "67108863", true, false),
+            ("first", "0/42", "67108864", false, true),
+            ("first", "0/43", "67108864", false, false),
+            ("first", "0/43", "67108864", true, true),
+            ("second", "0/43", "67108864", false, false),
+        ] {
+            if backdate {
+                client.execute(
+                    "UPDATE maintained_queries SET operational=jsonb_set(operational, '{publication_unchanged_since}', to_jsonb(clock_timestamp()-interval '16 minutes'))", &[],
+                ).await?;
+            }
+            let sample = json!({"slot_name":slot,"end_lsn":lsn,"retained_wal_bytes":bytes});
+            client
+                .execute(&record, &[&1_i64, &"running", &sample, &1_i64])
+                .await?;
+            let result: serde_json::Value = client.query_one(&check, &[]).await?.try_get(0)?;
+            assert_eq!(result, warning, "sample {sample}");
+        }
+        Ok(())
     }
 }

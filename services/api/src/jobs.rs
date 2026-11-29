@@ -217,7 +217,7 @@ async fn maintain(
                             && status["worker_attempt"]["diagnostics"]["phase"] == "running";
                         let observed = if running { "running" } else { "provisioning" };
                         let observation = crate::observations::summary(&status);
-                        database.execute("UPDATE maintained_queries SET state=$2,error=NULL,error_diagnostic=NULL,heartbeat=now(),operational=$3,observed_at=clock_timestamp() WHERE id=$1 AND generation=$4 AND desired_state='running'", &[&id,&observed,&observation,&generation]).await?;
+                        database.execute(crate::observations::RECORD_RUNNING, &[&id,&observed,&observation,&generation]).await?;
                     }
                     _ => {
                         database.execute("UPDATE maintained_queries SET state='provisioning',heartbeat=now() WHERE id=$1 AND generation=$2 AND desired_state='running'", &[&id,&generation]).await?;

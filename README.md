@@ -90,11 +90,11 @@ visible only after that transaction commits. It excludes subsequent sink writes 
 round trip and does not measure unpublished work. A snapshot or older progress
 record has no sample until the next source transaction is published.
 
-On the query overview, a warning appears after at least one minute of fresh
-observations for the same slot and published position with at least 1 MiB of
-retained WAL growth. The dashboard tracks this while the overview is open.
-Progress, slot or generation changes, missing observations, or a drop in
-retained WAL restart the comparison.
+The query overview and list warn when a running query’s slot retains at least 64 MiB
+and the published position has stayed unchanged across worker observations for
+at least 15 minutes. The control database stores the observation window even
+while the dashboard is closed. A new slot or published position starts a new
+window. Retained WAL can include unrelated writes and open transactions.
 
 Exact row counts are collected in the API background and cached in the control
 PostgreSQL database. Each bounded source read uses a three-second statement

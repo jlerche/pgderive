@@ -33,7 +33,7 @@ export function closeDisclosure(event) {
   details.querySelector("summary")?.focus();
 }
 
-export function Disclosure({ label, children, className = "", icon: Icon, iconOnly = false, accessibleLabel }) {
+export function Disclosure({ label, children, className = "", icon: Icon, iconOnly = false, accessibleLabel, onTriggerKeyDown }) {
   return <details className={"console-disclosure " + className} onBlur={(event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
   }} onKeyDown={(event) => {
@@ -42,7 +42,7 @@ export function Disclosure({ label, children, className = "", icon: Icon, iconOn
       closeDisclosure(event);
     }
   }}>
-    <summary className={"button secondary" + (iconOnly ? " icon-button" : "")} aria-label={accessibleLabel || (iconOnly ? label : undefined)}>
+    <summary onKeyDown={onTriggerKeyDown} className={"button secondary" + (iconOnly ? " icon-button" : "")} aria-label={accessibleLabel || (iconOnly ? label : undefined)}>
       {Icon && <Icon />}{!iconOnly && <>{label}<ChevronDown /></>}
     </summary>
     <div className="disclosure-options">{children}</div>
@@ -51,11 +51,20 @@ export function Disclosure({ label, children, className = "", icon: Icon, iconOn
 
 export function ChoiceField({ label, name, value, options, onChange, placeholder = "Choose an option", disabled = false }) {
   const choice = options.find((option) => option.value === value);
+  function focusOptions(event) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const details = event.currentTarget.closest("details");
+    if (!details) return;
+    event.preventDefault();
+    details.open = true;
+    const buttons = details.querySelectorAll(".disclosure-options button");
+    buttons[event.key === "ArrowDown" ? 0 : buttons.length - 1]?.focus();
+  }
   return <div className="choice-field">
     <span>{label}</span>
     {name && <input type="hidden" name={name} value={choice?.value ?? ""} />}
     {disabled || !options.length ? <button type="button" className="secondary choice-disabled" disabled>{choice?.label ?? placeholder}<ChevronDown /></button>
-      : <Disclosure label={choice?.label ?? placeholder} accessibleLabel={label + ": " + (choice?.label ?? placeholder)} className="choice-menu">
+      : <Disclosure label={choice?.label ?? placeholder} accessibleLabel={label + ": " + (choice?.label ?? placeholder)} className="choice-menu" onTriggerKeyDown={focusOptions}>
         <div role="group" aria-label={label} onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();

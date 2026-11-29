@@ -16,6 +16,8 @@ mod query_edit;
 mod query_errors;
 mod results;
 mod sources;
+#[cfg(test)]
+mod test_postgres;
 
 use std::sync::Arc;
 

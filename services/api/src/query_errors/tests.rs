@@ -22,53 +22,10 @@ fn untyped_source_and_worker_errors_never_echo_private_details() {
     );
 }
 
-struct PostgresFixture(String);
-impl Drop for PostgresFixture {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("docker")
-            .args(["rm", "-f", &self.0])
-            .output();
-    }
-}
-async fn fixture() -> anyhow::Result<(PostgresFixture, pgderive::SqlConnection)> {
-    let output = std::process::Command::new("docker")
-        .args([
-            "run",
-            "--rm",
-            "-d",
-            "--tmpfs",
-            "/var/lib/postgresql/data",
-            "-e",
-            "POSTGRES_PASSWORD=diagnostic_fixture",
-            "-p",
-            "127.0.0.1::5432",
-            "postgres:17",
-        ])
-        .output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        "Could not start isolated diagnostic PostgreSQL"
-    );
-    let fixture = PostgresFixture(String::from_utf8(output.stdout)?.trim().to_owned());
-    let port = std::process::Command::new("docker")
-        .args(["port", &fixture.0, "5432/tcp"])
-        .output()?;
-    let address = String::from_utf8(port.stdout)?;
-    let address = address.trim();
-    let dsn = format!("postgresql://postgres:diagnostic_fixture@{address}/postgres");
-    for _ in 0..100 {
-        if let Ok(client) = crate::execution::connect(&dsn).await {
-            return Ok((fixture, client));
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    anyhow::bail!("Isolated diagnostic PostgreSQL did not become ready")
-}
-
 #[tokio::test]
 async fn real_postgres_codes_and_only_original_submitted_positions_are_exposed()
 -> anyhow::Result<()> {
-    let (_fixture, client) = fixture().await?;
+    let (_fixture, client) = crate::test_postgres::fixture().await?;
     let sql = "SELECT '😀'::text,\n unknown_diagnostic_column";
     let error = match client.prepare(sql).await {
         Err(error) => anyhow::Error::from(error),
