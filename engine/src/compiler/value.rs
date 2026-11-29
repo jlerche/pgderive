@@ -58,6 +58,7 @@ pub(super) fn float8_arithmetic(
     let left = left.parse::<f64>()?;
     let right = right.parse::<f64>()?;
     let (result, name) = match operation {
+        Arithmetic::Add => (left + right, "addition"),
         Arithmetic::Multiply => (left * right, "multiplication"),
         Arithmetic::Subtract => (left - right, "subtraction"),
         Arithmetic::Divide => {
