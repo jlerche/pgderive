@@ -117,7 +117,10 @@ currency conversion with a typed float8 rate and an integer price.
 Binary `+`, `-`, `*`, and `/` promote a smallint, integer, or bigint
 operand to float8 when the other operand is already float8. An explicit
 cast and the equivalent implicit promotion share registration identity.
-Other mixed-type float8 coercions remain outside this slice.
+A scalar comparison also promotes an integral operand when the other
+operand is float8. This includes typed or integral literal price thresholds
+in the Nexmark q1 conversion. Other mixed-type float8 coercions remain
+outside these slices.
 
 ## Relational capabilities
 

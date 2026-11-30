@@ -54,6 +54,9 @@ impl Operand {
         if self.contextual { None } else { Some(self.value.oid) }
     }
     pub(in crate::compiler) fn coerce(self, oid: u32) -> Result<Typed> {
+        if oid == 701 && matches!(self.value.oid, 20 | 21 | 23) {
+            return self.value.coerce_common(oid);
+        }
         if self.contextual {
             return if matches!(self.value.value, Value::Collate { .. }) {
                 self.value.coerce_common(oid)

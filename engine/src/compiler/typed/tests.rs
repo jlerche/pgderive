@@ -739,6 +739,24 @@ fn binary_float8_arithmetic_promotes_integral_operands_in_place() -> Result<()> 
 }
 
 #[test]
+fn mixed_integral_float8_comparisons_preserve_sql_truth() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        ("FLOAT8 '-0' = 0", Some("t")),
+        ("0::smallint < FLOAT8 '5e-324'", Some("t")),
+        ("FLOAT8 '2.5' > 3::bigint", Some("f")),
+        ("9007199254740993 = FLOAT8 '9007199254740992'", Some("t")),
+        ("NULL::integer >= FLOAT8 '1'", None),
+    ] {
+        let value = expression(sql)?;
+        assert_eq!(value.oid(), 16, "{sql}");
+        assert_eq!(value.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
+    assert!(expression("FLOAT8 '1' = 1::numeric").is_err());
+    Ok(())
+}
+
+#[test]
 fn float8_coalesce_preserves_selected_representation_and_type() -> Result<()> {
     let row = crate::transaction::Row::new();
     for (sql, expected) in [

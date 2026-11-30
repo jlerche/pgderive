@@ -227,7 +227,15 @@ fn between(
 }
 
 pub(super) fn comparison_operands(left: Operand, right: Operand) -> Result<(Scalar, Scalar)> {
-    let oid = comparison_oid(left.oid(), right.oid(), [left.literal_oid(), right.literal_oid()])?;
+    let types = [
+        left.oid().unwrap_or_else(|| left.literal_oid()),
+        right.oid().unwrap_or_else(|| right.literal_oid()),
+    ];
+    let oid = if types.contains(&701) && types.iter().all(|oid| matches!(oid, 20 | 21 | 23 | 701)) {
+        701
+    } else {
+        comparison_oid(left.oid(), right.oid(), [left.literal_oid(), right.literal_oid()])?
+    };
     Ok((left.coerce(oid)?, right.coerce(oid)?))
 }
 pub(super) fn case_match(test: &Scalar, candidate: Operand) -> Result<Scalar> {
