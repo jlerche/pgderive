@@ -34,13 +34,13 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
   const rate = latest && Number.isFinite(Number(latest.changes)) ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(Number(latest.changes) / 60) : null;
   const caughtUp = healthy && observation.wal_distance_bytes != null && Number(observation.wal_distance_bytes) === 0;
   const lag = publicationLag(observation);
-  const noSourceChanges = healthy && !observation.commit_lsn &&
+  const noSourceChanges = lag == null && healthy && !observation.commit_lsn &&
     (caughtUp || (observation.resume_lsn != null && observation.resume_lsn !== observation.end_lsn));
-  const lagText = lag == null ? (noSourceChanges ? "No source changes published" : "Awaiting first sample")
+  const lagText = lag == null ? (noSourceChanges && caughtUp ? "Idle" : "—")
     : lag < 1000 ? lag + " ms" : (lag / 1000).toFixed(1) + " s";
-  const idleResume = observation?.resume_lsn && observation.resume_lsn !== observation.checkpoint_lsn;
   const showRetainedMetric = rate == null && observation?.retained_wal_bytes != null;
-  const lagNote = healthy ? (caughtUp ? "Up to date" : "Observed " + Math.floor(age) + "s ago")
+  const lagNote = noSourceChanges ? "No source changes published"
+    : healthy ? (lag == null ? "Awaiting first sample" : caughtUp ? "Up to date" : "Observed " + Math.floor(age) + "s ago")
     : (stale || query.state === "running" ? healthLabel : null);
   const slotNote = observation?.slot_active == null ? null
     : (stale ? "Slot last seen " : "Slot ") + (observation.slot_active ? "active" : "inactive");
@@ -68,20 +68,19 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
       <section><h2 className="inline-label">Source progress <InfoTip label="About source progress">WAL distance measures bytes beyond the processed source position. Retained WAL measures bytes kept by the replication slot. Both can include unrelated writes.</InfoTip></h2><dl className="details-grid compact-details">
         <Entry label="Published end LSN" value={observation?.end_lsn} mono />
         <Entry label="Last published source commit time" value={observation?.source_commit_at && <RelativeTime value={observation.source_commit_at} now={wallNow} />} />
+        <Entry label="Engine heartbeat" value={observation?.heartbeat_at && <RelativeTime value={observation.heartbeat_at} now={wallNow} />} />
+        <Entry label="Slot active at observation" value={observation?.slot_active == null ? null : <span className="inline-label"><span className={"health-indicator " + (observation.slot_active ? "healthy" : "")} aria-hidden="true" />{observation.slot_active ? "Active" : "Inactive"}</span>} />
       </dl>
       {observation && <details className="source-progress-details">
         <summary className="chevron-summary"><ChevronDown />Details</summary>
-        {idleResume && <p className="field-help">Safe resume can advance after Pgderive checkpoints the published results and decodes additional WAL without finding another committed transaction for this query. Published end records the most recent result publication.</p>}
         <dl className="details-grid compact-details">
           <Entry label="Engine phase" value={phases[observation?.phase]} />
           <Entry label="Last published source commit LSN" value={observation?.commit_lsn} mono />
           <Entry label="Checkpoint LSN" value={observation?.checkpoint_lsn} mono />
-          <Entry label="Safe resume LSN" value={observation?.resume_lsn} mono />
+          <Entry label={<>Safe resume LSN <InfoTip label="About safe resume LSN">Where Pgderive can safely resume reading WAL. While the query is idle, this position can move ahead of the last publication.</InfoTip></>} value={observation?.resume_lsn} mono />
           <Entry label="Logical time" value={observation?.logical_time} />
-          <Entry label="Engine heartbeat" value={observation?.heartbeat_at && <RelativeTime value={observation.heartbeat_at} now={wallNow} />} />
           <Entry label="Source observation" value={observation?.source_observed_at && <RelativeTime value={observation.source_observed_at} now={wallNow} />} />
           <Entry label="Replication slot">{observation?.slot_name && <div className="slot-value"><code title={observation.slot_name}>{observation.slot_name}</code><CopyButton value={observation.slot_name} label="Copy replication slot name" /></div>}</Entry>
-          <Entry label="Slot active at observation" value={observation?.slot_active == null ? null : <span className="inline-label"><span className={"health-indicator " + (observation.slot_active ? "healthy" : "")} aria-hidden="true" />{observation.slot_active ? "Active" : "Inactive"}</span>} />
           <Entry label="WAL distance" value={observation?.wal_distance_bytes != null && observation.wal_distance_bytes !== observation.retained_wal_bytes ? byteSize(observation.wal_distance_bytes) : null} />
           {!showRetainedMetric && <Entry label="Retained WAL" value={observation?.retained_wal_bytes != null ? byteSize(observation.retained_wal_bytes) : null} />}
         </dl>
@@ -103,5 +102,5 @@ function Metric({ icon: Icon, label, value, note, children }) {
 }
 function Entry({ label, value, mono, children }) {
   if (children == null && (value == null || value === "")) return null;
-  return <div><dt>{label}</dt><dd className={mono ? "mono" : undefined}>{children ?? value}</dd></div>;
+  return <div><dt className={typeof label === "string" ? undefined : "inline-label"}>{label}</dt><dd className={mono ? "mono" : undefined}>{children ?? value}</dd></div>;
 }

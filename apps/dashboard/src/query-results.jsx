@@ -1,4 +1,4 @@
-import { Copy, Download } from "lucide-react";
+import { Copy, Download, KeyRound } from "lucide-react";
 import { closeDisclosure, Disclosure, InfoTip } from "./console-controls.jsx";
 import React, { useEffect, useState } from "react";
 import { TableLoading } from "./table-loading.jsx";
@@ -74,8 +74,8 @@ export function QueryResults({ path, queryId }) {
         {rowCount(result.rows)}{result.has_more ? " (limited to 100)" : ""} · {stale ? "Last checked" : "Checked"} {checked} ago</p>
       <p className="sample-change-status" role="status">{current.comparable && (added.size || current.removed) ? `${added.size} ${added.size === 1 ? "row" : "rows"} appeared · ${current.removed} ${current.removed === 1 ? "row" : "rows"} left the sample since the previous refresh.` : ""}</p>
       {result.rows.length === 0 ? <p>No result rows yet.</p> : <div className="table-wrap results-table"><table>
-        <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}{result.proven_key?.includes(column.name) && <span className="result-key-marker" title="Part of the proven result key">Key</span>}<span className="result-column-type">{column.type}</span></th>)}</tr></thead>
-        <tbody>{result.rows.map((row, index) => <tr key={index} className={added.has(index) ? "sample-row-added" : undefined} title={added.has(index) ? "New in this sample" : undefined}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</td>)}</tr>)}</tbody>
+        <thead><tr>{result.columns.map((column) => <th key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}>{column.name}{result.proven_key?.includes(column.name) && <span className="result-key-marker" title="Part of the proven result key"><KeyRound aria-hidden="true" /><span className="sr-only"> (part of the proven result key)</span></span>}<span className="result-column-type">{column.type}</span></th>)}<th className="result-filler" aria-hidden="true" /></tr></thead>
+        <tbody>{result.rows.map((row, index) => <tr key={index} className={added.has(index) ? "sample-row-added" : undefined} title={added.has(index) ? "New in this sample" : undefined}>{result.columns.map((column) => <td key={column.name} className={isNumeric(column.type) ? "numeric" : undefined}><span className="result-cell-value">{row[column.name] == null ? <span className="muted">NULL</span> : resultValue(row[column.name], column.type)}</span></td>)}<td className="result-filler" aria-hidden="true" /></tr>)}</tbody>
       </table></div>}
     </>}
   </section>;

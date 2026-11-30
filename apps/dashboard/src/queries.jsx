@@ -71,7 +71,7 @@ function QueryForm({ connections, loadError }) {
             <SqlEditor value={sql} onChange={(value) => { setSql(value); setError(""); }} disabled={pending} diagnostic={error?.diagnostic} describedBy={error ? "sql-editor-help query-error" : "sql-editor-help"} />
           </Suspense>
           <input type="hidden" name="sql" value={sql} />
-          <span className="field-help" id="sql-editor-help">PostgreSQL syntax · ⌘/Ctrl+Enter to create · 64 KiB maximum</span>
+          <span className="field-help" id="sql-editor-help"><a href="/support/sql" target="_blank" rel="noopener">PostgreSQL syntax</a> · ⌘/Ctrl+Enter to create · 64 KiB maximum</span>
         </div>
       </fieldset>
       <QueryError error={error} sql={sql} id="query-error" connectionHref={base + "/connections/" + connectionId} />
