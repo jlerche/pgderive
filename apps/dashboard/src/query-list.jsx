@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, Table2 } from "lucide-react";
+import { ChevronRight, Plus, FileCode } from "lucide-react";
 import { ChoiceField, RelativeTime } from "./console-controls.jsx";
 import React from "react";
 import { TableLoading } from "./table-loading.jsx";
@@ -39,7 +39,7 @@ export function Queries({ connectionId = null }) {
     {error && <p role="alert">{error}</p>}
     {!scoped && !error && <TableLoading label="Loading queries" columns={connectionId ? 5 : 6} />}
     {scoped && <>
-      {scoped.length === 0 ? <div className="empty-state"><Table2 className="empty-icon" /><h2>Create your first query</h2><p>Choose a connection and write the SQL you want pgderive to maintain.</p><Link to={create}>New query <ChevronRight /></Link></div> : <>
+      {scoped.length === 0 ? <div className="empty-state"><FileCode className="empty-icon" /><h2>Create your first query</h2><p>Choose a connection and write the SQL you want Pgderive to maintain.</p><Link to={create}>New query <ChevronRight /></Link></div> : <>
         <div className="query-list-filters" role="search" aria-label="Filter queries">
           <label>Search<input type="search" value={text} onChange={(event) => update("q", event.target.value)} placeholder="Query, connection, database, or publication" /></label>
           <ChoiceField label="Status" value={status} onChange={(value) => update("status", value)} options={[
@@ -49,7 +49,7 @@ export function Queries({ connectionId = null }) {
           {filtered && <button className="secondary" onClick={clear}>Clear filters</button>}
         </div>
         <p className="field-help" role="status">{items.length} of {scoped.length} {scoped.length === 1 ? "query" : "queries"}{error ? " · Refresh failed; showing the last loaded list." : ""}</p>
-        {items.length === 0 ? <div className="empty-state"><Table2 className="empty-icon" /><h2>No matching queries</h2><p>Try another search or status.</p><button className="secondary" onClick={clear}>Clear filters</button></div> : <div className="table-wrap"><table className="query-list-table linked-rows">
+        {items.length === 0 ? <div className="empty-state"><FileCode className="empty-icon" /><h2>No matching queries</h2><p>Try another search or status.</p><button className="secondary" onClick={clear}>Clear filters</button></div> : <div className="table-wrap"><table className="query-list-table linked-rows">
           <thead><tr><th scope="col">Name</th><th scope="col">Status</th>{!connectionId && <th scope="col">Connection</th>}<th scope="col" className="numeric">Rows</th><th scope="col">Last source commit</th><th scope="col">Created</th></tr></thead>
           <tbody>{items.map((query) => <tr key={query.id}>
             <td><Link className="row-link" to={base + "/queries/" + query.id}>{query.name}</Link><span className="query-list-secondary">Publication: {query.publication}</span></td>

@@ -1,4 +1,4 @@
-import { BookOpen, Check, ChevronsUpDown, ExternalLink, Inbox, LogOut, MailCheck, Menu, Plug, Plus, Settings, Table2, X } from "lucide-react";
+import { BookOpen, Check, ChevronsUpDown, Database, FileCode, Inbox, LogOut, MailCheck, Menu, Plus, Settings, X } from "lucide-react";
 import { Wordmark } from "./console-controls.jsx";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -192,7 +192,7 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }}>
             <summary aria-label="Switch organization"><span className="avatar">{organization.name.slice(0, 1).toUpperCase()}</span><span className="identity">{organization.name}</span><ChevronsUpDown /></summary>
-            <div className="organization-options" onClick={(event) => {
+            <div className="disclosure-options organization-options" onClick={(event) => {
               if (event.target.closest("a")) event.currentTarget.closest("details").open = false;
             }}>
               {organizations.map(({ id, name, slug }) => <Link key={id}
@@ -208,10 +208,9 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
           setNavigationOpen(false);
           navigationToggle.current?.focus();
         }}>
-          <Link to={base + "/queries"} aria-current={section === "queries" ? "page" : undefined}><Table2 />Queries</Link>
-          <Link to={base + "/connections"} aria-current={section === "connections" ? "page" : undefined}><Plug />Connections</Link>
+          <Link to={base + "/queries"} aria-current={section === "queries" ? "page" : undefined}><FileCode />Queries</Link>
+          <Link to={base + "/connections"} aria-current={section === "connections" ? "page" : undefined}><Database />Connections</Link>
           <Link to={base + "/settings"} aria-current={section === "settings" ? "page" : undefined}><Settings />Settings</Link>
-          <a href="/support/sql" target="_blank" rel="noopener"><BookOpen />SQL docs<ExternalLink className="external-icon" /></a>
         </nav>
         <details className="account" onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
@@ -222,9 +221,10 @@ function Shell({ user, organizations, onSignOut, error, onUpdated, onMembershipC
           event.currentTarget.querySelector("summary")?.focus();
         }}>
           <summary aria-label="Account options"><span className="avatar" aria-hidden="true">{Array.from(user.name?.trim() || user.email)[0]?.toLocaleUpperCase()}</span><span className="identity"><strong>{user.name || user.email}</strong><small>{user.email}</small></span><ChevronsUpDown /></summary>
-          <div className="account-options">
+          <div className="disclosure-options account-options">
             {!user.emailVerified && <Link to="/verify-email"><MailCheck />Verify email</Link>}
             <Link to="/invitations"><Inbox />Your invitations</Link>
+            <a href="/support/sql" target="_blank" rel="noopener"><BookOpen />SQL docs<span className="sr-only"> (opens in a new tab)</span></a>
             <hr />
             <button type="button" className="secondary" aria-disabled={pending} onClick={leave}><LogOut />{pending ? "Signing out…" : "Sign out"}</button>
             {signOutError && <p role="alert">{signOutError}</p>}

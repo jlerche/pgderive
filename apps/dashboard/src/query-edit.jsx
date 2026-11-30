@@ -54,7 +54,7 @@ export function EditForm({ query, path, base, deleting, onCancel, pendingRef }) 
     <p className="muted">{query.connection_name} · Publication <code>{query.publication}</code></p>
     {!available ? <p role="status">Another query operation is pending. <Link to={detail}>Return to the query</Link>.</p> : <form onSubmit={submit}>
       {deleting ? <>
-        <p>The worker will stop, then pgderive will remove the query’s destination results, replication slots, and engine state. Source tables are preserved. This cannot be undone.</p>
+        <p>The worker will stop, then Pgderive will remove the query’s destination results, replication slots, and engine state. Source tables are preserved. This cannot be undone.</p>
         <label>Type <strong>{query.name}</strong> to confirm<input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" disabled={pending} required /></label>
       </> : <>
         <p className="field-help inline-label">Saving rebuilds the query. <InfoTip label="About rebuilding">The worker stops and builds a new snapshot. The existing result remains until cutover. Changing columns replaces the destination table, so consumers must rediscover its schema and resnapshot. Dependencies may prevent cleanup.</InfoTip></p>

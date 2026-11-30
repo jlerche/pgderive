@@ -1,6 +1,6 @@
 import React, { useSyncExternalStore } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
-import { Disclosure } from "./console-controls.jsx";
+import { closeDisclosure, Disclosure } from "./console-controls.jsx";
 
 const storageKey = "pgderive-theme";
 const root = document.documentElement;
@@ -33,10 +33,10 @@ function changeTheme(value) {
   try { localStorage.setItem(storageKey, value); } catch { /* Keep the in-page choice. */ }
 }
 
-export function ThemeOptions() {
+function ThemeOptions() {
   const theme = useSyncExternalStore(subscribe, currentPreference);
   return <div className="theme-options" role="group" aria-label="Appearance">
-    {options.map(([value, label, Icon]) => <button key={value} type="button" className="secondary" aria-pressed={theme === value} onClick={() => changeTheme(value)}><Icon />{label}</button>)}
+    {options.map(([value, label, Icon]) => <button key={value} type="button" className="secondary" aria-pressed={theme === value} onClick={(event) => { changeTheme(value); closeDisclosure(event); }}><Icon />{label}</button>)}
   </div>;
 }
 

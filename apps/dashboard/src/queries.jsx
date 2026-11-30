@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Plug, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Database, Plus } from "lucide-react";
 import { ChoiceField, CopyButton, InfoTip } from "./console-controls.jsx";
 import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
@@ -53,10 +53,10 @@ function QueryForm({ connections, loadError }) {
     finally { if (mounted.current) setPending(false); }
   }
   return <div className="form-page query-editor">
-    <h1>New query</h1><p className="muted">pgderive will build the initial result and keep it up to date as your data changes.</p>
+    <h1>New query</h1><p className="muted">Pgderive will build the initial result and keep it up to date as your data changes.</p>
     {loadError && <p role="alert">{loadError}</p>}
     {!connections && !loadError && <p role="status">Loading connections…</p>}
-    {connections?.length === 0 && <div className="empty-state"><h2>Add a connection first</h2><p>A query needs a PostgreSQL connection.</p><Link className="button" to={base + "/connections/new"}><Plus />Add connection</Link></div>}
+    {connections?.length === 0 && <div className="empty-state"><Database className="empty-icon" /><h2>Add a connection first</h2><p>A query needs a PostgreSQL connection.</p><Link className="button" to={base + "/connections/new"}><Plus />Add connection</Link></div>}
     {connections?.length > 0 && <form onSubmit={create}>
       <fieldset className="query-fields" disabled={pending}>
         <div className="form-columns">
@@ -125,5 +125,5 @@ export function QueryDetail() {
 }
 
 function ConnectionLink({ query, base }) {
-  return <div className="query-connection"><Link to={base + "/connections/" + query.connection_id}><Plug />{query.connection_name}</Link>{query.publication && <><span aria-hidden="true">·</span><span>Publication <code>{query.publication}</code></span></>}</div>;
+  return <div className="query-connection"><Link to={base + "/connections/" + query.connection_id}><Database />{query.connection_name}</Link>{query.publication && <><span aria-hidden="true">·</span><span>Publication <code>{query.publication}</code></span></>}</div>;
 }

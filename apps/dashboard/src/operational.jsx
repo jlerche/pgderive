@@ -1,3 +1,4 @@
+import { Activity, ChevronDown, HardDrive, Rows3, Timer } from "lucide-react";
 import React from "react";
 import { useObservationClock, useLiveResource } from "./resources.js";
 import { observationHealth, publicationLag } from "./operational-values.js";
@@ -37,19 +38,24 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
     (caughtUp || (observation.resume_lsn != null && observation.resume_lsn !== observation.end_lsn));
   const lagText = lag == null ? (noSourceChanges ? "No source changes published" : "Awaiting first sample")
     : lag < 1000 ? lag + " ms" : (lag / 1000).toFixed(1) + " s";
+  const idleResume = observation?.resume_lsn && observation.resume_lsn !== observation.checkpoint_lsn;
   const showRetainedMetric = rate == null && observation?.retained_wal_bytes != null;
+  const lagNote = healthy ? (caughtUp ? "Up to date" : "Observed " + Math.floor(age) + "s ago")
+    : (stale || query.state === "running" ? healthLabel : null);
+  const slotNote = observation?.slot_active == null ? null
+    : (stale ? "Slot last seen " : "Slot ") + (observation.slot_active ? "active" : "inactive");
   return <>
     <div className="metric-grid">
-      <Metric label="Last publication lag" value={lagText} note={<span className="inline-label"><span className={"health-indicator " + (healthy ? "healthy" : "")} aria-hidden="true" />{healthLabel}{caughtUp && " · Up to date"}{age != null && " · " + Math.floor(age) + "s ago"}</span>}>
+      <Metric icon={Timer} label="Last publication lag" value={lagText} note={lagNote}>
         Time from the latest published source commit to the progress write inside its publication transaction.
       </Metric>
-      <Metric label="Result rows" value={count.text} note={count.label}>
+      <Metric icon={Rows3} label="Result rows" value={count.text} note={count.label}>
         {output?.ready ? <>Exact count measured {timestamp(output.measured_at)} at {output.end_lsn}.</> : "Counts are collected in the background with a three-second statement limit."}
       </Metric>
-      {rate != null && <Metric label="Throughput" value={rate + " changes/s"} note={stale ? "Last observed minute" : "Previous completed minute"}>
+      {rate != null && <Metric icon={Activity} label="Throughput" value={rate + " changes/s"} note={stale ? "Last observed minute" : "Previous completed minute"}>
         Published source row changes per second over the previous completed minute.
       </Metric>}
-      {showRetainedMetric && <Metric label="Retained WAL" value={byteSize(observation.retained_wal_bytes)}>
+      {showRetainedMetric && <Metric icon={HardDrive} label="Retained WAL" value={byteSize(observation.retained_wal_bytes)} note={slotNote}>
         WAL PostgreSQL is keeping for this replication slot, including unrelated writes.
       </Metric>}
     </div>
@@ -60,20 +66,27 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
     {observation?.alerts?.length > 0 && <div className="operational-alert" role="alert"><h2>Engine health needs attention</h2><ul>{observation.alerts.map((alert) => <li key={alert}>{alerts[alert] || "The engine reported an unexpected health alert. Contact support."}</li>)}</ul></div>}
     <div className="operational-sections">
       <section><h2 className="inline-label">Source progress <InfoTip label="About source progress">WAL distance measures bytes beyond the processed source position. Retained WAL measures bytes kept by the replication slot. Both can include unrelated writes.</InfoTip></h2><dl className="details-grid compact-details">
-        <Entry label="Engine phase" value={phases[observation?.phase]} />
-        <Entry label="Last published source commit time" value={observation?.source_commit_at && <RelativeTime value={observation.source_commit_at} now={wallNow} />} />
-        <Entry label="Last published source commit LSN" value={observation?.commit_lsn} mono />
         <Entry label="Published end LSN" value={observation?.end_lsn} mono />
-        <Entry label="Checkpoint LSN" value={observation?.checkpoint_lsn} mono />
-        <Entry label="Safe resume LSN" value={observation?.resume_lsn !== observation?.checkpoint_lsn ? observation?.resume_lsn : null} mono />
-        <Entry label="Logical time" value={observation?.logical_time} />
-        <Entry label="Engine heartbeat" value={observation?.heartbeat_at && <RelativeTime value={observation.heartbeat_at} now={wallNow} />} />
-        <Entry label="Source observation" value={observation?.source_observed_at && <RelativeTime value={observation.source_observed_at} now={wallNow} />} />
-        <Entry label="Replication slot">{observation?.slot_name && <div className="slot-value"><code title={observation.slot_name}>{observation.slot_name}</code><CopyButton value={observation.slot_name} label="Copy replication slot name" /></div>}</Entry>
-        <Entry label="Slot active at observation" value={observation?.slot_active == null ? null : <span className="inline-label"><span className={"health-indicator " + (observation.slot_active ? "healthy" : "")} aria-hidden="true" />{observation.slot_active ? "Active" : "Inactive"}</span>} />
-        <Entry label="WAL distance" value={observation?.wal_distance_bytes != null && observation.wal_distance_bytes !== observation.retained_wal_bytes ? byteSize(observation.wal_distance_bytes) : null} />
-        {!showRetainedMetric && <Entry label="Retained WAL" value={observation?.retained_wal_bytes != null ? byteSize(observation.retained_wal_bytes) : null} />}
-      </dl></section>
+        <Entry label="Last published source commit time" value={observation?.source_commit_at && <RelativeTime value={observation.source_commit_at} now={wallNow} />} />
+      </dl>
+      {observation && <details className="source-progress-details">
+        <summary className="chevron-summary"><ChevronDown />Details</summary>
+        {idleResume && <p className="field-help">Safe resume can advance after Pgderive checkpoints the published results and decodes additional WAL without finding another committed transaction for this query. Published end records the most recent result publication.</p>}
+        <dl className="details-grid compact-details">
+          <Entry label="Engine phase" value={phases[observation?.phase]} />
+          <Entry label="Last published source commit LSN" value={observation?.commit_lsn} mono />
+          <Entry label="Checkpoint LSN" value={observation?.checkpoint_lsn} mono />
+          <Entry label="Safe resume LSN" value={observation?.resume_lsn} mono />
+          <Entry label="Logical time" value={observation?.logical_time} />
+          <Entry label="Engine heartbeat" value={observation?.heartbeat_at && <RelativeTime value={observation.heartbeat_at} now={wallNow} />} />
+          <Entry label="Source observation" value={observation?.source_observed_at && <RelativeTime value={observation.source_observed_at} now={wallNow} />} />
+          <Entry label="Replication slot">{observation?.slot_name && <div className="slot-value"><code title={observation.slot_name}>{observation.slot_name}</code><CopyButton value={observation.slot_name} label="Copy replication slot name" /></div>}</Entry>
+          <Entry label="Slot active at observation" value={observation?.slot_active == null ? null : <span className="inline-label"><span className={"health-indicator " + (observation.slot_active ? "healthy" : "")} aria-hidden="true" />{observation.slot_active ? "Active" : "Inactive"}</span>} />
+          <Entry label="WAL distance" value={observation?.wal_distance_bytes != null && observation.wal_distance_bytes !== observation.retained_wal_bytes ? byteSize(observation.wal_distance_bytes) : null} />
+          {!showRetainedMetric && <Entry label="Retained WAL" value={observation?.retained_wal_bytes != null ? byteSize(observation.retained_wal_bytes) : null} />}
+        </dl>
+      </details>}
+      </section>
       <section><h2>Query context</h2><dl className="details-grid">
         <Entry label="Destination table">{query.destination_table && <div className="copy-value"><code>{query.destination_table}</code><CopyButton value={query.destination_table} label="Copy destination table" /></div>}</Entry>
         <Entry label="Publication" value={query.publication} mono />
@@ -85,8 +98,8 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
   </>;
 }
 
-function Metric({ label, value, note, children }) {
-  return <div className="metric"><span className="muted inline-label">{label}<InfoTip label={"About " + label.toLowerCase()}>{children}</InfoTip></span><strong>{value}</strong>{note && <span className="muted">{note}</span>}</div>;
+function Metric({ icon: Icon, label, value, note, children }) {
+  return <div className="metric"><span className="muted inline-label"><Icon aria-hidden="true" />{label}<InfoTip label={"About " + label.toLowerCase()}>{children}</InfoTip></span><strong>{value}</strong>{note && <span className="muted">{note}</span>}</div>;
 }
 function Entry({ label, value, mono, children }) {
   if (children == null && (value == null || value === "")) return null;
