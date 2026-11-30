@@ -115,8 +115,7 @@ pub(super) fn cast(
     if matches!(oid, 1082 | 1114 | 1184 | 1186) {
         return temporal_cast(input, oid, typmod);
     }
-    if oid == 701 {
-        ensure!(matches!(input.oid, 0 | 705), "float8 casts require a string or NULL literal");
+    if oid == 701 && matches!(input.oid, 0 | 705) {
         return Typed::contextual_literal(input, oid);
     }
     if matches!(oid, 20 | 21 | 23) && input.oid == 705 {
@@ -126,6 +125,7 @@ pub(super) fn cast(
         return Typed::contextual_literal(input, oid);
     }
     let valid = match oid {
+        701 => matches!(input.oid, 20 | 21 | 23),
         16 | 2950 => input.oid == oid,
         25 => matches!(input.oid, 0 | 16 | 20 | 21 | 23 | 25 | 705 | 1043 | 2950),
         1043 => matches!(input.oid, 0 | 25 | 1043 | 705),

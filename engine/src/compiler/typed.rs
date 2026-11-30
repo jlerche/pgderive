@@ -357,6 +357,7 @@ pub(super) fn computed(
                         | Value::Coalesce(_)
                         | Value::Call(_)
                         | Value::Binary { .. }
+                        | Value::Cast { .. }
                 ))
             || matches!(
                 typed.oid,

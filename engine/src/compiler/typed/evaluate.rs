@@ -168,6 +168,17 @@ fn cast(value: Native, source: u32, oid: u32, typmod: Option<Modifier>) -> Resul
     if let Some(Modifier::Numeric(typmod)) = typmod {
         return Ok(Native::Numeric(numeric(value)?.constrained(typmod)?));
     }
+    if oid == 701
+        && let Native::Integer(integer) = value
+    {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_precision_loss,
+            reason = "PostgreSQL rounds int8 to the nearest binary64 value"
+        )]
+        let rounded = integer as f64;
+        return Ok(Native::Float8(rounded.to_string()));
+    }
     if oid == 25 {
         match value {
             // PostgreSQL's explicit Boolean cast uses text(bool), which differs from boolout.
