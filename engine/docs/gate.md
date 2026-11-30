@@ -70,7 +70,7 @@ The default worker suite retains 194 result reports plus rebuild and tenant repo
 - Reflex Engine opportunity ranking with a retractable float8 cutoff and exact binary output.
 - Reflex Engine alert threshold audits with saved and NULL-defaulted native float8 thresholds and a native score-margin projection.
 - Reflex Engine opportunity ranking filtered by its configured float8 threshold.
-- Nexmark q1 currency conversion with an explicit integral-to-float8 cast.
+- Nexmark q1 currency conversion with implicit integral-to-float8 promotion and explicit-cast recovery.
 - Reflex Engine opportunity ranking with a native float8 bounded score, score magnitude, float8 scaling, or a weighted evidence adjustment.
 - Highest Reflex opportunity score per company using joined DISTINCT ON, including optional exposure details.
 - Multi-column latest-row LEFT, INNER and CROSS JOIN LATERAL, including all matching rows, distinct payloads, distinct offset pages, cutoff ties, post-cutoff predicates, and a joined left input.

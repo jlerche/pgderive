@@ -635,7 +635,7 @@ fn float8_multiplication_preserves_bits_and_checks_range() -> Result<()> {
     for sql in ["FLOAT8 '1e308' * FLOAT8 '10'", "FLOAT8 '5e-324' * FLOAT8 '0.08'"] {
         assert!(expression(sql).and_then(|value| value.evaluate(&row)).is_err(), "{sql}");
     }
-    assert!(expression("FLOAT8 '1' * 2").is_err());
+    assert!(expression("FLOAT8 '1' * 2::numeric").is_err());
     Ok(())
 }
 
@@ -656,7 +656,7 @@ fn float8_subtraction_preserves_bits_and_checks_range() -> Result<()> {
     assert!(
         overflow.is_err_and(|error| format!("{error:#}").contains("float8 subtraction overflow"))
     );
-    assert!(expression("FLOAT8 '1' - 2").is_err());
+    assert!(expression("FLOAT8 '1' - 2::numeric").is_err());
     Ok(())
 }
 
@@ -678,7 +678,7 @@ fn float8_division_handles_zero_and_range_boundaries() -> Result<()> {
         let result = expression(sql).and_then(|value| value.evaluate(&row));
         assert!(result.is_err_and(|error| format!("{error:#}").contains(diagnostic)), "{sql}");
     }
-    assert!(expression("FLOAT8 '1' / 2").is_err());
+    assert!(expression("FLOAT8 '1' / 2::numeric").is_err());
     Ok(())
 }
 
@@ -697,7 +697,7 @@ fn float8_addition_preserves_bits_and_checks_range() -> Result<()> {
     let overflow =
         expression("FLOAT8 '1e308' + FLOAT8 '1e308'").and_then(|value| value.evaluate(&row));
     assert!(overflow.is_err_and(|error| format!("{error:#}").contains("float8 addition overflow")));
-    assert!(expression("FLOAT8 '1' + 2").is_err());
+    assert!(expression("FLOAT8 '1' + 2::numeric").is_err());
     Ok(())
 }
 
@@ -718,6 +718,23 @@ fn integral_float8_casts_round_at_binary_precision() -> Result<()> {
     }
     assert!(expression("NULL::bigint::float8")?.evaluate(&row)?.is_none());
     assert!(expression("1.0::numeric::float8").is_err());
+    Ok(())
+}
+
+#[test]
+fn binary_float8_arithmetic_promotes_integral_operands_in_place() -> Result<()> {
+    let row = crate::transaction::Row::new();
+    for (sql, expected) in [
+        ("FLOAT8 '0.5' + 2::smallint", Some("2.5")),
+        ("2 - FLOAT8 '0.5'", Some("1.5")),
+        ("FLOAT8 '0.5' * 9007199254740993::bigint", Some("4503599627370496")),
+        ("2::bigint / FLOAT8 '0.5'", Some("4")),
+        ("FLOAT8 '0.5' * NULL::integer", None),
+    ] {
+        let value = expression(sql)?;
+        assert_eq!(value.oid(), 701, "{sql}");
+        assert_eq!(value.evaluate(&row)?.as_deref(), expected, "{sql}");
+    }
     Ok(())
 }
 

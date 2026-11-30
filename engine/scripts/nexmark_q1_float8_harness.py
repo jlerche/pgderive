@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the explicit float8 Nexmark q1 history in its own gate lane."""
+"""Run the float8 Nexmark q1 history in its own gate lane."""
 from nexmark_q1_harness import qualify
 from worker_harness import run_modes
 
