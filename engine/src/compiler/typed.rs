@@ -265,10 +265,16 @@ fn arithmetic(operation: Arithmetic, left: Option<Typed>, right: Typed) -> Resul
     if matches!(
         operation,
         Arithmetic::Add | Arithmetic::Multiply | Arithmetic::Subtract | Arithmetic::Divide
-    ) && left.oid == 701
-        && right.oid == 701
+    ) && [left.oid, right.oid].contains(&701)
+        && [left.oid, right.oid].iter().all(|oid| matches!(oid, 20 | 21 | 23 | 701))
     {
-        return Ok(binary(701, operation, left, right, false));
+        return Ok(binary(
+            701,
+            operation,
+            left.coerce_common(701)?,
+            right.coerce_common(701)?,
+            false,
+        ));
     }
     if let Some(oid) = calendar::oid(left.oid, right.oid, operation)? {
         return Ok(binary(oid, operation, left, right, unary));

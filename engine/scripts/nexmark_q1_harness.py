@@ -28,7 +28,7 @@ class Q1Fixture(SqlFixture):
             self.query = self.query.replace('0.908',self.factor)
             self.sql(f"UPDATE {self.name}.bid SET extra='zero' WHERE id IN(300,301)")
         if mode == 'float8':
-            self.query = self.query.replace('0.908 * price', "FLOAT8 '0.908' * price::float8")
+            self.query = self.query.replace('0.908 * price', "FLOAT8 '0.908' * price")
             self.sql(f"""INSERT INTO {self.name}.bid(id,auction,price,bidder,date_time,extra)
                 VALUES (305,1,9007199254740992,5,NULL,'rounding'),
                        (306,1,9007199254740993,5,NULL,'rounding')""")
@@ -92,10 +92,13 @@ def qualify(output,command,mode):
         rejected = [('changed-factor', fixture.query.replace(fixture.factor, '0.909'))]
         if mode != 'float8':
             rejected.append(('changed-scale', fixture.query.replace(fixture.factor, fixture.factor + '0')))
+        normalized = fixture.query.replace(fixture.factor, '0' + fixture.factor)
+        if mode == 'float8':
+            normalized = normalized.replace(' * price AS price', ' * price::float8 AS price')
         fixture.run_history(command, History(
             changes=changes,
             final=f'DELETE FROM {fixture.name}.bid',
-            normalized=fixture.query.replace(fixture.factor, '0' + fixture.factor),
+            normalized=normalized,
             rejected=rejected,
         ), initial=initial)
         (output/'result.json').write_text(json.dumps({'query':'q1','mode':mode,'postgres':'exact float8 binary bag' if mode == 'float8' else 'exact weighted numeric bag','memory':'independent binary64 multiplication' if mode == 'float8' else 'independent Decimal multiplication','restart':'cold same slot','factor_change':'rejected before progress change','simultaneous':'both source changes','execution':'engine float8 multiplication' if mode == 'float8' else 'engine exact numeric multiplication'})+'\n')
