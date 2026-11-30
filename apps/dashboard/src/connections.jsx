@@ -23,11 +23,11 @@ export function Connections() {
         <Link className="button" to={base + "/connections/new"}><Plus />Add connection</Link>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!items && !error && <TableLoading label="Loading connections" columns={2} />}
+      {!items && !error && <TableLoading label="Loading connections" columns={5} />}
       {items?.length === 0 && <div className="empty-state"><Database className="empty-icon" /><h2>Connect your first database</h2><p>Add a PostgreSQL connection to get started.</p><Link to={base + "/connections/new"}>Add connection <ChevronRight /></Link></div>}
-      {items?.length > 0 && <div className="table-wrap"><table className="linked-rows"><thead><tr><th>Name</th><th>Status</th></tr></thead>
+      {items?.length > 0 && <div className="table-wrap"><table className="linked-rows"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col" className="numeric">Queries</th><th scope="col">PostgreSQL version</th><th scope="col">Last checked</th></tr></thead>
         <tbody>{items.map((item) => <tr key={item.id}><td><Link className="row-link" to={base + "/connections/" + item.id}><Database />{item.name}</Link><div className="connection-endpoint">{item.endpoint?.host}:{item.endpoint?.port} / {item.endpoint?.database}</div></td>
-          <td><StatusBadge state={item.status} /></td></tr>)}</tbody>
+          <td><StatusBadge state={item.status} /></td><td className="numeric">{item.query_count ?? "—"}</td><td>{item.diagnostics?.postgres_version || "—"}</td><td><RelativeTime value={item.checked_at} /></td></tr>)}</tbody>
       </table></div>}
     </>
   );
