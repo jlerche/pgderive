@@ -4,6 +4,9 @@
   "main": "worker.js",
   "compatibility_date": "2026-11-12",
   "workers_dev": false,
-  "rules": [{ "type": "Text", "globs": ["**/*.css"], "fallthrough": true }],
+  "rules": [
+    { "type": "Text", "globs": ["**/*.css", "**/*.svg"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/*.woff2"], "fallthrough": true }
+  ],
   "routes": [{ "pattern": "demo.pgderive.com", "custom_domain": true }]
 }

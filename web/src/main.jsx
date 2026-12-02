@@ -1,14 +1,30 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, Cpu, Database, FileCode, Mail, Table2 } from 'lucide-react'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/geist-mono'
 import './style.css'
 
 const demo = 'https://demo.pgderive.com/'
+const repository = 'https://github.com/jlerche/pgderive'
+const sqlSupport = repository + '/blob/main/engine/docs/postgres-capabilities.md'
+const contactEmail = import.meta.env.VITE_CONTACT_EMAIL
+const workflow = [
+  { icon: Database, label: 'PostgreSQL WAL', title: 'Read committed changes', text: 'Capture source changes from PostgreSQL logical replication in transaction order.' },
+  { icon: Cpu, label: 'Pgderive engine', title: 'Compute what changed', text: 'Apply each transaction to retained query state and compute the affected result rows.' },
+  { icon: Table2, label: 'PostgreSQL sink', title: 'Publish results', text: 'Write result changes and durable progress together in PostgreSQL.' },
+]
+const guarantees = [
+  ['Transaction boundaries', 'Results reflect complete committed source transactions in order. Reads see the old result or the newly committed result.'],
+  ['Durable progress', 'Pgderive commits result updates and their source position together before acknowledging progress to PostgreSQL.'],
+  ['Restart recovery', 'The worker resumes from its durable checkpoint and replays the changes needed to catch up.'],
+]
 
 function Wordmark() {
   return (
     <span className="wordmark">
       <span className="mark" aria-hidden="true"><i /><i /><i /></span>
-      pgderive
+      Pgderive
     </span>
   )
 }
@@ -16,7 +32,7 @@ function Wordmark() {
 function Example() {
   return (
     <figure className="example" id="example">
-      <figcaption><span>revenue_by_customer.sql</span><span>PostgreSQL</span></figcaption>
+      <figcaption><span className="with-icon"><FileCode aria-hidden="true" />revenue_by_customer.sql</span><span>PostgreSQL</span></figcaption>
       <pre><code><b>SELECT</b> customer_id,{'\n'}{'  '}<b>SUM</b>(amount_cents){'\n'}{'    '}<b>AS</b> revenue_cents{'\n'}<b>FROM</b> orders{'\n'}<b>GROUP BY</b> customer_id;</code></pre>
       <p className="source-change"><strong>New order</strong><span>Customer 1042 · $25.00</span></p>
       <div className="result">
@@ -39,6 +55,7 @@ function Example() {
 
 function EarlyAccess() {
   const [status, setStatus] = useState('')
+  const success = status === 'You’re on the list.'
 
   async function subscribe(event) {
     event.preventDefault()
@@ -71,10 +88,11 @@ function EarlyAccess() {
       <form onSubmit={subscribe}>
         <label htmlFor="signup-email">Email address</label>
         <div className="signup-fields">
-          <input id="signup-email" name="email" type="email" autoComplete="email" maxLength={254} required />
+          <span className="email-field"><Mail aria-hidden="true" /><input id="signup-email" name="email" type="email" autoComplete="email" placeholder="you@company.com" aria-describedby="signup-privacy" maxLength={254} required /></span>
           <button className="button" type="submit" disabled={status === 'Submitting…'}>Join the waitlist</button>
         </div>
-        <p role="status">{status}</p>
+        <p id="signup-privacy">Only launch updates and invitations. No spam.</p>
+        <p className={success ? "signup-success with-icon" : undefined} role="status">{success && <CheckCircle2 aria-hidden="true" />}{status}</p>
       </form>
     </section>
   )
@@ -88,7 +106,8 @@ function App() {
           <a href="/" aria-label="Pgderive home"><Wordmark /></a>
           <nav aria-label="Main navigation">
             <a href="#how-it-works">How it works</a>
-            <a className="outline" href={demo}>Live demo <span aria-hidden="true">↗</span></a>
+            <a className="outline with-icon" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
+            <a className="with-icon github-link" href={repository} aria-label="Pgderive on GitHub"><img src="/github.svg" alt="" width="16" height="16" /></a>
           </nav>
         </div>
       </header>
@@ -98,10 +117,10 @@ function App() {
             <div>
               <p className="kicker">Incremental views for PostgreSQL</p>
               <h1 id="headline">Keep your query <span>results current.</span></h1>
-              <p className="intro">Pgderive processes committed changes and updates the affected rows in a PostgreSQL result table. Read it with ordinary SQL.</p>
+              <p className="intro">Pgderive applies committed changes to your query results without a full materialized view refresh. The worker updates the affected results using the change and retained query state. Read the result table with ordinary SQL.</p>
               <div className="actions">
-                <a className="button" href="#early-access">Get early access <span aria-hidden="true">↓</span></a>
-                <a className="text-link" href="#how-it-works">How it works <span aria-hidden="true">↘</span></a>
+                <a className="button" href="#early-access">Get early access <ArrowRight aria-hidden="true" /></a>
+                <a className="outline with-icon" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
               </div>
             </div>
             <Example />
@@ -110,14 +129,37 @@ function App() {
         <section className="workflow site" id="how-it-works" aria-labelledby="workflow-title">
           <h2 id="workflow-title">From commit to result table</h2>
           <div className="steps">
-            <article><span className="step-label">PostgreSQL WAL</span><h3>Read committed changes</h3><p>Capture source changes from PostgreSQL logical replication in transaction order.</p></article>
-            <article><span className="step-label">Pgderive engine</span><h3>Compute what changed</h3><p>Apply each transaction to retained query state and compute the affected result rows.</p></article>
-            <article><span className="step-label">PostgreSQL sink</span><h3>Publish results</h3><p>Write result changes and durable progress together in PostgreSQL.</p></article>
+            {workflow.map(({ icon: Icon, label, title, text }, index) => <article key={label}>
+              <Icon className="step-icon" aria-hidden="true" />
+              <span className="step-label">{label}</span><h3>{title}</h3><p>{text}</p>
+              {index < workflow.length - 1 && <ChevronRight className="step-connector" aria-hidden="true" />}
+            </article>)}
+          </div>
+        </section>
+        <section className="workflow site" aria-labelledby="guarantees-title">
+          <h2 id="guarantees-title">What you can rely on</h2>
+          <div className="steps guarantee-grid">
+            {guarantees.map(([title, text]) => <article key={title}><h3>{title}</h3><p>{text}</p></article>)}
+          </div>
+        </section>
+        <section className="workflow site requirements" aria-labelledby="requirements-title">
+          <h2 id="requirements-title">Run it with PostgreSQL</h2>
+          <div className="requirements-grid">
+            <article><h3>Requirements</h3><p>PostgreSQL 17 with <code>wal_level=logical</code>, a replication-capable role, and a publication with <code>REPLICA IDENTITY FULL</code> on its source tables. The containerized worker writes results back to PostgreSQL and stores immutable query state in S3-compatible object storage.</p></article>
+            <article><h3>Supported SQL</h3><p>Use supported SELECT queries, including joins and aggregates. See the <a href={sqlSupport}>SQL support contract</a> for the supported forms and limits.</p></article>
+            <article><h3>Materialized views and triggers</h3><p><code>REFRESH MATERIALIZED VIEW</code> reruns the query. Triggers run inside the source transaction. Pgderive reads committed changes asynchronously and updates the results incrementally.</p></article>
           </div>
         </section>
         <EarlyAccess />
       </main>
-      <footer className="site"><Wordmark /></footer>
+      <footer className="site">
+        <Wordmark />
+        <nav aria-label="Footer">
+          <a href={demo}>Live demo</a><a href={sqlSupport}>SQL docs</a><a href={repository}>GitHub</a>
+          <a href={contactEmail ? 'mailto:' + contactEmail : repository + '/issues'}>Contact</a>
+        </nav>
+        <span>© 2026 Pgderive</span>
+      </footer>
     </>
   )
 }

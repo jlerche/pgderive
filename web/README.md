@@ -25,3 +25,10 @@ npx wrangler d1 migrations apply pgderive-early-access --remote
 ```
 
 Use the Cloudflare D1 dashboard to access the `early_access` table when sending launch updates or invitations. The form records signups for later outreach.
+
+Set `VITE_CONTACT_EMAIL` to a monitored Pgderive inbox before building to show
+an email contact in the footer. The default contact link opens the public
+GitHub issue tracker.
+
+Build the live demo Worker without deploying it from `web/` with
+`npx wrangler deploy --config demo/wrangler.jsonc --dry-run`.
