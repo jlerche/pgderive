@@ -34,9 +34,8 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
   const rate = latest && Number.isFinite(Number(latest.changes)) ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(Number(latest.changes) / 60) : null;
   const caughtUp = healthy && observation.wal_distance_bytes != null && Number(observation.wal_distance_bytes) === 0;
   const lag = publicationLag(observation);
-  const noSourceChanges = lag == null && healthy && !observation.commit_lsn &&
-    (caughtUp || (observation.resume_lsn != null && observation.resume_lsn !== observation.end_lsn));
-  const lagText = lag == null ? (noSourceChanges && caughtUp ? "Idle" : "—")
+  const noSourceChanges = lag == null && healthy && Boolean(observation.end_lsn) && !observation.commit_lsn;
+  const lagText = lag == null ? (noSourceChanges ? "Idle" : "—")
     : lag < 1000 ? lag + " ms" : (lag / 1000).toFixed(1) + " s";
   const showRetainedMetric = rate == null && observation?.retained_wal_bytes != null;
   const lagNote = noSourceChanges ? "No source changes published"
@@ -47,7 +46,7 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
   return <>
     <div className="metric-grid">
       <Metric icon={Timer} label="Last publication lag" value={lagText} note={lagNote}>
-        Time from the latest published source commit to the progress write inside its publication transaction.
+        Time from the latest published source commit to the progress write inside its publication transaction. Idle means no source changes have been published.
       </Metric>
       <Metric icon={Rows3} label="Result rows" value={count.text} note={count.label}>
         {output?.ready ? <>Exact count measured {timestamp(output.measured_at)} at {output.end_lsn}.</> : "Counts are collected in the background with a three-second statement limit."}
@@ -67,7 +66,7 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
     <div className="operational-sections">
       <section><h2 className="inline-label">Source progress <InfoTip label="About source progress">WAL distance measures bytes beyond the processed source position. Retained WAL measures bytes kept by the replication slot. Both can include unrelated writes.</InfoTip></h2><dl className="details-grid compact-details">
         <Entry label="Published end LSN" value={observation?.end_lsn} mono />
-        <Entry label="Last published source commit time" value={observation?.source_commit_at && <RelativeTime value={observation.source_commit_at} now={wallNow} />} />
+        <Entry label="Last published source commit time" value={observation?.end_lsn && (observation.source_commit_at ? <RelativeTime value={observation.source_commit_at} now={wallNow} /> : "None yet")} />
         <Entry label="Engine heartbeat" value={observation?.heartbeat_at && <RelativeTime value={observation.heartbeat_at} now={wallNow} />} />
         <Entry label="Slot active at observation" value={observation?.slot_active == null ? null : <span className="inline-label"><span className={"health-indicator " + (observation.slot_active ? "healthy" : "")} aria-hidden="true" />{observation.slot_active ? "Active" : "Inactive"}</span>} />
       </dl>
@@ -88,7 +87,7 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
       </section>
       <section><h2>Query context</h2><dl className="details-grid">
         <Entry label="Destination table">{query.destination_table && <div className="copy-value"><code>{query.destination_table}</code><CopyButton value={query.destination_table} label="Copy destination table" /></div>}</Entry>
-        <Entry label="Publication" value={query.publication} mono />
+        <Entry label="Publication" value={query.publication && <code>{query.publication}</code>} />
         <Entry label="Created" value={query.created_at && <RelativeTime value={query.created_at} now={wallNow} />} />
         <Entry label="Created by" value={query.created_by === user?.id ? "You" : query.created_by} />
       </dl></section>

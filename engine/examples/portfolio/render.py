@@ -41,7 +41,8 @@ def render(destination, environment):
     destination.mkdir(parents=True, exist_ok=True)
     template = Template((HERE/'worker.toml.in').read_text())
     common = {'postgres_host': environment.get('DEMO_POSTGRES_HOST', 'db'),
-              'endpoint': environment['DEMO_OBJECT_ENDPOINT'], 'bucket': environment['DEMO_OBJECT_BUCKET']}
+              'endpoint': environment['DEMO_OBJECT_ENDPOINT'], 'bucket': environment['DEMO_OBJECT_BUCKET'],
+              'tenant_prefix': prefix+'/tenant-packs'}
     for filename, schema, query_id, sql, suffix in [
         ('query.toml', 'demo_ivm', 'product_totals', TOTALS_SQL, 'totals'),
         ('top10.toml', 'demo_topk', 'product_top10', TOP10_SQL, 'top10')]:

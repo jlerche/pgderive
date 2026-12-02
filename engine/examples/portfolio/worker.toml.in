@@ -4,6 +4,15 @@ port=5432
 database="postgres"
 user="supabase_admin"
 tls="disable"
+[tenant_storage]
+schema="demo_manifest"
+object_prefix=$tenant_prefix
+[tenant_storage.postgres]
+host=$postgres_host
+port=5432
+database="postgres"
+user="supabase_admin"
+tls="disable"
 [replication]
 slot=$slot
 publication="pgderive_demo_sources"

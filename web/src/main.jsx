@@ -23,7 +23,7 @@ const guarantees = [
 function Wordmark() {
   return (
     <span className="wordmark">
-      <span className="mark" aria-hidden="true"><i /><i /><i /></span>
+      <span className="pgderive-mark" aria-hidden="true"><i /><i /><i /></span>
       Pgderive
     </span>
   )

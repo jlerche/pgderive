@@ -16,6 +16,7 @@
   color-scheme: dark;
   --bg: var(--background);
   --panel: var(--card);
+  --demo-muted: var(--muted-foreground);
   --line: var(--border);
   --white: var(--foreground);
   --mint: var(--primary);
@@ -31,7 +32,6 @@
 
 body { background: var(--bg); }
 .masthead, main { max-width: 1180px; }
-.wordmark { font-weight: 600; }
 h1 { font-weight: 700; letter-spacing: -.035em; }
 
 nav button, .product-card, .live-rail, .source-model article,

@@ -4,6 +4,11 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { useLiveResource } from "./resources.js";
 
+export function ConnectionEndpoint({ endpoint }) {
+  if (!endpoint) return null;
+  return <div className="connection-endpoint">{endpoint.database || "Unknown database"}{endpoint.host && <> · {endpoint.host}{endpoint.port != null && ":" + endpoint.port}</>}</div>;
+}
+
 export function ConnectionOverview({ connection }) {
   const endpoint = connection.endpoint;
   const details = connection.diagnostics;

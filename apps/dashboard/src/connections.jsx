@@ -5,7 +5,7 @@ import { TableLoading } from "./table-loading.jsx";
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { SourceTables } from "./source-tables.jsx";
 import { ConnectionInput } from "./connection-input.jsx";
-import { ConnectionOverview, ConnectionSlots } from "./connection-details.jsx";
+import { ConnectionEndpoint, ConnectionOverview, ConnectionSlots } from "./connection-details.jsx";
 import { StatusBadge } from "./status.jsx";
 import { useDetailName } from "./resources.js";
 import { Queries } from "./query-list.jsx";
@@ -25,12 +25,17 @@ export function Connections() {
       {error && <p role="alert">{error}</p>}
       {!items && !error && <TableLoading label="Loading connections" columns={5} />}
       {items?.length === 0 && <div className="empty-state"><Database className="empty-icon" /><h2>Connect your first database</h2><p>Add a PostgreSQL connection to get started.</p><Link to={base + "/connections/new"}>Add connection <ChevronRight /></Link></div>}
-      {items?.length > 0 && <div className="table-wrap"><table className="linked-rows"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col" className="numeric">Queries</th><th scope="col">PostgreSQL version</th><th scope="col">Last checked</th></tr></thead>
-        <tbody>{items.map((item) => <tr key={item.id}><td><Link className="row-link" to={base + "/connections/" + item.id}><Database />{item.name}</Link><div className="connection-endpoint">{item.endpoint?.host}:{item.endpoint?.port} / {item.endpoint?.database}</div></td>
-          <td><StatusBadge state={item.status} /></td><td className="numeric">{item.query_count ?? "—"}</td><td>{item.diagnostics?.postgres_version || "—"}</td><td><RelativeTime value={item.checked_at} /></td></tr>)}</tbody>
+      {items?.length > 0 && <div className="table-wrap"><table className="connections-list-table linked-rows"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col" className="numeric">Queries</th><th scope="col">PostgreSQL version</th><th scope="col">Last checked</th></tr></thead>
+        <tbody>{items.map((item) => <tr key={item.id}><td><Link className="row-link connection-link" to={base + "/connections/" + item.id}><Database /><span>{item.name}</span></Link><ConnectionEndpoint endpoint={item.endpoint} /></td>
+          <td><StatusBadge state={item.status} /></td><td className="numeric">{item.query_count ?? "—"}</td><td><PostgresVersion version={item.diagnostics?.postgres_version} /></td><td><RelativeTime value={item.checked_at} /></td></tr>)}</tbody>
       </table></div>}
     </>
   );
+}
+
+function PostgresVersion({ version }) {
+  if (!version) return "—";
+  return <span title={version}>{version.split(/\s+/, 1)[0]}</span>;
 }
 
 export function NewConnection() {

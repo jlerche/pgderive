@@ -38,9 +38,9 @@ def main():
     phase_started_at = time.time()
     while RUNNING:
         began = time.monotonic()
-        lag = json.loads(sql("""SELECT json_build_object('queries',count(*),'bytes',max(greatest(0,pg_wal_lsn_diff(pg_current_wal_lsn(),end_lsn))))
-          FROM (SELECT end_lsn FROM demo_ivm.pgderive_progress WHERE sink_table='product_totals'
-          UNION ALL SELECT end_lsn FROM demo_topk.pgderive_progress WHERE sink_table='product_top10') p"""))
+        lag = json.loads(sql("""SELECT json_build_object('queries',count(*),'bytes',max(greatest(0,pg_wal_lsn_diff(pg_current_wal_lsn(),resume_lsn))))
+          FROM (SELECT greatest(end_lsn,idle_end) AS resume_lsn FROM demo_ivm.pgderive_progress WHERE sink_table='product_totals'
+          UNION ALL SELECT greatest(end_lsn,idle_end) FROM demo_topk.pgderive_progress WHERE sink_table='product_top10') p"""))
         if lag['queries'] != 2:
             raise RuntimeError('Both maintained queries must be active before generator startup')
         if lag['bytes'] > 16 * 1024 * 1024:

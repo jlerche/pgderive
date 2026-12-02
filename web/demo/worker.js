@@ -10,15 +10,6 @@ const themeAssets = new Map([
   ['/fonts/geist.woff2', [geist, 'font/woff2']],
   ['/fonts/geist-mono.woff2', [geistMono, 'font/woff2']],
 ])
-const storefrontStyles = new Set(['/storefront.css', '/metrics.css', '/history.css'])
-
-function brandStyles(css) {
-  return css.replace(/@import url\(['"]https:\/\/fonts\.googleapis\.com\/[^)]+\);/g, '')
-    .replace(/(['"])(?:DM Sans|Manrope)\1/g, '"Geist Variable"')
-    .replace(/(['"])IBM Plex Mono\1/g, '"Geist Mono Variable"')
-    .replace(/--muted(?![\w-])/g, '--muted-foreground')
-}
-
 const origin = 'https://13.140.231.151.sslip.io'
 
 const publicPaths = new Set([
@@ -71,18 +62,6 @@ export default {
       if (value !== null) headers.set(name, value)
     }
     const response = await fetch(upstream, { method: request.method, headers, redirect: 'manual' })
-
-    if (response.ok && storefrontStyles.has(url.pathname)) {
-      return new Response(request.method === 'HEAD' ? null : brandStyles(await response.text()), {
-        headers: { 'Content-Type': 'text/css; charset=utf-8' },
-      })
-    }
-
-    if (response.ok && url.pathname === '/history.js') {
-      return new Response(request.method === 'HEAD' ? null : (await response.text()).replace('"IBM Plex Mono"', '"Geist Mono Variable"'), {
-        headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
-      })
-    }
 
     if (request.method === 'GET' && response.ok && response.headers.get('content-type')?.includes('text/html')) {
       return new HTMLRewriter()

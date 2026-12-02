@@ -15,7 +15,7 @@ p a:not(.button), #sql-editor-help a { text-decoration: underline; text-underlin
 button, .button { background: var(--primary); color: var(--primary-foreground); border: 1px solid transparent; border-radius: var(--radius); min-height: var(--control-height); padding: 6px 12px; font: inherit; font-weight: var(--control-weight); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 button:where(:not(:disabled):not([aria-disabled="true"])):hover, .button:hover { text-decoration: none; background: var(--primary-hover); }
 button:disabled, button[aria-disabled="true"] { opacity: 0.55; cursor: wait; }
-.secondary { color: var(--foreground); background: transparent; border-color: var(--input); }
+.secondary { color: var(--foreground); background: transparent; border-color: var(--border); }
 .secondary:where(:not(:disabled):not([aria-disabled="true"])):hover { background: var(--hover); }
 .text-button { background: none; color: var(--muted-foreground); border: 0; padding: 0; min-height: 32px; font-weight: 400; }
 .text-button:not(:disabled):not([aria-disabled="true"]):hover { background: transparent; color: var(--foreground); text-decoration: underline; }
@@ -75,7 +75,8 @@ textarea { resize: vertical; font-family: var(--font-mono); line-height: 1.6; }
 .linked-rows tr:has(.row-link) { position: relative; }
 .linked-rows tr:has(.row-link):is(:hover, :focus-within) { background: var(--hover); }
 .linked-rows a { color: var(--foreground); }
-.linked-rows a:not(.row-link) { position: relative; z-index: 1; text-decoration: underline; text-underline-offset: .18em; }
+.linked-rows a:not(.row-link) { position: relative; z-index: 1; }
+.linked-rows .connection-link { text-decoration: underline; text-underline-offset: .18em; }
 .linked-rows tr:has(.row-link:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
 .row-link::after { content: ""; position: absolute; inset: 0; }
 .table-loading td > span { display: block; width: 70%; height: .8rem; border-radius: var(--radius); background: var(--muted); }
@@ -185,9 +186,12 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .query-list-filters label:first-child { flex: 1 1 280px; }
 .query-list-filters label { flex: 0 1 210px; min-width: 0; }
 .query-list-secondary { display: block; color: var(--muted-foreground); font-size: 12px; margin-top: .4rem; overflow-wrap: anywhere; }
-.query-list-table { min-width: 880px; }
+:is(.query-list-table, .connections-list-table) :is(th, td) { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  :is(.query-list-table, .connections-list-table) :is(th, td) { padding-inline: 6px; }
+}
 .query-list-table td { vertical-align: top; }
-.query-list-table time { font-size: 12px; color: var(--muted-foreground); }
+:is(.query-list-table, .connections-list-table) time { font-size: 12px; color: var(--muted-foreground); }
 .replacement-toggle { display: flex; align-items: center; gap: .6rem; }
 .replacement-toggle input { width: auto; }
 
@@ -236,6 +240,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .result-key-marker { margin-inline-start: .4rem; }
 .result-key-marker .lucide { width: 12px; height: 12px; }
 .results-table th { white-space: nowrap; }
+.results-table :is(th, td):not(.result-filler) { min-width: 88px; }
 .result-cell-value { display: inline-block; width: max-content; max-width: min(32rem, 75vw); overflow-wrap: anywhere; }
 .results-table .result-filler { width: 100%; padding-inline: 0; }
 
@@ -258,7 +263,6 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .sidebar nav a, .wordmark, .inline-label, .query-connection, .query-connection a,
 .linked-rows .row-link { display: inline-flex; align-items: center; }
 .sidebar nav a { min-width: 0; }
-.brand-mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius); background: var(--muted); color: var(--foreground); border: 1px solid var(--border); font-size: 13px; font-weight: 600; }
 .organization-switcher summary, .account summary { justify-content: flex-start; align-items: center; min-width: 0; gap: 8px; padding: 4px 6px; background: transparent; border: 0; border-radius: var(--radius); }
 .organization-switcher summary:hover, .account summary:hover { background: var(--hover); }
 .identity { display: grid; min-width: 0; flex: 1; color: var(--foreground); font-size: 13px; }

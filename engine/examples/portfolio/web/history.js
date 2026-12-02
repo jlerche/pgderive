@@ -104,7 +104,7 @@ function draw(canvas,spec,rows,hover=null){
  const low=Math.min(0,...values),high=Math.max(low+1,...values),left=65,right=w-12,top=12,bottom=h-28;
  const end=sharedEnd,start=end-range;
  const x=t=>left+(t-start)/Math.max(60,end-start)*(right-left),y=v=>bottom-(v-low)/(high-low)*(bottom-top);
- ctx.font='10px "IBM Plex Mono",monospace';ctx.lineWidth=1;
+ ctx.font='10px "Geist Variable",monospace';ctx.lineWidth=1;
  for(let i=0;i<4;i++){
   const v=low+(high-low)*i/3,py=y(v);ctx.strokeStyle='#263337';ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();
   ctx.fillStyle='#899b9f';ctx.textAlign='right';ctx.fillText(axisFormat(v,spec.unit),left-7,py+3);

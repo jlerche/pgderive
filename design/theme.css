@@ -10,14 +10,14 @@
   --icon-size: 16px;
   --icon-gap: 8px;
   --shadow-control: 0 1px 2px rgb(0 0 0 / .05);
-  --shadow-card: 0 1px 3px rgb(0 0 0 / .12), 0 1px 2px rgb(0 0 0 / .06);
+  --shadow-card: 0 1px 3px rgb(0 0 0 / .10), 0 1px 2px rgb(0 0 0 / .06);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
   --background: light-dark(#ffffff, #09090b);
   --sidebar: light-dark(#fafafa, #18181b);
-  --card: light-dark(#fafafa, #18181b);
-  --muted: light-dark(#f4f4f5, #18181b);
+  --card: light-dark(#ffffff, #18181b);
+  --muted: light-dark(#f4f4f5, #27272a);
   --hover: light-dark(#f4f4f5, #27272a);
-  --selected: light-dark(#8d8d96, #686872);
+  --selected: light-dark(#f4f4f5, #27272a);
   --foreground: light-dark(#09090b, #fafafa);
   --primary-foreground: light-dark(#ffffff, #09090b);
   --primary: light-dark(#18181b, #fafafa);
@@ -67,3 +67,9 @@
   border-radius: 4px;
   padding: .125em .375em;
 }
+
+
+.pgderive-mark { display: inline-grid; gap: 3px; width: 20px; flex: none; transform: skewY(-13deg); }
+.pgderive-mark i { height: 3px; background: currentColor; border-radius: 2px; }
+.pgderive-mark i:nth-child(2) { width: 75%; }
+.pgderive-mark i:nth-child(3) { width: 50%; }

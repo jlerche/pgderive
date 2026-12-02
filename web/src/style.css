@@ -27,10 +27,6 @@ a { color: inherit; text-decoration: none; }
 }
 .header-content { min-height: 56px; }
 .wordmark { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
-.mark { display: inline-grid; gap: 3px; width: 23px; transform: skewY(-13deg); }
-.mark i { height: 4px; background: var(--primary); border-radius: 2px; }
-.mark i:nth-child(2) { width: 75%; }
-.mark i:nth-child(3) { width: 50%; }
 nav { display: flex; align-items: center; gap: clamp(8px, 2vw, 24px); font-size: 14px; }
 nav a { color: var(--muted-foreground); }
 nav a:hover { color: var(--foreground); }
@@ -64,7 +60,7 @@ h1 span { display: block; }
 .button:hover { background: var(--primary-hover); }
 .button:focus-visible, .outline:focus-visible { box-shadow: var(--focus-ring); }
 .button:disabled { opacity: .6; cursor: wait; }
-.outline { color: var(--foreground); border-color: var(--input); }
+.outline { color: var(--foreground); border-color: var(--border); }
 .outline:hover { background: var(--muted); }
 .header-content .outline { padding-inline: 10px; }
 .badge { padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; font-weight: 500; }
@@ -90,6 +86,7 @@ pre b { color: var(--syntax-keyword); font-weight: 600; }
 .source-change strong { color: var(--foreground); }
 table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 16px; border-top: 1px solid var(--border); }
+.result :is(th, td):first-child { text-align: left; }
 th { color: var(--muted-foreground); font-weight: 500; }
 .changed { background: color-mix(in srgb, var(--success) 10%, var(--card)); }
 .delta { color: var(--success-text); }

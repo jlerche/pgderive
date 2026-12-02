@@ -58,7 +58,9 @@ inactive demo slots and the named demo schemas/source fixtures. Retain old objec
 prefixes, inspect each new prefix as empty, and preserve unrelated databases,
 publications, Realtime, edge services and object namespaces. Never clear a bucket.
 
-Use both Compose files. Run `query create /etc/pgderive/query.toml` once per
+Use both Compose files. The two queries share the `demo_manifest` PostgreSQL
+authority and a fresh tenant pack prefix under `DEMO_OBJECT_PREFIX`. Back up the
+manifest with the source catalogs and the corresponding immutable objects. Run `query create /etc/pgderive/query.toml` once per
 service, wait for ready and stop gracefully; subsequent workers use `query
 restart`. Object credentials are an external mode 0600 file mounted at
 `/run/credentials/r2.json`; PostgreSQL credentials stay in the private environment.

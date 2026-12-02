@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { relativeTime } from "./operational-values.js";
 
 export function Wordmark({ to = "/" }) {
-  return <Link className="wordmark" to={to}><span className="brand-mark" aria-hidden="true">pg</span>Pgderive</Link>;
+  return <Link className="wordmark" to={to}><span className="pgderive-mark" aria-hidden="true"><i /><i /><i /></span>Pgderive</Link>;
 }
 
 export function InfoTip({ label, children }) {

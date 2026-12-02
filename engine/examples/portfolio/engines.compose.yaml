@@ -1,4 +1,7 @@
 services:
+  engine:
+    environment:
+      PGDERIVE__TENANT_STORAGE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD}
   engine-top10:
     image: ${PGDERIVE_IMAGE}
     restart: unless-stopped
@@ -7,6 +10,7 @@ services:
     command: [query, restart, /etc/pgderive/query.toml]
     environment:
       PGDERIVE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD}
+      PGDERIVE__TENANT_STORAGE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD}
     volumes: [./top10.toml:/etc/pgderive/query.toml:ro, ./r2-credentials.json:/run/credentials/r2.json:ro]
     tmpfs: ["/var/lib/pgderive/scratch:uid=10001,gid=10001,mode=0700,size=512m"]
     read_only: true

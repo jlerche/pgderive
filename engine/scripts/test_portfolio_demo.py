@@ -87,6 +87,8 @@ class PortfolioDemo(unittest.TestCase):
             self.assertEqual(totals['replication']['publication'],top['replication']['publication'])
             for section,field in [('worker','catalog_schema'),('worker','query_id'),('worker','object_prefix'),('replication','slot')]:
                 self.assertNotEqual(totals[section][field],top[section][field])
+            self.assertEqual(totals['tenant_storage'],top['tenant_storage'])
+            self.assertEqual(totals['tenant_storage']['object_prefix'],'owned-storefront/tenant-packs')
             self.assertEqual(totals['worker']['sink_key'],['product_id'])
             self.assertIn('JOIN (SELECT product_id',top['worker']['query']['sql'])
             self.assertIn('FROM public.demo_order_lines GROUP BY product_id',top['worker']['query']['sql'])
