@@ -4,6 +4,8 @@ COPY apps/dashboard/package.json apps/dashboard/package-lock.json ./
 RUN npm ci
 COPY apps/dashboard/index.html apps/dashboard/support-docs.mjs ./
 COPY apps/dashboard/src ./src
+COPY apps/dashboard/public ./public
+COPY design /design
 COPY engine/docs /contracts
 ARG VITE_TERMS_URL
 ARG VITE_PRIVACY_URL

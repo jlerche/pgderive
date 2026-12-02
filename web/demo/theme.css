@@ -13,16 +13,20 @@
 }
 
 :root {
-  --bg: #09090b;
-  --panel: #18181b;
-  --line: #27272a;
-  --muted: #a1a1aa;
-  --white: #fafafa;
-  --mint: #fafafa;
-  --blue: #60a5fa;
-  --red: #f87171;
-  --success: #22c55e;
-  --radius: 6px;
+  color-scheme: dark;
+  --bg: var(--background);
+  --panel: var(--card);
+  --line: var(--border);
+  --white: var(--foreground);
+  --mint: var(--primary);
+  --blue: var(--progress);
+  --red: var(--danger-text);
+}
+
+:is(button, a, select, input):focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+  box-shadow: var(--focus-ring);
 }
 
 body { background: var(--bg); }
@@ -47,4 +51,4 @@ nav button, .product-card, .live-rail, .source-model article,
 
 .eyebrow i, .signal i { background: var(--success); box-shadow: none; }
 .revenue-track { background: var(--line); }
-.product-rank, .sql-grid pre { color: var(--muted); }
+.product-rank, .sql-grid pre { color: var(--muted-foreground); }

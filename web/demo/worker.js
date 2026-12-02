@@ -1,10 +1,11 @@
 import theme from './theme.css'
-import favicon from '../public/favicon.svg'
+import tokens from '../../design/theme.css'
+import favicon from '../../design/favicon.svg'
 import geist from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'
 import geistMono from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2'
 
 const themeAssets = new Map([
-  ['/pgderive-theme.css', [theme, 'text/css; charset=utf-8']],
+  ['/pgderive-theme.css', [tokens + '\n' + theme, 'text/css; charset=utf-8']],
   ['/favicon.svg', [favicon, 'image/svg+xml']],
   ['/fonts/geist.woff2', [geist, 'font/woff2']],
   ['/fonts/geist-mono.woff2', [geistMono, 'font/woff2']],
@@ -15,6 +16,7 @@ function brandStyles(css) {
   return css.replace(/@import url\(['"]https:\/\/fonts\.googleapis\.com\/[^)]+\);/g, '')
     .replace(/(['"])(?:DM Sans|Manrope)\1/g, '"Geist Variable"')
     .replace(/(['"])IBM Plex Mono\1/g, '"Geist Mono Variable"')
+    .replace(/--muted(?![\w-])/g, '--muted-foreground')
 }
 
 const origin = 'https://13.140.231.151.sslip.io'

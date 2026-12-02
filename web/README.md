@@ -32,3 +32,8 @@ GitHub issue tracker.
 
 Build the live demo Worker without deploying it from `web/` with
 `npx wrangler deploy --config demo/wrangler.jsonc --dry-run`.
+
+The landing page, dashboard, and demo use the palette and control tokens in
+[`design/theme.css`](../design/theme.css) and the favicon in `design/favicon.svg`.
+The landing page follows the system appearance, the dashboard keeps its
+appearance picker, and the storefront demo uses the shared dark palette.

@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#20263a"/>
-  <path d="M9 25V8h6a6 6 0 0 1 0 12h-3M12 11v6h3a3 3 0 0 0 0-6z" fill="#eef0ff"/>
-  <circle cx="23" cy="23" r="2" fill="#a8b5ff"/>
-</svg>
+../../design/favicon.svg

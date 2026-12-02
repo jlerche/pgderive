@@ -1,0 +1,69 @@
+/* Shared by the landing page, dashboard, and storefront demo. */
+:root {
+  color-scheme: light;
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --radius: 6px;
+  --radius-card: 12px;
+  --control-height: 36px;
+  --control-weight: 500;
+  --icon-size: 16px;
+  --icon-gap: 8px;
+  --shadow-control: 0 1px 2px rgb(0 0 0 / .05);
+  --shadow-card: 0 1px 3px rgb(0 0 0 / .12), 0 1px 2px rgb(0 0 0 / .06);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
+  --background: light-dark(#ffffff, #09090b);
+  --sidebar: light-dark(#fafafa, #18181b);
+  --card: light-dark(#fafafa, #18181b);
+  --muted: light-dark(#f4f4f5, #18181b);
+  --hover: light-dark(#f4f4f5, #27272a);
+  --selected: light-dark(#8d8d96, #686872);
+  --foreground: light-dark(#09090b, #fafafa);
+  --primary-foreground: light-dark(#ffffff, #09090b);
+  --primary: light-dark(#18181b, #fafafa);
+  --primary-hover: light-dark(#3f3f46, #e4e4e7);
+  --ring: light-dark(#2563eb, #60a5fa);
+  --input: light-dark(#8d8d96, #686872);
+  --border: light-dark(#e4e4e7, #27272a);
+  --muted-foreground: light-dark(#6b6b74, #a1a1aa);
+  --success: light-dark(#16a34a, #22c55e);
+  --progress: light-dark(#2563eb, #60a5fa);
+  --warning: light-dark(#d97706, #f59e0b);
+  --danger: light-dark(#dc2626, #ef4444);
+  --success-text: light-dark(#15803d, #22c55e);
+  --warning-text: light-dark(#92400e, #f59e0b);
+  --danger-text: light-dark(#b91c1c, #f87171);
+  --syntax-keyword: light-dark(#6d28d9, #c4b5fd);
+  --syntax-string: light-dark(#166534, #86efac);
+  --syntax-number: light-dark(#1d4ed8, #93c5fd);
+  --syntax-type: light-dark(#9a3412, #fdba74);
+}
+
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { color-scheme: dark; }
+}
+
+:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+  box-shadow: var(--focus-ring);
+}
+
+:is(input, select, textarea):focus {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+  border-color: var(--ring);
+  box-shadow: var(--focus-ring);
+}
+
+@media (forced-colors: active) {
+  :focus-visible, :is(input, select, textarea):focus { outline-color: Highlight; }
+}
+
+:not(pre) > code {
+  background: var(--muted);
+  border-radius: 4px;
+  padding: .125em .375em;
+}
