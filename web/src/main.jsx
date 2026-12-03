@@ -6,8 +6,6 @@ import '@fontsource-variable/geist-mono'
 import './style.css'
 
 const demo = 'https://demo.pgderive.com/'
-const repository = 'https://github.com/jlerche/pgderive'
-const sqlSupport = repository + '/blob/main/engine/docs/postgres-capabilities.md'
 const contactEmail = import.meta.env.VITE_CONTACT_EMAIL
 const workflow = [
   { icon: Database, label: 'PostgreSQL WAL', title: 'Read committed changes', text: 'Capture source changes from PostgreSQL logical replication in transaction order.' },
@@ -107,7 +105,6 @@ function App() {
           <nav aria-label="Main navigation">
             <a href="#how-it-works">How it works</a>
             <a className="outline with-icon" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
-            <a className="with-icon github-link" href={repository} aria-label="Pgderive on GitHub"><span className="github-mark" aria-hidden="true" /></a>
           </nav>
         </div>
       </header>
@@ -153,7 +150,7 @@ function App() {
               <li><Check aria-hidden="true" />Replication-capable role</li>
               <li><Check aria-hidden="true" /><span>Publication with <code>REPLICA IDENTITY FULL</code> on its source tables</span></li>
             </ul><p>The worker writes results back to PostgreSQL and stores immutable query state in S3-compatible object storage.</p></article>
-            <article className="card"><h3>Supported SQL</h3><p>Use supported SELECT queries, including joins and aggregates. See the <a href={sqlSupport}>SQL support contract</a> for the supported forms and limits.</p></article>
+            <article className="card"><h3>Supported SQL</h3><p>Use supported SELECT queries, including joins and aggregates.</p></article>
             <article className="card"><h3>Materialized views and triggers</h3><p><code>REFRESH MATERIALIZED VIEW</code> reruns the query. Triggers run inside the source transaction. Pgderive reads committed changes asynchronously and updates the results incrementally.</p></article>
           </div>
         </section>
@@ -162,8 +159,8 @@ function App() {
       <footer className="site">
         <Wordmark />
         <nav aria-label="Footer">
-          <a href={demo}>Live demo</a><a href={sqlSupport}>SQL docs</a><a href={repository}>GitHub</a>
-          <a href={contactEmail ? 'mailto:' + contactEmail : repository + '/issues'}>Contact</a>
+          <a href={demo}>Live demo</a>
+          {contactEmail && <a href={'mailto:' + contactEmail}>Contact</a>}
         </nav>
         <span>© 2026 Pgderive</span>
       </footer>

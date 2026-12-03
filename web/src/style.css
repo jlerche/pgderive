@@ -30,8 +30,6 @@ a { color: inherit; text-decoration: none; }
 nav { display: flex; align-items: center; gap: clamp(8px, 2vw, 24px); font-size: 14px; }
 nav a { color: var(--muted-foreground); }
 nav a:hover { color: var(--foreground); }
-.github-link { padding: 6px; }
-.github-mark { width: 16px; height: 16px; background: currentColor; mask: url('/github.svg') center / contain no-repeat; }
 
 .hero { border-bottom: 1px solid var(--border); }
 .hero-content {

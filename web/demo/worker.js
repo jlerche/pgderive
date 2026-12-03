@@ -70,10 +70,14 @@ export default {
             head.append('<link rel="stylesheet" href="/pgderive-theme.css"><link rel="icon" type="image/svg+xml" href="/favicon.svg">', { html: true })
           },
         })
-        .on('footer a[href="https://github.com/jlerche/pgderive"]', {
+        .on('a[href]', {
           element(link) {
-            link.setAttribute('href', 'https://pgderive.com/')
-            link.setInnerContent('Pgderive')
+            const href = link.getAttribute('href')
+            if (!URL.canParse(href, upstream)) return
+            const hostname = new URL(href, upstream).hostname.replace(/\.$/, '')
+            if (hostname === 'github.com' || hostname.endsWith('.github.com')) {
+              link.removeAttribute('href')
+            }
           },
         })
         .transform(response)
