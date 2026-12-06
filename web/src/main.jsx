@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowRight, ArrowUpRight, Check, CheckCircle2, Cpu, Database, FileCode, Mail, Table2 } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ArrowDownToLine, Cpu, Database, FileCode, Layers, Mail, RotateCcw, Table2, Terminal } from 'lucide-react'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import './style.css'
@@ -8,14 +8,14 @@ import './style.css'
 const demo = 'https://demo.pgderive.com/'
 const contactEmail = import.meta.env.VITE_CONTACT_EMAIL
 const workflow = [
-  { icon: Database, label: 'PostgreSQL WAL', title: 'Read committed changes', text: 'Capture source changes from PostgreSQL logical replication in transaction order.' },
-  { icon: Cpu, label: 'Pgderive engine', title: 'Compute what changed', text: 'Apply each transaction to retained query state and compute the affected result rows.' },
-  { icon: Table2, label: 'PostgreSQL sink', title: 'Publish results', text: 'Write result changes and durable progress together in PostgreSQL.' },
+  { icon: Database, title: 'Source tables', subtitle: 'orders, customers', step: '1 · Read', text: 'Capture source changes from PostgreSQL logical replication in transaction order.' },
+  { icon: Cpu, title: 'Pgderive engine', subtitle: 'retained query state', step: '2 · Compute', text: 'Apply each transaction to retained query state and compute the affected result rows.', emphasized: true },
+  { icon: Table2, title: 'Result table', subtitle: 'pgderive_query_8.results', step: '3 · Publish', text: 'Write result changes and durable progress together in PostgreSQL.' },
 ]
 const guarantees = [
-  ['Transaction boundaries', 'Results reflect complete committed source transactions in order. Reads see the old result or the newly committed result.'],
-  ['Durable progress', 'Pgderive commits result updates and their source position together before acknowledging progress to PostgreSQL.'],
-  ['Restart recovery', 'The worker resumes from its durable checkpoint and replays the changes needed to catch up.'],
+  [Layers, 'Transaction boundaries', 'Results reflect complete source transactions in commit order. A reader sees the old result or the new one, never half of a change.'],
+  [ArrowDownToLine, 'Durable progress', 'Pgderive commits result updates and their source position together before acknowledging progress to PostgreSQL.'],
+  [RotateCcw, 'Restart recovery', 'The worker resumes from its durable checkpoint and replays the changes needed to catch up.'],
 ]
 
 function Wordmark() {
@@ -29,24 +29,55 @@ function Wordmark() {
 
 function Example() {
   return (
-    <figure className="example card" id="example">
-      <figcaption><span className="with-icon"><FileCode aria-hidden="true" />revenue_by_customer.sql</span><span>PostgreSQL</span></figcaption>
-      <pre><code><b>SELECT</b> customer_id,{'\n'}{'  '}<b>SUM</b>(amount_cents){'\n'}{'    '}<b>AS</b> revenue_cents{'\n'}<b>FROM</b> orders{'\n'}<b>GROUP BY</b> customer_id;</code></pre>
-      <p className="source-change"><strong className="badge">INSERT</strong><span>New order · Customer 1042 · $25.00</span></p>
-      <div className="result">
-        <div className="result-label">Result table · Revenue in cents</div>
-        <table aria-label="Revenue by customer before and after the order">
-          <thead>
-            <tr><th scope="col">customer_id</th><th scope="col">Before</th><th scope="col">After</th></tr>
-          </thead>
+    <figure className="frame example" aria-label="Example: a new order updates one row of a revenue result">
+      <figcaption className="frame-bar"><span className="file"><FileCode aria-hidden="true" />revenue_by_customer.sql</span><span>PostgreSQL</span></figcaption>
+      <pre><code><b>SELECT</b> customer_id,{'\n       '}<b>SUM</b>(amount_cents) <b>AS</b> revenue_cents{'\n'}<b>FROM</b>   orders{'\n'}<b>GROUP BY</b> customer_id;</code></pre>
+      <p className="event"><strong className="tag">INSERT</strong>orders · customer 1042 · $25.00 · committed</p>
+      <div className="result-head">Result table</div>
+      <div className="table-scroll">
+        <table aria-label="Revenue by customer before and after the order, in cents">
+          <thead><tr><th scope="col">customer_id</th><th scope="col">before</th><th scope="col">revenue_cents</th></tr></thead>
           <tbody>
-            <tr className="changed">
-              <th scope="row">1042</th><td>18400</td><td>20900 <span className="delta">+2500</span></td>
-            </tr>
-            <tr><th scope="row">1089</th><td>9600</td><td>9600</td></tr>
+            <tr className="changed"><th scope="row">1042</th><td>18,400</td><td>20,900 <span className="delta">+2,500</span></td></tr>
+            <tr><th scope="row">1089</th><td>9,600</td><td>9,600</td></tr>
+            <tr><th scope="row">1107</th><td>7,250</td><td>7,250</td></tr>
           </tbody>
         </table>
       </div>
+    </figure>
+  )
+}
+
+function Workflow() {
+  return (
+    <figure className="frame diagram" aria-label="Pipeline from PostgreSQL WAL to the result table">
+      <div className="flow">
+        {workflow.map(({ icon: Icon, title, subtitle, step, text, emphasized }, index) => (
+          <Fragment key={title}>
+            {index > 0 && <div className="wire" aria-hidden="true"><span /></div>}
+            <div className="stage">
+              <div className={emphasized ? 'node engine' : 'node'}>
+                <strong><Icon aria-hidden="true" />{title}</strong><span className="sub">{subtitle}</span>
+              </div>
+              <span className="step">{step}</span>
+              <p>{text}</p>
+            </div>
+          </Fragment>
+        ))}
+      </div>
+      <figcaption className="diagram-foot"><span>Joins and aggregates supported</span><span>Query state kept in S3-compatible storage</span></figcaption>
+    </figure>
+  )
+}
+
+function PsqlSession() {
+  return (
+    <figure className="frame" aria-label="Example psql session">
+      <figcaption className="frame-bar">
+        <span className="file"><Terminal aria-hidden="true" />psql</span>
+        <span className="dots" aria-hidden="true"><i /><i /><i /></span>
+      </figcaption>
+      <pre tabIndex={0} aria-label="SQL query and result"><code><span className="prompt">app=&gt; </span><b>SELECT</b> customer_id, revenue_cents{'\n'}<span className="prompt">{'  ->  '}</span><b>FROM</b> pgderive_query_8.results{'\n'}<span className="prompt">{'  ->  '}</span><b>ORDER BY</b> revenue_cents <b>DESC LIMIT</b>{' 3;\n\n customer_id | revenue_cents\n-------------+---------------\n        1042 |         20900\n        1089 |          9600\n        1107 |          7250\n(3 rows)'}</code></pre>
     </figure>
   )
 }
@@ -78,20 +109,20 @@ function EarlyAccess() {
   }
 
   return (
-    <section id="early-access" className="site early-access card" aria-labelledby="early-access-title">
-      <div>
-        <h2 id="early-access-title">Get early access</h2>
-        <p>Join the list for launch updates and early access invitations.</p>
+    <section id="early-access" className="early-access" aria-labelledby="early-access-title">
+      <div className="site">
+        <h2 id="early-access-title">Get early access.</h2>
+        <p className="lead">Join the list for launch updates and early access invitations.</p>
+        <form onSubmit={subscribe}>
+          <label className="sr-only" htmlFor="signup-email">Email address</label>
+          <div className="signup-fields">
+            <span className="email-field"><Mail aria-hidden="true" /><input id="signup-email" name="email" type="email" autoComplete="email" placeholder="you@company.com" aria-describedby="signup-privacy" maxLength={254} required /></span>
+            <button className="button" type="submit" disabled={status === 'Submitting…'}>Join the waitlist</button>
+          </div>
+          <p id="signup-privacy">Only launch updates and invitations. No spam.</p>
+          <p className={success ? "signup-success" : undefined} role="status">{success && <CheckCircle2 aria-hidden="true" />}{status}</p>
+        </form>
       </div>
-      <form onSubmit={subscribe}>
-        <label htmlFor="signup-email">Email address</label>
-        <div className="signup-fields">
-          <span className="email-field"><Mail aria-hidden="true" /><input id="signup-email" name="email" type="email" autoComplete="email" placeholder="you@company.com" aria-describedby="signup-privacy" maxLength={254} required /></span>
-          <button className="button" type="submit" disabled={status === 'Submitting…'}>Join the waitlist</button>
-        </div>
-        <p id="signup-privacy">Only launch updates and invitations. No spam.</p>
-        <p className={success ? "signup-success with-icon" : undefined} role="status">{success && <CheckCircle2 aria-hidden="true" />}{status}</p>
-      </form>
     </section>
   )
 }
@@ -103,66 +134,89 @@ function App() {
         <div className="site header-content">
           <a href="/" aria-label="Pgderive home"><Wordmark /></a>
           <nav aria-label="Main navigation">
-            <a href="#how-it-works">How it works</a>
-            <a className="outline with-icon" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
+            <a className="nav-link" href="#how-it-works">How it works</a>
+            <a className="nav-link" href="#requirements">Requirements</a>
+            <a className="outline" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
           </nav>
         </div>
       </header>
       <main>
         <section className="hero" aria-labelledby="headline">
-          <div className="site hero-content">
+          <div className="site split">
             <div>
-              <a className="badge" href="#early-access">Early access open <ArrowRight aria-hidden="true" /></a>
-              <h1 id="headline">Keep your query <span>results current.</span></h1>
-              <p className="intro">Pgderive applies committed changes to your query results without a full materialized view refresh. Read the result table with ordinary SQL.</p>
+              <p className="eyebrow"><span className="dot" aria-hidden="true" />Early access is open</p>
+              <h1 id="headline">Keep your query results current.</h1>
+              <p className="lead">Pgderive applies each committed change to your query results, so they stay up to date without <code>REFRESH MATERIALIZED VIEW</code>. Read them with ordinary SQL.</p>
               <div className="actions">
-                <a className="button" href="#early-access">Get early access <ArrowRight aria-hidden="true" /></a>
-                <a className="outline with-icon" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
+                <a className="button large" href="#early-access">Get early access <ArrowRight aria-hidden="true" /></a>
+                <a className="outline large" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
               </div>
+              <ul className="meta">
+                {['Standard logical replication', 'Results in your database', 'Read with ordinary SQL'].map(label => <li key={label}><Check aria-hidden="true" />{label}</li>)}
+              </ul>
             </div>
             <Example />
           </div>
         </section>
-        <section className="workflow site" id="how-it-works" aria-labelledby="workflow-title">
-          <h2 id="workflow-title">From commit to result table</h2>
-          <p className="section-description">Follow a committed change through replication, computation, and publication.</p>
-          <div className="cards">
-            {workflow.map(({ icon: Icon, label, title, text }) => <article className="card" key={label}>
-              <span className="step-icon"><Icon aria-hidden="true" /></span>
-              <span className="step-label">{label}</span><h3>{title}</h3><p>{text}</p>
-            </article>)}
+        <section id="how-it-works" aria-labelledby="workflow-title">
+          <div className="site">
+            <div className="intro">
+              <h2 id="workflow-title">Only the results a commit affects are updated.</h2>
+              <p className="lead">Pgderive follows each committed transaction from the WAL to your result table and updates the affected results.</p>
+            </div>
+            <Workflow />
           </div>
         </section>
-        <section className="workflow site" aria-labelledby="guarantees-title">
-          <h2 id="guarantees-title">What you can rely on</h2>
-          <p className="section-description">Result updates and source progress stay consistent across restarts.</p>
-          <div className="cards">
-            {guarantees.map(([title, text]) => <article className="card" key={title}><h3>{title}</h3><p>{text}</p></article>)}
+        <section aria-labelledby="guarantees-title">
+          <div className="site">
+            <div className="intro">
+              <h2 id="guarantees-title">Consistent with every committed transaction.</h2>
+              <p className="lead">Results move from one committed state to the next. Pgderive resumes from durable progress after a restart.</p>
+            </div>
+            <div className="columns">
+              {guarantees.map(([Icon, title, text]) => (
+                <article className="feature" key={title}><Icon aria-hidden="true" /><h3>{title}</h3><p>{text}</p></article>
+              ))}
+            </div>
           </div>
         </section>
-        <section className="workflow site requirements" aria-labelledby="requirements-title">
-          <h2 id="requirements-title">Run it with PostgreSQL</h2>
-          <p className="section-description">Check your source database and query before connecting a worker.</p>
-          <div className="cards">
-            <article className="card"><h3>Requirements</h3><ul className="checklist">
-              <li><Check aria-hidden="true" />PostgreSQL 17</li>
-              <li><Check aria-hidden="true" /><code>wal_level=logical</code></li>
-              <li><Check aria-hidden="true" />Replication-capable role</li>
-              <li><Check aria-hidden="true" /><span>Publication with <code>REPLICA IDENTITY FULL</code> on its source tables</span></li>
-            </ul><p>The worker writes results back to PostgreSQL and stores immutable query state in S3-compatible object storage.</p></article>
-            <article className="card"><h3>Supported SQL</h3><p>Use supported SELECT queries, including joins and aggregates.</p></article>
-            <article className="card"><h3>Materialized views and triggers</h3><p><code>REFRESH MATERIALIZED VIEW</code> reruns the query. Triggers run inside the source transaction. Pgderive reads committed changes asynchronously and updates the results incrementally.</p></article>
+        <section aria-labelledby="read-results-title">
+          <div className="site split">
+            <div>
+              <h2 id="read-results-title">Read results like any other table.</h2>
+              <p className="lead">Results land in an ordinary PostgreSQL table. Query it from your app, join it, index it, or point a BI tool at it. No new client or protocol.</p>
+            </div>
+            <PsqlSession />
+          </div>
+        </section>
+        <section id="requirements" aria-labelledby="requirements-title">
+          <div className="site reqs">
+            <div>
+              <h2 id="requirements-title">Runs beside your PostgreSQL.</h2>
+              <ul className="checklist">
+                <li><Check aria-hidden="true" /><code>wal_level=logical</code></li>
+                <li><Check aria-hidden="true" />A role with replication privileges</li>
+                <li><Check aria-hidden="true" /><span>A publication with <code>REPLICA IDENTITY FULL</code> on its source tables</span></li>
+              </ul>
+            </div>
+            <div className="requirements-notes">
+              <article><h3>Supported SQL</h3><p>Supported SELECT queries, including joins and aggregates.</p></article>
+              <article><h3>Compared with materialized views</h3><p><code>REFRESH MATERIALIZED VIEW</code> reruns the whole query. Pgderive reads committed changes and updates the affected rows.</p></article>
+              <article><h3>Compared with triggers</h3><p>Triggers execute within the transaction that fires them. Pgderive processes committed changes asynchronously from the WAL.</p></article>
+            </div>
           </div>
         </section>
         <EarlyAccess />
       </main>
-      <footer className="site">
+      <footer>
+        <div className="site footer-content">
         <Wordmark />
         <nav aria-label="Footer">
           <a href={demo}>Live demo</a>
           {contactEmail && <a href={'mailto:' + contactEmail}>Contact</a>}
         </nav>
         <span>© 2026 Pgderive</span>
+        </div>
       </footer>
     </>
   )
