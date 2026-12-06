@@ -144,7 +144,6 @@ function App() {
         <section className="hero" aria-labelledby="headline">
           <div className="site split">
             <div>
-              <p className="eyebrow"><span className="dot" aria-hidden="true" />Early access is open</p>
               <h1 id="headline">Keep your query results current.</h1>
               <p className="lead">Pgderive applies each committed change to your query results, so they stay up to date without <code>REFRESH MATERIALIZED VIEW</code>. Read them with ordinary SQL.</p>
               <div className="actions">

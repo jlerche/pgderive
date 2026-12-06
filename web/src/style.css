@@ -67,8 +67,6 @@ code { font-family: var(--font-mono); }
 .hero { padding-block: clamp(56px, 9vw, 112px); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(40px, 6vw, 88px); align-items: center; }
 .split > * { min-width: 0; }
-.eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground); margin-bottom: 20px; }
-.eyebrow .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
 .meta { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 28px; font-size: 13px; color: var(--muted-foreground); }
 .meta li { display: inline-flex; align-items: center; gap: 6px; }
