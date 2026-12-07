@@ -44,8 +44,8 @@ async fn one_run_is_written_once_and_lives_until_last_cursor_drops() -> Result<(
     assert!(!directory.exists());
     Ok(())
 }
-#[test]
-fn record_resident_scratch_and_output_limits_use_existing_wire_accounting() -> Result<()> {
+#[tokio::test]
+async fn record_resident_scratch_and_output_limits_use_existing_wire_accounting() -> Result<()> {
     let mut normal = builder()?;
     for value in 0..4 {
         normal.add((0, value), 1)?;
@@ -66,15 +66,22 @@ fn record_resident_scratch_and_output_limits_use_existing_wire_accounting() -> R
     assert!(directory.exists());
     std::fs::remove_dir_all(directory)?;
     for output_bytes in [wire_bytes - 1, wire_bytes] {
-        let mut output = Ordered::new(Limits { output_bytes, ..limits() })?;
+        let limits = Limits { output_bytes, ..limits() };
+        let mut output = Ordered::new(limits)?;
         for value in 0..4 {
             output.add((0, value), 1)?;
         }
         let directory = output.disk.as_ref().context("did not spill")?.directory.path().to_owned();
-        assert_eq!(output.finish_batch().is_ok(), output_bytes == wire_bytes);
-        if directory.exists() {
-            std::fs::remove_dir_all(directory)?;
+        let sealed = output.seal()?;
+        let materialized = sealed.materialize(Limits { resident_entries: 64, ..limits }).await;
+        if output_bytes == wire_bytes {
+            assert_eq!(materialized?.iter().count(), 4);
+        } else {
+            let error = materialized.err().context("accepted oversized materialization")?;
+            assert!(error.is::<CapacityExceeded>(), "{error:#}");
         }
+        drop(sealed);
+        assert!(!directory.exists());
     }
     let mut small = Ordered::new(Limits { resident_bytes: 16, record_bytes: 16, ..limits() })?;
     assert!(small.add((0, 0), i64::MIN).is_err());
@@ -90,8 +97,9 @@ fn record_resident_scratch_and_output_limits_use_existing_wire_accounting() -> R
     assert!(bytes.disk.is_some());
     Ok(())
 }
-#[test]
-fn consumer_failure_retains_partial_output_and_successful_batch_removes_scratch() -> Result<()> {
+#[tokio::test]
+async fn consumer_failure_retains_partial_output_and_successful_batch_removes_scratch() -> Result<()>
+{
     let mut output = builder()?;
     for value in 0..4 {
         output.add((0, value), 1)?;
@@ -106,21 +114,23 @@ fn consumer_failure_retains_partial_output_and_successful_batch_removes_scratch(
         output.add((0, value), 1)?;
     }
     let directory = output.disk.as_ref().context("did not spill")?.directory.path().to_owned();
-    assert_eq!(output.finish_batch()?.iter().count(), 4);
+    let sealed = output.seal()?;
+    assert_eq!(sealed.materialize(Limits::default()).await?.iter().count(), 4);
+    drop(sealed);
     assert!(!directory.exists());
     Ok(())
 }
 
-#[test]
-fn corrupt_materialization_retains_evidence_and_dropped_unsealed_output_cleans_up() -> Result<()> {
+#[tokio::test]
+async fn corrupt_materialization_retains_evidence_and_dropped_unsealed_output_cleans_up()
+-> Result<()> {
     use std::io::{Read as _, Seek as _, Write as _};
     let mut output = builder()?;
     for value in 0..4 {
         output.add((0, value), 1)?;
     }
-    let disk = output.disk.as_deref_mut().context("did not spill")?;
-    disk.writer.flush()?;
-    let directory = disk.directory.path().to_owned();
+    let directory = output.disk.as_ref().context("did not spill")?.directory.path().to_owned();
+    let sealed = output.seal()?;
     let mut file =
         std::fs::OpenOptions::new().read(true).write(true).open(directory.join("sealed"))?;
     file.seek(std::io::SeekFrom::Start(8))?;
@@ -130,8 +140,9 @@ fn corrupt_materialization_retains_evidence_and_dropped_unsealed_output_cleans_u
     file.seek(std::io::SeekFrom::Start(8))?;
     file.write_all(&byte)?;
     drop(file);
-    let error = output.finish_batch().err().context("accepted corrupt output")?;
+    let error = sealed.materialize(limits()).await.err().context("accepted corrupt output")?;
     assert!(format!("{error:#}").contains("scratch checksum mismatch"));
+    drop(sealed);
     assert!(directory.exists());
     std::fs::remove_dir_all(directory)?;
     let mut output = builder()?;

@@ -13,6 +13,7 @@ use crate::{
             Arrangement, Binary, Expand, Group, IndexedStatistics, OrderedSelection, Partition,
             PreparedGraph, PreparedMaintenance, Project, Statistics, TimedBatch,
         },
+        execution::Sealed,
         reader::{BatchData, BlockCache, CacheStats},
         trace::TraceSnapshot,
     },
@@ -21,6 +22,7 @@ use anyhow::{Context, Result, ensure};
 pub use flush::{FrozenFlush, UploadedFlush};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    future::Future,
     sync::Arc,
 };
 
@@ -100,8 +102,9 @@ impl<K: BatchData, V: BatchData> State for RelationalState<K, V> {
 pub type Prepared<K, V> = PreparedGraph<RelationalState<K, V>, Batch<K, V>>;
 /// Unpublished equivalent physical state at the same logical boundary.
 pub type Compaction<K, V> = PreparedMaintenance<RelationalState<K, V>>;
-type Runtime<K, V> =
-    Engine<RelationalState<K, V>, Vec<crate::engine::execution::Sealed<K, V>>, Batch<K, V>>;
+type Runtime<K, V> = Engine<RelationalState<K, V>, Vec<Sealed<K, V>>, Batch<K, V>>;
+type SealedTick<K, V> = TimedBatch<Vec<Sealed<K, V>>>;
+type Evaluation<K, V> = Result<(RelationalState<K, V>, Batch<K, V>)>;
 #[derive(Clone)]
 struct Execution<K: BatchData, V: BatchData> {
     capacity: Option<crate::engine::capacity::Query>,
@@ -207,7 +210,7 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
         let evaluator = execution.clone();
         let engine = Engine::restore(execution.plan.clone(), state, time, move |state, input| {
             let evaluator = evaluator.clone();
-            async move { evaluator.evaluate(state, input, circuit::Staging::Objects(None)).await }
+            async move { evaluator.evaluate(state, input, circuit::Staging::Memory).await }
         })?;
         Ok(Self { engine, execution, incarnation: Arc::new(()) })
     }
@@ -259,17 +262,21 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     pub(crate) fn test_cache(&self) -> &Arc<BlockCache> {
         &self.execution.cache
     }
-    fn check_inputs(&self, input: &[crate::engine::execution::Sealed<K, V>]) -> Result<()> {
+    fn checked_input<I: Into<Sealed<K, V>>>(
+        &self,
+        input: TimedBatch<Vec<I>>,
+    ) -> Result<SealedTick<K, V>> {
         ensure!(
-            input.len() == self.plan().definition().sources.len(),
+            input.batch.len() == self.plan().definition().sources.len(),
             "incomplete relational source tick"
         );
-        for batch in input {
-            if let Some(batch) = batch.resident() {
+        let batch = input.batch.into_iter().map(Into::into).collect::<Vec<_>>();
+        for sealed in &batch {
+            if let Some(batch) = sealed.resident() {
                 self.execution.limits.check_batch(batch)?;
             }
         }
-        Ok(())
+        Ok(TimedBatch { time: input.time, batch })
     }
     /// Pin all committed arrangements at one boundary.
     #[must_use]
@@ -280,49 +287,38 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     ///
     /// # Errors
     /// Returns input, tick, resource, arithmetic, callback or object errors.
-    pub async fn prepare<I: Into<crate::engine::execution::Sealed<K, V>>>(
+    #[cfg(test)]
+    pub(crate) async fn prepare<I: Into<Sealed<K, V>>>(
         &self,
         input: TimedBatch<Vec<I>>,
     ) -> Result<Prepared<K, V>> {
-        let input = TimedBatch {
-            time: input.time,
-            batch: input.batch.into_iter().map(Into::into).collect::<Vec<_>>(),
-        };
-        self.check_inputs(&input.batch)?;
-        let retained = input.batch.clone();
-        let result = self.engine.prepare(input).await;
-        Self::preserve_failed_input(&retained, result)
+        self.prepare_staged(self.checked_input(input)?, circuit::Staging::UnprotectedObjects).await
     }
     /// Stage immutable objects under a live managed upload protection.
     ///
     /// # Errors
     /// Returns reservation, input, tick, operator or storage errors.
-    pub async fn prepare_protected<I: Into<crate::engine::execution::Sealed<K, V>>>(
+    pub async fn prepare_protected<I: Into<Sealed<K, V>>>(
         &self,
         input: TimedBatch<Vec<I>>,
         protection: &Protection,
     ) -> Result<Prepared<K, V>> {
-        let input = TimedBatch {
-            time: input.time,
-            batch: input.batch.into_iter().map(Into::into).collect::<Vec<_>>(),
-        };
-        self.check_inputs(&input.batch)?;
-        let execution = self.execution.clone();
-        let namespace = protection.namespace()?;
-        let retained = input.batch.clone();
-        let result = self
-            .engine
-            .prepare_using(input, move |state, input| async move {
-                execution.evaluate(state, input, circuit::Staging::Objects(Some(namespace))).await
-            })
-            .await;
-        Self::preserve_failed_input(&retained, result)
+        let input = self.checked_input(input)?;
+        self.prepare_staged(input, circuit::Staging::Objects(protection.namespace()?)).await
+    }
+    async fn prepare_staged(
+        &self,
+        input: SealedTick<K, V>,
+        staging: circuit::Staging<'_>,
+    ) -> Result<Prepared<K, V>> {
+        self.prepare_with(input, |state, input| self.execution.evaluate(state, input, staging))
+            .await
     }
     /// Prepare a transaction in memory; retained source WAL supplies crash replay.
     ///
     /// # Errors
     /// Returns input, operator or resource limit failures without changing visibility.
-    pub(crate) async fn prepare_memtable<I: Into<crate::engine::execution::Sealed<K, V>>>(
+    pub(crate) async fn prepare_memtable<I: Into<Sealed<K, V>>>(
         &self,
         input: TimedBatch<Vec<I>>,
         byte_limit: usize,
@@ -330,58 +326,51 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
         self.prepare_memtable_profiled(input, byte_limit, &mut crate::timing::Profile::new(false))
             .await
     }
-    pub(crate) async fn prepare_memtable_profiled<
-        I: Into<crate::engine::execution::Sealed<K, V>>,
-    >(
+    pub(crate) async fn prepare_memtable_profiled<I: Into<Sealed<K, V>>>(
         &self,
         input: TimedBatch<Vec<I>>,
         byte_limit: usize,
         profile: &mut crate::timing::Profile,
     ) -> Result<Prepared<K, V>> {
-        let input = TimedBatch {
-            time: input.time,
-            batch: input.batch.into_iter().map(Into::into).collect::<Vec<_>>(),
-        };
-        self.check_inputs(&input.batch)?;
-        let execution = self.execution.clone();
+        let input = self.checked_input(input)?;
+        let execution = &self.execution;
         profile.mark("input_validation");
-        let retained = input.batch.clone();
-        let result = self
-            .engine
-            .prepare_using(input, move |state, input| async move {
-                let (candidate, output) = execution
-                    .evaluate_profiled(state, input, circuit::Staging::Memory, profile)
-                    .await?;
-                let mut bytes = 0_usize;
+        self.prepare_with(input, move |state, input| async move {
+            let (candidate, output) = execution
+                .evaluate_profiled(state, input, circuit::Staging::Memory, profile)
+                .await?;
+            let mut bytes = 0_usize;
+            for entry in candidate.entries.values() {
+                bytes = bytes
+                    .checked_add(entry.trace.memory_charge())
+                    .context("memtable charge overflow")?;
+                ensure!(bytes <= byte_limit, MemtableFull);
+            }
+            profile.mark("memory_accounting");
+            if let Some(capacity) = &execution.capacity {
+                let mut allocations = Vec::new();
                 for entry in candidate.entries.values() {
-                    bytes = bytes
-                        .checked_add(entry.trace.memory_charge())
-                        .context("memtable charge overflow")?;
-                    ensure!(bytes <= byte_limit, MemtableFull);
+                    allocations.extend(entry.trace.memory_allocations()?);
                 }
-                profile.mark("memory_accounting");
-                if let Some(capacity) = &execution.capacity {
-                    let mut allocations = Vec::new();
-                    for entry in candidate.entries.values() {
-                        allocations.extend(entry.trace.memory_allocations()?);
-                    }
-                    capacity.memtable.admit_memory(allocations)?;
-                }
-                Ok((candidate, output))
-            })
-            .await;
-        Self::preserve_failed_input(&retained, result)
+                capacity.memtable.admit_memory(allocations)?;
+            }
+            Ok((candidate, output))
+        })
+        .await
     }
-    fn preserve_failed_input(
-        input: &[crate::engine::execution::Sealed<K, V>],
-        result: Result<Prepared<K, V>>,
+    async fn prepare_with<F: Future<Output = Evaluation<K, V>>>(
+        &self,
+        input: SealedTick<K, V>,
+        evaluate: impl FnOnce(Arc<RelationalState<K, V>>, SealedTick<K, V>) -> F,
     ) -> Result<Prepared<K, V>> {
+        let retained = input.batch.clone();
+        let result = self.engine.prepare_using(input, evaluate).await;
         if result.as_ref().is_err_and(|error| {
             !error.is::<MemtableFull>()
                 && !error.is::<PooledMemtableFull>()
                 && !error.is::<crate::engine::execution::EvaluationFailed>()
         }) {
-            for batch in input {
+            for batch in &retained {
                 batch.retain_failure();
             }
         }

@@ -76,14 +76,23 @@ async fn complete_operator_work_is_shared_across_resident_and_spilled_keys() -> 
 }
 #[tokio::test]
 async fn canceled_partition_outputs_still_charge_complete_epoch_contributions() -> Result<()> {
-    for resident in [1, 4096] {
-        let callback =
-            Partition::new(|_: &i64, _: &Batch<(), i64>, _| Batch::from_updates([(((), 0), 1)]));
-        let query = unary(Operator::Partition(callback), &settings(resident, 3))?;
-        let error =
-            query.prepare(input(1, 0)?).await.err().context("canceled outputs escaped budget")?;
-        assert!(error.is::<CapacityExceeded>(), "{error:#}");
-        assert_eq!(query.time(), 0);
+    // Each of two keys charges one input row, one delta, one retained row,
+    // and both output contributions, even though the output cancels.
+    for (resident, limit) in [(1, 9), (1, 10), (4096, 9), (4096, 10)] {
+        let callback = Partition::new_zero_preserving(|_: &i64, _: &Batch<(), i64>, _| {
+            Batch::from_updates([(((), 0), 1)])
+        });
+        let mut query = unary(Operator::Partition(callback), &settings(resident, limit))?;
+        query.commit(query.prepare(input(1, 0)?).await?)?;
+        let before = query.checkpoint()?;
+        let prepared = query.prepare(input(2, 1)?).await;
+        if limit == 9 {
+            let error = prepared.err().context("canceled outputs escaped budget")?;
+            assert!(error.is::<CapacityExceeded>(), "{error:#}");
+        } else {
+            assert!(prepared?.output().batch.iter().next().is_none());
+        }
+        assert_eq!(query.checkpoint()?, before);
     }
     Ok(())
 }

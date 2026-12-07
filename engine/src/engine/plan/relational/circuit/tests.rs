@@ -57,6 +57,15 @@ fn execution(store: Arc<dyn object_store::ObjectStore>) -> Result<Arc<Execution<
     };
     Ok(super::super::Relational::new(plan, operators, &settings)?.execution)
 }
+fn statistics_member(execution: &Execution<i64, String>) -> Result<&Arrangement> {
+    execution
+        .plan
+        .definition()
+        .arrangements
+        .iter()
+        .find(|member| member.node == "stats")
+        .context("missing statistics arrangement")
+}
 async fn fixture(
     count: i64,
 ) -> Result<(
@@ -104,6 +113,7 @@ async fn sf10_statistics_handoff_and_weight_bounds_avoid_revalidation() -> Resul
     use object_store::ObjectStore as _;
     let initialized = Instant::now();
     let (execution, prior, store) = fixture(100_000).await?;
+    let member = statistics_member(&execution)?;
     let objects = store.list(None).try_collect::<Vec<_>>().await?;
     println!(
         "{}",
@@ -135,13 +145,12 @@ async fn sf10_statistics_handoff_and_weight_bounds_avoid_revalidation() -> Resul
         let started = Instant::now();
         let generic = execution
             .stage(
-                "stats",
+                member,
                 &prior,
                 TimedBatch { time: 2, batch: output.batch() },
                 StagePolicy { staging: Staging::Memory, proof: None },
             )
-            .await?
-            .context("missing generic candidate")?;
+            .await?;
         let generic_us = started.elapsed().as_micros();
         let decoded = execution.cache.stats()?.misses - before.misses;
         let reads = store.reads.load(Ordering::SeqCst);
@@ -149,7 +158,7 @@ async fn sf10_statistics_handoff_and_weight_bounds_avoid_revalidation() -> Resul
         let started = Instant::now();
         let checked = execution
             .stage(
-                "stats",
+                member,
                 &prior,
                 TimedBatch { time: 2, batch: output.batch() },
                 StagePolicy {
@@ -157,8 +166,7 @@ async fn sf10_statistics_handoff_and_weight_bounds_avoid_revalidation() -> Resul
                     proof: Some(Validation::Statistics(&output)),
                 },
             )
-            .await?
-            .context("missing checked candidate")?;
+            .await?;
         let checked_us = started.elapsed().as_micros();
         assert_eq!(execution.cache.stats()?.misses, before.misses);
         assert_eq!(store.reads.load(Ordering::SeqCst), reads);
@@ -180,6 +188,7 @@ async fn sf10_statistics_handoff_and_weight_bounds_avoid_revalidation() -> Resul
 async fn statistics_handoff_rejects_wrong_snapshot_delta_and_time_and_stages_objects() -> Result<()>
 {
     let (execution, prior, _) = fixture(10).await?;
+    let member = statistics_member(&execution)?;
     let input: Sealed<i64, String> =
         Batch::from_updates([((1, "-1".into()), 1), ((2, "1".into()), 1), ((12, "1".into()), 1)])?
             .into();
@@ -195,7 +204,7 @@ async fn statistics_handoff_rejects_wrong_snapshot_delta_and_time_and_stages_obj
         assert!(
             execution
                 .stage(
-                    "stats",
+                    member,
                     state,
                     TimedBatch { time, batch },
                     StagePolicy {
@@ -209,16 +218,15 @@ async fn statistics_handoff_rejects_wrong_snapshot_delta_and_time_and_stages_obj
     }
     let staged = execution
         .stage(
-            "stats",
+            member,
             &prior,
             TimedBatch { time: 2, batch: output.batch() },
             StagePolicy {
-                staging: Staging::Objects(None),
+                staging: Staging::UnprotectedObjects,
                 proof: Some(Validation::Statistics(&output)),
             },
         )
-        .await?
-        .context("missing stage")?;
+        .await?;
     assert_eq!(
         staged.1.trace.materialize().await?,
         Batch::from_updates(
@@ -237,6 +245,7 @@ async fn statistics_handoff_rejects_malformed_prior_and_failed_upload_preserves_
     let mut store = crate::engine::tests::store::Store::unpaced();
     store.fail_at = Some(0);
     let execution = execution(Arc::new(store))?;
+    let member = statistics_member(&execution)?;
     let input: Sealed<i64, String> = Batch::from_updates([((1, "1".into()), 1)])?.into();
     let operator = operator();
     for updates in [vec![((1, value(1, 1)), 2)], vec![((1, value(1, 1)), 1), ((1, value(1, 2)), 1)]]
@@ -259,11 +268,11 @@ async fn statistics_handoff_rejects_malformed_prior_and_failed_upload_preserves_
     assert!(
         execution
             .stage(
-                "stats",
+                member,
                 &prior,
                 TimedBatch { time: 2, batch: output.batch() },
                 StagePolicy {
-                    staging: Staging::Objects(None),
+                    staging: Staging::UnprotectedObjects,
                     proof: Some(Validation::Statistics(&output))
                 }
             )

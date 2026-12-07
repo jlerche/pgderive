@@ -3,7 +3,7 @@ use super::{Entry, Execution, Operator, Operators, RelationalState};
 use crate::engine::{
     Batch,
     dataflow::TimedBatch,
-    plan::{Kind, Node, Plan},
+    plan::{Arrangement, Kind, Node, Plan},
     reader::{BatchCursor as _, BatchData, BatchReader as _},
 };
 use anyhow::{Context, Result, ensure};
@@ -20,7 +20,9 @@ struct ValidatedValues<'a, K: BatchData, V: BatchData> {
 }
 #[derive(Clone, Copy)]
 pub(super) enum Staging<'a> {
-    Objects(Option<&'a str>),
+    Objects(&'a str),
+    #[cfg(test)]
+    UnprotectedObjects,
     Memory,
 }
 struct StagePolicy<'a, 'b, K: BatchData, V: BatchData> {
@@ -79,20 +81,11 @@ pub(super) fn validate<K: BatchData, V: BatchData>(
             Operator::Ordered(_)
             | Operator::Statistics(_)
             | Operator::IndexedStatistics(_)
-            | Operator::Group(_) => ensure!(
+            | Operator::Group(_)
+            | Operator::Partition(_) => ensure!(
                 maintained.contains(&node.id) && maintained.contains(&node.inputs[0]),
                 "operator requires retained input and state"
             ),
-            Operator::Partition(operator) => {
-                ensure!(
-                    !operator.supports_retained_output() || maintained.contains(&node.id),
-                    "retained partition requires output state"
-                );
-                ensure!(
-                    maintained.contains(&node.inputs[0]),
-                    "partition input requires maintained state"
-                );
-            }
             Operator::Project(_) | Operator::Expand(_) => {}
         }
     }
@@ -255,23 +248,20 @@ impl<K: BatchData, V: BatchData> Execution<K, V> {
         staging: Staging<'_>,
     ) -> Result<RelationalState<K, V>> {
         let mut uploads = Vec::new();
-        for node in &self.plan.definition().nodes {
-            if !self.plan.definition().arrangements.iter().any(|a| a.node == node.id) {
-                continue;
-            }
-            let batch = values.batches.get(&node.id).context("missing staged output")?;
+        for member in &self.plan.definition().arrangements {
+            let batch = values.batches.get(&member.node).context("missing staged output")?;
             uploads.push(
                 self.stage(
-                    &node.id,
+                    member,
                     prior,
                     TimedBatch { time, batch: batch.as_ref() },
                     StagePolicy {
                         staging,
                         proof: values
                             .statistics
-                            .get(&node.id)
+                            .get(&member.node)
                             .map(Validation::Statistics)
-                            .or_else(|| values.bags.get(&node.id).map(Validation::Bag)),
+                            .or_else(|| values.bags.get(&member.node).map(Validation::Bag)),
                     },
                 ),
             );
@@ -284,9 +274,8 @@ impl<K: BatchData, V: BatchData> Execution<K, V> {
             .await;
         let mut candidate = prior.clone();
         for result in completed {
-            if let Some((id, entry)) = result? {
-                candidate.entries.insert(id, entry);
-            }
+            let (id, entry) = result?;
+            candidate.entries.insert(id, entry);
         }
         Ok(candidate)
     }
@@ -330,22 +319,13 @@ impl<K: BatchData, V: BatchData> Execution<K, V> {
     }
     async fn stage(
         &self,
-        node: &str,
+        member: &Arrangement,
         prior: &RelationalState<K, V>,
         delta: TimedBatch<&crate::engine::execution::Sealed<K, V>>,
         policy: StagePolicy<'_, '_, K, V>,
-    ) -> Result<Option<Replacement<K, V>>> {
+    ) -> Result<Replacement<K, V>> {
         let _workspace = self.workspaces.acquire().await?;
         let StagePolicy { staging, proof } = policy;
-        let Some(member) =
-            self.plan.definition().arrangements.iter().find(|member| member.node == node)
-        else {
-            return Ok(None);
-        };
-        let mut writer = self.writers.get(&member.id).context("missing writer")?.clone();
-        if let Staging::Objects(Some(namespace)) = staging {
-            writer = writer.with_namespace(namespace);
-        }
         let prior = &prior.entries.get(&member.id).context("missing prior state")?.trace;
         ensure!(prior.time().checked_add(1) == Some(delta.time), "out-of-order staged tick");
         ensure!(
@@ -368,22 +348,23 @@ impl<K: BatchData, V: BatchData> Execution<K, V> {
                 }
             }
         }
-        let trace = match staging {
-            Staging::Memory => {
-                let batch = if let Some(batch) = delta.batch.resident() {
-                    Arc::clone(batch)
-                } else {
-                    Arc::new(delta.batch.materialize(self.limits).await?)
-                };
-                prior.append_validated(crate::engine::trace::Run::Memory(batch), delta.time)?
+        let trace = if matches!(staging, Staging::Memory) {
+            let batch = if let Some(batch) = delta.batch.resident() {
+                Arc::clone(batch)
+            } else {
+                Arc::new(delta.batch.materialize(self.limits).await?)
+            };
+            prior.append_validated(crate::engine::trace::Run::Memory(batch), delta.time)?
+        } else {
+            let mut writer = self.writers.get(&member.id).context("missing writer")?.clone();
+            if let Staging::Objects(namespace) = staging {
+                writer = writer.with_namespace(namespace);
             }
-            Staging::Objects(_) => {
-                let mut cursor = delta.batch.cursor().await?;
-                let runs = writer.upload_cursor(&mut cursor).await?;
-                prior.append_runs_validated(runs, delta.time)?
-            }
+            let mut cursor = delta.batch.cursor().await?;
+            let runs = writer.upload_cursor(&mut cursor).await?;
+            prior.append_runs_validated(runs, delta.time)?
         };
-        Ok(Some((member.id.clone(), Entry { schema: member.schema.clone(), trace })))
+        Ok((member.id.clone(), Entry { schema: member.schema.clone(), trace }))
     }
 }
 

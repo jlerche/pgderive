@@ -32,7 +32,7 @@ impl PartitionWork {
     }
 }
 pub type WorkOutput<'a, K, V> = (&'a mut PartitionWork, &'a mut Consolidator<(K, V)>);
-type PartitionPrior<'a, K, V> = (&'a TraceSnapshot<K, V>, Option<&'a TraceSnapshot<K, V>>);
+type PartitionPrior<'a, K, V> = (&'a TraceSnapshot<K, V>, &'a TraceSnapshot<K, V>);
 type Transform<K, V> =
     dyn Fn(&K, &Batch<(), V>, &mut PartitionWork) -> Result<Batch<(), V>> + Send + Sync;
 /// Pure group transformation, differentiated at each complete input boundary.
@@ -42,18 +42,8 @@ type Transform<K, V> =
 #[derive(Clone)]
 pub struct Partition<K: BatchData, V: BatchData> {
     transform: Arc<Transform<K, V>>,
-    zero_preserving: bool,
 }
 impl<K: BatchData, V: BatchData> Partition<K, V> {
-    /// Bind a deterministic partition evaluator; output must be a nonnegative bag.
-    pub fn new(
-        transform: impl Fn(&K, &Batch<(), V>, &mut PartitionWork) -> Result<Batch<(), V>>
-        + Send
-        + Sync
-        + 'static,
-    ) -> Self {
-        Self { transform: Arc::new(transform), zero_preserving: false }
-    }
     /// Bind a partition evaluator with empty input mapped to empty output.
     /// The supplied callback is never invoked for an empty bag. This contract
     /// enables exact output retention; it is unsuitable for unseeded global aggregates.
@@ -71,52 +61,7 @@ impl<K: BatchData, V: BatchData> Partition<K, V> {
                     transform(key, rows, work)
                 }
             }),
-            zero_preserving: true,
         }
-    }
-    /// Whether this operator enforces the empty-input contract for retained output.
-    #[must_use]
-    pub const fn supports_retained_output(&self) -> bool {
-        self.zero_preserving
-    }
-    /// Evaluate new affected partitions once and subtract their retained output.
-    /// Input and output must come from the same prior logical boundary; output
-    /// retains the operator's full tuples and partition keys before projection.
-    ///
-    /// # Errors
-    /// Rejects generic callbacks, inconsistent clocks/bags, reads and limits.
-    pub async fn evaluate_retained(
-        &self,
-        input: &TimedBatch<Batch<K, V>>,
-        prior: &TraceSnapshot<K, V>,
-        output: &TraceSnapshot<K, V>,
-        limits: Limits,
-    ) -> Result<TimedBatch<Batch<K, V>>> {
-        self.evaluate_with_output(input, prior, Some(output), limits).await
-    }
-    /// Recompute only affected partitions and emit new output minus prior output.
-    ///
-    /// # Errors
-    /// Rejects invalid ticks/bags, resource limits, callback or trace read failures.
-    pub async fn evaluate(
-        &self,
-        input: &TimedBatch<Batch<K, V>>,
-        prior: &TraceSnapshot<K, V>,
-        limits: Limits,
-    ) -> Result<TimedBatch<Batch<K, V>>> {
-        self.evaluate_with_output(input, prior, None, limits).await
-    }
-    async fn evaluate_with_output(
-        &self,
-        input: &TimedBatch<Batch<K, V>>,
-        prior: &TraceSnapshot<K, V>,
-        retained: Option<&TraceSnapshot<K, V>>,
-        limits: Limits,
-    ) -> Result<TimedBatch<Batch<K, V>>> {
-        let mut work = PartitionWork::new(limits.contributions);
-        let mut output = Consolidator::new(limits)?;
-        self.accumulate(input, (prior, retained), limits, (&mut work, &mut output)).await?;
-        Ok(TimedBatch { time: input.time, batch: output.finish_batch()? })
     }
     pub(crate) async fn accumulate(
         &self,
@@ -127,10 +72,7 @@ impl<K: BatchData, V: BatchData> Partition<K, V> {
     ) -> Result<()> {
         let (work, updates) = resources;
         let (prior, retained) = state;
-        if let Some(output) = retained {
-            ensure!(self.zero_preserving, "retained partition requires zero-preserving callback");
-            ensure!(prior.time() == output.time(), "partition prior trace times differ");
-        }
+        ensure!(prior.time() == retained.time(), "partition prior trace times differ");
         ensure!(prior.time().checked_add(1) == Some(input.time), "out-of-order partition tick");
         limits.check_batch(&input.batch)?;
         let mut entries = input.batch.iter().peekable();
@@ -150,16 +92,11 @@ impl<K: BatchData, V: BatchData> Partition<K, V> {
                 after.iter().all(|(_, weight)| *weight > 0),
                 "negative partition row multiplicity"
             );
-            let old_output = if let Some(retained) = retained {
-                let output = read(retained, key, limits, work).await?;
-                ensure!(
-                    before.iter().next().is_some() || output.iter().next().is_none(),
-                    "retained output for empty partition"
-                );
-                output
-            } else {
-                (self.transform)(key, &before, work)?
-            };
+            let old_output = read(retained, key, limits, work).await?;
+            ensure!(
+                before.iter().next().is_some() || old_output.iter().next().is_none(),
+                "retained output for empty partition"
+            );
             let new_output = (self.transform)(key, &after, work)?;
             for output in [&old_output, &new_output] {
                 limits.check_batch(output)?;
@@ -168,10 +105,8 @@ impl<K: BatchData, V: BatchData> Partition<K, V> {
                     "negative partition output multiplicity"
                 );
             }
-            if retained.is_some() {
-                work.charge(old_output.iter().count())?;
-                work.charge(new_output.iter().count())?;
-            }
+            work.charge(old_output.iter().count())?;
+            work.charge(new_output.iter().count())?;
             drop(before);
             drop(after);
             old_output

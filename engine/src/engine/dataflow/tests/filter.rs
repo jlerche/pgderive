@@ -46,10 +46,6 @@ async fn unchanged_filter_preserves_complete_signed_identities_in_all_storage_mo
     for source in [Sealed::from(batch.clone()), scratch.seal()?] {
         for resident_entries in [2, 64] {
             let limits = Limits { resident_entries, ..limits() };
-            assert_eq!(
-                ordered.evaluate_with_limits(&TimedBatch { time: 7, batch: &batch }, limits)?.batch,
-                expected.batch
-            );
             let mut contributions = 3;
             let filtered =
                 ordered.evaluate_sealed_counted(&source, limits, &mut contributions).await?;

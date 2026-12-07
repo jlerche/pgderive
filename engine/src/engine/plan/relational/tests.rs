@@ -162,7 +162,7 @@ async fn wrong_source_arity_rejects_before_any_staged_objects() -> Result<()> {
                 .evaluate(
                     query.snapshot(),
                     TimedBatch { time: 1, batch: batch.into_iter().map(Into::into).collect() },
-                    super::circuit::Staging::Objects(None)
+                    super::circuit::Staging::UnprotectedObjects
                 )
                 .await
                 .is_err()

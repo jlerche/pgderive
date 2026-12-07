@@ -21,12 +21,9 @@ other circuit node. Publication remains object PUT, then atomic PostgreSQL
 membership/result/progress COMMIT, then slot ACK. Compaction changes physical
 membership without changing these semantics or advancing source progress.
 
-The new `Partition::new_zero_preserving` constructor enforces empty input to empty
-output by bypassing the callback. The generic constructor and evaluation path
-remain available for callbacks where F(empty) is nonempty. Such callbacks cannot
-use retained evaluation: the original integrated result is F(state) minus
-F(empty), which differs from simply retaining F(state). Unseeded global SQL
-aggregates cannot acquire the zero-preserving contract automatically.
+`Partition::new_zero_preserving` is the sole constructor. It enforces empty input
+to empty output by bypassing the callback. Unseeded global SQL aggregates need a
+different operator contract because they can produce output for empty input.
 
 Production grouped/window partitions and predecessor lookup use the enforced
 contract and retain their intermediate outputs. Their compiler identity adds
@@ -35,8 +32,8 @@ contract and retain their intermediate outputs. Their compiler identity adds
 use explicit rebuild rather than ordinary restart. Relational plans without
 partition/lookup nodes retain their previous runtime revision.
 
-A controlled 1,000-row partition insertion test compares the legacy and retained
-paths against identical exact deltas: callback row visits fall from 2,001 to
+A prior controlled 1,000-row partition insertion test compared recomputation and
+retained evaluation on identical deltas. Callback row visits fell from 2,001 to
 1,001. This is a callback-work measurement, not an end-to-end throughput or
 object-read reduction. Retaining output adds storage and an output-trace read;
 new input still requires an affected-partition scan. Tests cover weighted output

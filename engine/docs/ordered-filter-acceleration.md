@@ -1,9 +1,10 @@
 # Ordered identity-preserving filters
 
 `Project::filter` accepts a predicate and emits unchanged full identities with
-unchanged signed coefficients. SQL Filter nodes use this constructor. Generic
-Project and Expand callbacks keep their exact Consolidator loops; they can still
-collide, reorder, expand and cancel full identities.
+unchanged signed coefficients. SQL Filter nodes use this constructor and seal
+their output directly. The shared sealed-edge reader handles materialization.
+Generic Project and Expand callbacks use the existing consolidator to handle
+collisions, reordering, expansion and cancellation of full identities.
 
 Only the filter constructor certifies ordering. Its builder verifies strictly
 increasing identities before crossing each resident-chunk boundary. It retains a
@@ -21,8 +22,10 @@ transaction, object publication, durable progress or acknowledgement protocols.
 
 ## Measurements
 
-Six processes, balanced old/general/filter mode ordering, medians of process
-medians, release build on a shared host with other builds active. The baseline is
+These measurements include the filter-specific batch path that preceded direct
+sealing. Six processes used balanced old/general/filter mode ordering and a
+release build on a shared host with other builds active. Results report medians
+of process medians. The baseline is
 the used a890089 Project/Expand path copied into measurement-only source. Each
 iteration's complete weighted output is checked outside construction timing.
 Inputs include negative weights, unchanged full identities, half selected rows,

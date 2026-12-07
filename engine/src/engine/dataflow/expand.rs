@@ -5,7 +5,7 @@ use crate::engine::{
     execution::{Consolidator, Limits, Ordered, SealedCursor},
     reader::BatchData,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use std::{borrow::Borrow, sync::Arc};
 type Emit<'a, A, B> = dyn FnMut((A, B)) -> Result<()> + 'a;
 type Mapper<K, V, A, B> = dyn for<'a> Fn(&K, &V, &mut Emit<'a, A, B>) -> Result<()> + Send + Sync;
@@ -32,25 +32,11 @@ impl<K: BatchData, V: BatchData, A: BatchData, B: BatchData> Expand<K, V, A, B> 
         input: &TimedBatch<I>,
         limits: Limits,
     ) -> Result<TimedBatch<Batch<A, B>>> {
+        ensure!(!self.ordered, "ordered filters require sealed evaluation");
         limits.check_batch(input.batch.borrow())?;
-        if self.ordered {
-            return self.evaluate_ordered(input, Ordered::new(limits)?);
-        }
         let mut output = Consolidator::new(limits)?;
         for ((key, value), weight) in input.batch.borrow().iter() {
             (self.map)(key, value, &mut |tuple| output.add(tuple, *weight))?;
-        }
-        Ok(TimedBatch { time: input.time, batch: output.finish_batch()? })
-    }
-    fn evaluate_ordered<I: Borrow<Batch<K, V>>>(
-        &self,
-        input: &TimedBatch<I>,
-        mut output: Ordered<A, B>,
-    ) -> Result<TimedBatch<Batch<A, B>>> {
-        for ((key, value), weight) in input.batch.borrow().iter() {
-            if let Err(error) = (self.map)(key, value, &mut |tuple| output.add(tuple, *weight)) {
-                return Err(output.failure(error));
-            }
         }
         Ok(TimedBatch { time: input.time, batch: output.finish_batch()? })
     }

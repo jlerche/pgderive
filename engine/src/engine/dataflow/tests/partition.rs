@@ -1,7 +1,9 @@
 use crate::engine::{
     Batch,
-    dataflow::{Arrangement, Partition, TimedBatch},
-    execution::Limits,
+    dataflow::{Arrangement, Partition, PartitionWork, TimedBatch},
+    execution::{Consolidator, Limits},
+    reader::BatchData,
+    trace::TraceSnapshot,
 };
 use anyhow::Result;
 use object_store::memory::InMemory;
@@ -12,6 +14,21 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+
+impl<K: BatchData, V: BatchData> Partition<K, V> {
+    pub(super) async fn evaluate_retained(
+        &self,
+        input: &TimedBatch<Batch<K, V>>,
+        prior: &TraceSnapshot<K, V>,
+        retained: &TraceSnapshot<K, V>,
+        limits: Limits,
+    ) -> Result<TimedBatch<Batch<K, V>>> {
+        let mut work = PartitionWork::new(limits.contributions);
+        let mut output = Consolidator::new(limits)?;
+        self.accumulate(input, (prior, retained), limits, (&mut work, &mut output)).await?;
+        Ok(TimedBatch { time: input.time, batch: output.finish_batch()? })
+    }
+}
 
 #[tokio::test]
 async fn retained_partition_histories_restore_and_callback_work() -> Result<()> {
@@ -77,24 +94,6 @@ async fn retained_partition_histories_restore_and_callback_work() -> Result<()> 
 }
 
 #[tokio::test]
-async fn generic_empty_callback_recomputes_empty_input() -> Result<()> {
-    let inputs = Arrangement::<i64, i64>::new(Arc::new(InMemory::new()), "generic-v1".into(), 1)?;
-    let operator = Partition::new(|_: &i64, bag: &Batch<(), i64>, _| {
-        Batch::from_updates([(((), i64::try_from(bag.iter().count())?), 1)])
-    });
-    let delta = TimedBatch { time: 1, batch: Batch::from_updates([((0, 7), 1)])? };
-    let output = operator.evaluate(&delta, &inputs.empty(), Limits::default()).await?;
-    assert_eq!(output.batch, Batch::from_updates([((0, 0), -1), ((0, 1), 1)])?);
-    assert!(
-        operator
-            .evaluate_retained(&delta, &inputs.empty(), &inputs.empty(), Limits::default())
-            .await
-            .is_err()
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn retained_partition_rejects_invalid_boundaries_and_bags() -> Result<()> {
     let writer = Arrangement::<i64, i64>::new(Arc::new(InMemory::new()), "errors-v1".into(), 1)?;
     let operator =
@@ -156,22 +155,18 @@ async fn retained_partition_rejects_invalid_boundaries_and_bags() -> Result<()> 
 }
 
 #[tokio::test]
-async fn retained_output_reduces_callback_visits_against_recomputation() -> Result<()> {
+async fn retained_output_evaluates_only_the_new_partition() -> Result<()> {
     let store = Arc::new(InMemory::new());
     let input_writer = Arrangement::<i64, i64>::new(store.clone(), "measure-input".into(), 32)?;
     let output_writer = Arrangement::<i64, i64>::new(store, "measure-output".into(), 1)?;
-    let recomputed_visits = Arc::new(AtomicUsize::new(0));
     let retained_visits = Arc::new(AtomicUsize::new(0));
-    let transform = |visits: Arc<AtomicUsize>| {
-        move |_: &i64, rows: &Batch<(), i64>, work: &mut crate::engine::dataflow::PartitionWork| {
-            visits.fetch_add(rows.iter().count(), Ordering::Relaxed);
-            work.charge(rows.iter().count())?;
-            let maximum = rows.iter().map(|(((), row), _)| *row).max();
-            Batch::from_updates(maximum.map(|maximum| (((), maximum), 1)))
-        }
-    };
-    let recomputed = Partition::new(transform(recomputed_visits.clone()));
-    let retained = Partition::new_zero_preserving(transform(retained_visits.clone()));
+    let visits = retained_visits.clone();
+    let retained = Partition::new_zero_preserving(move |_: &i64, rows: &Batch<(), i64>, work| {
+        visits.fetch_add(rows.iter().count(), Ordering::Relaxed);
+        work.charge(rows.iter().count())?;
+        let maximum = rows.iter().map(|(((), row), _)| *row).max();
+        Batch::from_updates(maximum.map(|maximum| (((), maximum), 1)))
+    });
     let bootstrap =
         TimedBatch { time: 1, batch: Batch::from_updates((0..1000).map(|row| ((0, row), 1)))? };
     let first = retained
@@ -186,11 +181,8 @@ async fn retained_output_reduces_callback_visits_against_recomputation() -> Resu
     let output = output_writer.stage(&output_writer.empty(), &first).await?;
     retained_visits.store(0, Ordering::Relaxed);
     let delta = TimedBatch { time: 2, batch: Batch::from_updates([((0, 1000), 1)])? };
-    let old = recomputed.evaluate(&delta, &input, Limits::default()).await?;
     let new = retained.evaluate_retained(&delta, &input, &output, Limits::default()).await?;
-    assert_eq!(old.batch, new.batch);
     assert_eq!(new.batch, Batch::from_updates([((0, 999), -1), ((0, 1000), 1)])?);
-    assert_eq!(recomputed_visits.load(Ordering::Relaxed), 2001);
     assert_eq!(retained_visits.load(Ordering::Relaxed), 1001);
     Ok(())
 }
@@ -223,23 +215,24 @@ impl Ord for Representative {
 }
 #[tokio::test]
 async fn partition_preserves_old_ordering_representative() -> Result<()> {
-    use crate::engine::trace::{Run, TraceSnapshot};
+    use crate::engine::trace::Run;
     let old = Representative { id: 1, text: "old".into() };
     let changed = Representative { id: 1, text: "incoming".into() };
     let prior = TraceSnapshot::empty()
         .append_validated(Run::Memory(Arc::new(Batch::from_updates([((0, old), 1)])?)), 1)?;
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let callback = seen.clone();
-    let op = Partition::new(move |_: &i64, bag: &Batch<(), Representative>, _| {
+    let op = Partition::new_zero_preserving(move |_: &i64, bag: &Batch<(), Representative>, _| {
         let text = bag.iter().next().map(|(((), v), _)| v.text.clone());
         callback.lock().map_err(|_| anyhow::anyhow!("poisoned fixture"))?.push(text);
         Batch::from_updates([])
     });
     let delta = TimedBatch { time: 2, batch: Batch::from_updates([((0, changed), 1)])? };
-    op.evaluate(&delta, &prior, Limits::default()).await?;
+    let prior_output = TraceSnapshot::empty().append_runs_validated(Vec::new(), 1)?;
+    op.evaluate_retained(&delta, &prior, &prior_output, Limits::default()).await?;
     assert_eq!(
         *seen.lock().map_err(|_| anyhow::anyhow!("poisoned fixture"))?,
-        vec![Some("old".into()), Some("old".into())]
+        vec![Some("old".into())]
     );
     Ok(())
 }

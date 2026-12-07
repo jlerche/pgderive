@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
 use std::{
     fs::File,
-    io::{BufReader, BufWriter, Write as _},
+    io::{BufWriter, Write as _},
 };
 
 // Each identity arrives once with its finalized coefficient. Keep one bounded
@@ -114,11 +114,7 @@ impl<K: BatchData, V: BatchData> Ordered<K, V> {
             },
         )
     }
-    pub(crate) fn finish_batch(mut self) -> Result<Batch<K, V>> {
-        let result = self.collect();
-        result.with_context(|| self.failure_context())
-    }
-    fn collect(&mut self) -> Result<Batch<K, V>> {
+    fn resident_batch(&mut self) -> Result<Batch<K, V>> {
         ensure!(
             self.sizing.entries <= self.limits.output_entries,
             CapacityExceeded("output entry limit exceeded")
@@ -127,55 +123,13 @@ impl<K: BatchData, V: BatchData> Ordered<K, V> {
             self.bytes <= self.limits.output_bytes,
             CapacityExceeded("output byte limit exceeded")
         );
-        if self.disk.is_some() {
-            self.spill()?;
-            let disk = self.disk.as_deref_mut().context("missing ordered scratch")?;
-            disk.writer.flush()?;
-            let mut reader = BufReader::new(File::open(disk.directory.path().join("sealed"))?);
-            let mut sizing = BatchSize { entries: 0, bytes: 0, largest: 0 };
-            let mut bytes = 0_u64;
-            while let Some((tuple, weight)) = record::read_complete(
-                &mut reader,
-                self.limits.record_bytes,
-                disk.written,
-                &mut disk.buffer,
-            )? {
-                ensure!(
-                    self.rows.len() < self.sizing.entries,
-                    "ordered scratch entry count mismatch"
-                );
-                let weight = i64::try_from(weight)?;
-                let native_bytes = record::size_value(
-                    &(&tuple, weight),
-                    self.limits.record_bytes.saturating_sub(2),
-                )?;
-                bytes = bytes
-                    .checked_add(u64::try_from(
-                        native_bytes.checked_add(2).context("ordered record size overflow")?,
-                    )?)
-                    .context("ordered byte count overflow")?;
-                ensure!(
-                    bytes <= self.limits.output_bytes,
-                    CapacityExceeded("output byte limit exceeded")
-                );
-                sizing.entries += 1;
-                sizing.bytes = sizing
-                    .bytes
-                    .checked_add(u64::try_from(native_bytes)?)
-                    .context("batch size overflow")?;
-                sizing.largest = sizing.largest.max(native_bytes);
-                self.rows.push((tuple, weight));
-            }
-            ensure!(self.rows.len() == self.sizing.entries, "ordered scratch entry count mismatch");
-            self.sizing = sizing;
-        }
         let batch = Batch::from_canonical(std::mem::take(&mut self.rows))?;
         let _ = batch.sizing.set(self.sizing);
         Ok(batch)
     }
     pub(crate) fn seal(mut self) -> Result<Sealed<K, V>> {
         if self.disk.is_none() {
-            return Ok(self.finish_batch()?.into());
+            return self.resident_batch().map(Into::into).with_context(|| self.failure_context());
         }
         let result = self.spill().and_then(|()| {
             self.disk.as_deref_mut().context("missing ordered scratch")?.writer.flush()?;

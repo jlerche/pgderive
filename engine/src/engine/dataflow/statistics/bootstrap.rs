@@ -134,8 +134,6 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> SnapshotFold<K, V, S
                 emit(&self.algebra, &mut budget, &mut output, key, &values)?;
             }
         } else {
-            self.partials
-                .finish(|_, _| anyhow::bail!("unexpected unspilled statistics partial"))?;
             for (key, group) in self.groups {
                 emit(&self.algebra, &mut budget, &mut output, key, &group.values)?;
             }

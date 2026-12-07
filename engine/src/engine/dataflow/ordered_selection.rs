@@ -75,16 +75,9 @@ impl<K: BatchData, V: BatchData> OrderedSelection<K, V> {
             }),
         }
     }
-    /// Differentiate complete synchronized input changes against retained selection.
-    /// Prior input is a nonnegative bag and retained output is the exact previous
-    /// selection at the same boundary. Successful evaluation preserves this
-    /// inductive contract. Cold restore validates its published lineage; unchanged
-    /// unselected tails are not scanned. Every changed identity is validated before
-    /// selection can stop early, including for a zero cutoff.
-    ///
-    /// # Errors
-    /// Rejects clocks, invalid memberships, I/O, projection and resource failures.
-    pub async fn evaluate(
+    /// Materialize a delta for tests of the retained selection path.
+    #[cfg(test)]
+    pub(crate) async fn evaluate(
         &self,
         input: &TimedBatch<Batch<K, V>>,
         prior: &TraceSnapshot<K, V>,
@@ -96,6 +89,15 @@ impl<K: BatchData, V: BatchData> OrderedSelection<K, V> {
         self.accumulate(input, (prior, output), limits, (&mut work, &mut changes)).await?;
         Ok(TimedBatch { time: input.time, batch: changes.finish_batch()? })
     }
+    /// Differentiate complete synchronized input changes against retained selection.
+    /// Prior input is a nonnegative bag and retained output is the exact previous
+    /// selection at the same boundary. Successful evaluation preserves this
+    /// inductive contract. Cold restore validates its published lineage; unchanged
+    /// unselected tails are not scanned. Every changed identity is validated before
+    /// selection can stop early, including for a zero cutoff.
+    ///
+    /// # Errors
+    /// Rejects clocks, invalid memberships, I/O, projection and resource failures.
     pub(crate) async fn accumulate(
         &self,
         input: &TimedBatch<Batch<K, V>>,

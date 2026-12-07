@@ -49,7 +49,7 @@ COUNT and SUM maintain exact additive statistics where the compiled operator
 selects that implementation; AVG retains sum/count and finalizes with qualified
 PostgreSQL numeric scale/rounding. NULL inputs, empty global aggregates and absent
 grouped keys are different cases. Nonlinear aggregate and window operators use
-`Q(new affected partition) - retained old output`. `Partition::evaluate_retained`
+`Q(new affected partition) - retained old output`. `Partition`
 requires matching old input/output times and a zero-preserving callback; unseeded
 global aggregates cannot silently use that contract. See
 `src/engine/dataflow/partition.rs`, `src/worker/program/aggregate.rs` and

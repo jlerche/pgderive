@@ -2,7 +2,7 @@
 use super::{PartitionWork, TimedBatch};
 use crate::engine::{
     Batch,
-    execution::{Consolidator, Limits},
+    execution::Limits,
     reader::{BatchData, Entry},
     trace::{KeyCursor, TraceSnapshot},
 };
@@ -114,14 +114,15 @@ impl<K: BatchData, V: BatchData> Group<K, V> {
     ///
     /// # Errors
     /// Rejects clocks, invalid deltas, resource excesses, callback and I/O failures.
-    pub async fn evaluate<B: Borrow<Batch<K, V>> + Sync>(
+    #[cfg(test)]
+    pub(crate) async fn evaluate<B: Borrow<Batch<K, V>> + Sync>(
         &self,
         input: &TimedBatch<B>,
         prior: &TraceSnapshot<K, V>,
         limits: Limits,
     ) -> Result<TimedBatch<Batch<K, V>>> {
         let mut work = PartitionWork::new(limits.contributions);
-        let mut output = Consolidator::new(limits)?;
+        let mut output = crate::engine::execution::Consolidator::new(limits)?;
         self.accumulate(input, prior, limits, (&mut work, &mut output)).await?;
         Ok(TimedBatch { time: input.time, batch: output.finish_batch()? })
     }

@@ -75,11 +75,7 @@ impl<K: BatchData, V: BatchData> Execution<K, V> {
                     .await
             }
             Operator::Partition(operator) => {
-                let retained = if operator.supports_retained_output() {
-                    Some(self.prior(&node.id, prior)?)
-                } else {
-                    None
-                };
+                let retained = self.prior(&node.id, prior)?;
                 operator.accumulate(&input, (before, retained), self.limits, resources).await
             }
             _ => anyhow::bail!("unexpected key-local callback"),

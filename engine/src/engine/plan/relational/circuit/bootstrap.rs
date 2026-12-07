@@ -168,7 +168,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
     }
     async fn finish(
         mut self,
-        namespace: Option<&str>,
+        staging: Staging<'_>,
     ) -> Result<(RelationalState<K, V>, Batch<K, V>)> {
         let workspace = self.execution.workspaces.acquire().await?;
         ensure!(!self.failed, "failed snapshot workspace cannot finish");
@@ -203,8 +203,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
             statistics: BTreeMap::new(),
         };
         drop(workspace);
-        let state =
-            self.execution.stage_all(&self.prior, &values, 1, Staging::Objects(namespace)).await?;
+        let state = self.execution.stage_all(&self.prior, &values, 1, staging).await?;
         let _workspace = self.execution.workspaces.acquire().await?;
         let output = values
             .batches
@@ -243,7 +242,7 @@ impl<K: BatchData, V: BatchData> super::super::Relational<K, V> {
         let namespace = protection.namespace()?;
         self.engine
             .prepare_using(TimedBatch { time: 1, batch: Vec::new() }, |_, _| {
-                work.finish(Some(namespace))
+                work.finish(Staging::Objects(namespace))
             })
             .await
     }
@@ -272,7 +271,9 @@ impl<K: BatchData, V: BatchData> super::super::Relational<K, V> {
             "foreign snapshot workspace"
         );
         self.engine
-            .prepare_using(TimedBatch { time: 1, batch: Vec::new() }, |_, _| work.finish(None))
+            .prepare_using(TimedBatch { time: 1, batch: Vec::new() }, |_, _| {
+                work.finish(Staging::UnprotectedObjects)
+            })
             .await
     }
 }

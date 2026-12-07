@@ -111,7 +111,8 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     ///
     /// # Errors
     /// Returns storage, resource or equivalence failures.
-    pub async fn prepare_compaction(&self) -> Result<Compaction<K, V>> {
+    #[cfg(test)]
+    pub(crate) async fn prepare_compaction(&self) -> Result<Compaction<K, V>> {
         self.prepare_compaction_scoped(None).await
     }
     async fn prepare_compaction_scoped(&self, namespace: Option<&str>) -> Result<Compaction<K, V>> {
