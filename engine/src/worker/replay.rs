@@ -110,10 +110,8 @@ async fn prepare(
                 }
                 Err(error) => return Err(error),
             };
-        if let Some(resources) = &open.replication.capacity
-            && let Some(pressure) = error.downcast_ref::<PooledMemtableFull>()
-        {
-            resources.pressure(pressure.tenant_only);
+        if let Some(pressure) = error.downcast_ref::<PooledMemtableFull>() {
+            super::resources::pooled(&open.replication)?.pressure(pressure.tenant_only);
         }
         let durable = open.writer.confirmed(&mut open.session.client, open.query.plan()).await?;
         if open.query.time() > durable.stored.checkpoint.time {

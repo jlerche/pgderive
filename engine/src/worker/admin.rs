@@ -1,5 +1,12 @@
 //! Operator-facing query inspection, separate from durable worker startup.
-use super::{program, sql::Session};
+use super::{
+    Settings,
+    drive::Initial,
+    lifecycle::{self, State},
+    open::Owned,
+    program,
+    sql::{Session, table_exists},
+};
 use crate::{
     Config,
     source::{Contract, Identity},
@@ -25,49 +32,45 @@ async fn start_owned(config: Config, restart: bool) -> Result<()> {
     let shutdown = super::shutdown::listen().context("installing worker shutdown handlers")?;
     let settings = config.worker.clone().context("configuration requires a worker section")?;
     let mut session = Session::connect(&config).await?;
-    session.own(&settings.catalog_schema, &settings.query_id, &settings.tenant_id).await?;
-    tokio::time::timeout(
+    session.own(&settings, &settings.query_id).await?;
+    let owned = tokio::time::timeout(
         std::time::Duration::from_secs(settings.startup_timeout_secs),
-        super::tenant::namespace(&config, &settings, &session),
+        Owned::with_storage(&config, &settings, session),
     )
     .await
     .context("worker storage startup timed out")??;
-    if !restart && super::lifecycle::recreate(&*session.client, &settings).await? {
-        session =
-            Box::pin(super::lifecycle::rebuild_owned(&config, &settings, session, true)).await?;
-        return Box::pin(super::drive::run_initial(config, settings, Some(session), shutdown))
-            .await;
+    let initial = prepare_initial(&config, &settings, owned, restart).await?;
+    Box::pin(super::drive::run_initial(config, settings, initial, shutdown)).await
+}
+
+async fn prepare_initial(
+    config: &Config,
+    settings: &Settings,
+    mut owned: Owned,
+    restart: bool,
+) -> Result<Initial> {
+    let state = lifecycle::startup_state(&*owned.session.client, settings).await?;
+    if !restart && state.as_ref().is_some_and(State::recreatable) {
+        let owned = Box::pin(lifecycle::rebuild_owned(config, settings, owned, true)).await?;
+        return Ok(Initial { owned, resolved: None });
     }
-    let resolved = super::lifecycle::resolve(&*session.client, &config, &settings).await?;
-    let table = format!("{}.pgderive_worker_registration", settings.catalog_schema);
-    let exists: bool = session
-        .client
-        .query_one("SELECT pg_catalog.to_regclass($1) IS NOT NULL", &[&table])
-        .await?
-        .try_get(0)?;
-    let registered = exists
-        && session
-            .client
-            .query_opt(
-                &format!("SELECT query_id FROM {table} WHERE query_id=$1"),
-                &[&resolved.settings.query_id],
-            )
-            .await?
-            .is_some();
+    let session = &mut owned.session;
+    let resolved = lifecycle::resolve(&*session.client, config, settings, state).await?;
+    let registered =
+        lifecycle::registered(&session.client, settings, &resolved.settings.query_id).await?;
     ensure!(
         registered == restart,
         "create requires an unregistered query; restart requires an existing registration"
     );
-    drop(resolved);
     if !restart {
         let catalog = crate::catalog::Catalog::new(&settings.catalog_schema, &settings.query_id)?;
         catalog.install(&session.client).await?;
         // Establish this invocation's journal while ownership is uninterrupted.
         // Bootstrap retries may then resume this exact registration. An uncertain
         // journal COMMIT returns an error and requires explicit status/restart.
-        super::registration::source(&mut session.client, &config, &settings).await?;
+        super::registration::source(&mut session.client, config, settings).await?;
     }
-    Box::pin(super::drive::run_initial(config, settings, Some(session), shutdown)).await
+    Ok(Initial { owned, resolved: Some(resolved) })
 }
 
 /// Resolve and describe a query against `PostgreSQL` without durable registration.
@@ -195,11 +198,7 @@ pub async fn status(config: &Config) -> Result<Value> {
         .await?;
     let (query_id, lifecycle) = super::lifecycle::current(&tx, settings).await?;
     let table = format!("{}.pgderive_worker_registration", settings.catalog_schema);
-    let exists: bool = tx
-        .query_one("SELECT pg_catalog.to_regclass($1) IS NOT NULL", &[&table])
-        .await?
-        .try_get(0)?;
-    let registration = if exists {
+    let registration = if table_exists(&tx, &table).await? {
         tx.query_opt(
             &format!("SELECT pg_catalog.to_jsonb(r) FROM {table} r WHERE query_id=$1"),
             &[&query_id],

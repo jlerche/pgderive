@@ -2,12 +2,12 @@
 mod control;
 mod rebuild;
 mod tables;
-use super::{spec::Settings, sql::Session};
+use super::{open::Owned, spec::Settings, sql::table_exists};
 use crate::Config;
 use anyhow::{Context, Result, ensure};
 pub use control::drop_query;
 pub use rebuild::rebuild;
-pub(super) use rebuild::run_owned as rebuild_owned;
+pub(super) use rebuild::{registered, run_owned as rebuild_owned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_postgres::{GenericClient, Transaction};
@@ -63,6 +63,11 @@ impl State {
             removal: None,
         }
     }
+    pub(super) const fn recreatable(&self) -> bool {
+        matches!(self.phase, Phase::Dropped)
+            || (matches!(self.phase, Phase::Building) && self.active.is_none())
+    }
+
     pub(super) fn forget(&mut self, query: &str) {
         self.retired.retain(|generation| generation.query != query);
         if self.active.as_ref().is_some_and(|generation| generation.query == query) {
@@ -104,18 +109,12 @@ impl Generation {
         Ok((config, settings))
     }
 }
-async fn exists(sql: &(impl GenericClient + Sync), table: &str) -> Result<bool> {
-    Ok(sql
-        .query_one("SELECT pg_catalog.to_regclass($1) IS NOT NULL", &[&table])
-        .await?
-        .try_get(0)?)
-}
 pub(super) async fn require_public(
     sql: &(impl GenericClient + Sync),
     settings: &Settings,
 ) -> Result<()> {
     let table = format!("{}.pgderive_generations", settings.catalog_schema);
-    if exists(sql, &table).await? {
+    if table_exists(sql, &table).await? {
         ensure!(
             sql.query_opt(
                 &format!("SELECT logical_query FROM {table} WHERE generation=$1"),
@@ -130,7 +129,7 @@ pub(super) async fn require_public(
 }
 async fn read(sql: &(impl GenericClient + Sync), settings: &Settings) -> Result<Option<State>> {
     let table = format!("{}.pgderive_lifecycle", settings.catalog_schema);
-    if !exists(sql, &table).await? {
+    if !table_exists(sql, &table).await? {
         return Ok(None);
     }
     let Some(row) = sql
@@ -168,14 +167,22 @@ pub(super) async fn save(
     sql.execute(&format!("/* lifecycle:{operation} */ INSERT INTO {}.pgderive_lifecycle VALUES($1,$2) ON CONFLICT(query_id) DO UPDATE SET state=EXCLUDED.state",settings.catalog_schema), &[&settings.query_id,&serialized]).await?;
     Ok(())
 }
+// Startup already validated catalog ownership and holds the logical query lock.
+pub(super) async fn startup_state(
+    sql: &(impl GenericClient + Sync),
+    settings: &Settings,
+) -> Result<Option<State>> {
+    require_public(sql, settings).await?;
+    read(sql, settings).await
+}
+
 pub(super) async fn resolve(
     sql: &(impl GenericClient + Sync),
     config: &Config,
     settings: &Settings,
+    state: Option<State>,
 ) -> Result<Resolved> {
-    super::tenant::verify(sql, &settings.catalog_schema, &settings.tenant_id).await?;
-    require_public(sql, settings).await?;
-    let Some(state) = read(sql, settings).await? else {
+    let Some(state) = state else {
         return Ok(Resolved { config: config.clone(), settings: settings.clone() });
     };
     ensure!(
@@ -214,26 +221,12 @@ pub(super) async fn current(
         .map_or_else(|| settings.query_id.clone(), |generation| generation.query.clone());
     Ok((query, state.map(serde_json::to_value).transpose()?))
 }
-pub(super) async fn recreate(
-    sql: &(impl GenericClient + Sync),
-    settings: &Settings,
-) -> Result<bool> {
-    super::tenant::verify(sql, &settings.catalog_schema, &settings.tenant_id).await?;
-    require_public(sql, settings).await?;
-    if let Some(state) = read(sql, settings).await? {
-        return Ok(state.phase == Phase::Dropped
-            || (state.phase == Phase::Building && state.active.is_none()));
-    }
-    Ok(false)
-}
-async fn own(config: &Config) -> Result<(Session, Settings)> {
+async fn own(config: &Config) -> Result<(Owned, Settings)> {
     config.validate()?;
     let settings = config.worker.clone().context("configuration requires a worker section")?;
-    let session = Session::connect(config).await?;
-    session.own(&settings.catalog_schema, &settings.query_id, &settings.tenant_id).await?;
-    super::tenant::namespace(config, &settings, &session).await?;
-    require_public(&*session.client, &settings).await?;
-    Ok((session, settings))
+    let owned = Owned::connect(config, &settings).await?;
+    require_public(&*owned.session.client, &settings).await?;
+    Ok((owned, settings))
 }
 
 #[cfg(test)]

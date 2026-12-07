@@ -1,6 +1,9 @@
 //! Recoverable removal of the stable logical query and all its generations.
 use super::{Phase, own, read, save};
-use crate::{Config, worker::retire};
+use crate::{
+    Config,
+    worker::{open::Owned, retire},
+};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
@@ -32,27 +35,27 @@ async fn drop_owned(config: &Config) -> Result<Value> {
         return Ok(json!({"version":1,"query_id":configured.query_id,"state":"dropped"}));
     }
     drop(source);
-    let (mut session, settings) = own(config).await?;
-    let mut state = existing(config, &settings, &session).await?;
+    let (mut owned, settings) = own(config).await?;
+    let mut state = existing(config, &settings, &owned.session).await?;
     anyhow::ensure!(
         state.base == super::Base::new(config, &settings),
         "logical query namespace/source configuration changed"
     );
     if state.phase == Phase::Dropped {
-        return collected(config, &settings, &mut session, CollectionMode::Drain).await;
+        return collected(&settings, &mut owned, CollectionMode::Drain).await;
     }
     // The first generation intent persists this phase together with its fence/resources.
     state.phase = Phase::Dropping;
-    remove_generations(config, &mut session, &settings, &mut state).await?;
+    remove_generations(config, &mut owned.session, &settings, &mut state).await?;
     state.active = None;
     state.pending = None;
     state.retired.clear();
     state.phase = Phase::Dropped;
-    let tx = session.client.transaction().await?;
+    let tx = owned.session.client.transaction().await?;
     tx.batch_execute("SET LOCAL synchronous_commit=on").await?;
     save(&tx, &settings, &state, "dropped").await?;
     tx.commit().await.context("logical removal completion COMMIT uncertain; repeat drop")?;
-    collected(config, &settings, &mut session, CollectionMode::Drain).await
+    collected(&settings, &mut owned, CollectionMode::Drain).await
 }
 
 async fn existing(
@@ -81,7 +84,7 @@ async fn remove_generations(
         .cloned()
         .collect();
     for generation in generations {
-        if super::rebuild::registered(&session.client, settings, &generation.query).await? {
+        if super::registered(&session.client, settings, &generation.query).await? {
             let (_, native) = generation.apply(config, settings)?;
             retire::execute(&native, settings, session, state).await?;
         }
@@ -95,20 +98,18 @@ pub(super) enum CollectionMode {
 }
 
 pub(super) async fn collected(
-    config: &Config,
     settings: &crate::worker::Settings,
-    session: &mut crate::worker::sql::Session,
+    owned: &mut Owned,
     mode: CollectionMode,
 ) -> Result<Value> {
-    let store = crate::storage::tenant::build(config, settings, &session.client).await?;
     let catalog = crate::catalog::Catalog::new(&settings.catalog_schema, &settings.query_id)?;
     let mut cache = crate::catalog::GcCache::default();
     let mut passes = 0_u8;
     loop {
         let collection = catalog
             .collect(
-                &mut session.client,
-                store.clone(),
+                &mut owned.session.client,
+                owned.store.clone(),
                 crate::catalog::GcLimits::default(),
                 &mut cache,
             )

@@ -1,4 +1,5 @@
 //! A separate diagnostic connection; source reception is never periodically cancelled.
+use crate::storage::PageStore;
 use crate::{
     Config,
     catalog::Durable,
@@ -140,9 +141,7 @@ pub(super) async fn observed(
     settings: &crate::worker::Settings,
 ) -> Result<Option<Value>> {
     let table = format!("{}.pgderive_worker_health", settings.catalog_schema);
-    let present: bool =
-        sql.query_one("SELECT to_regclass($1) IS NOT NULL", &[&table]).await?.try_get(0)?;
-    if !present {
+    if !super::super::sql::table_exists(sql, &table).await? {
         return Ok(None);
     }
     let scope = format!("pgderive-worker:{}:{}", settings.catalog_schema, settings.query_id);

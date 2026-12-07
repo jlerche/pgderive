@@ -1,7 +1,12 @@
 //! Logical-query attempt observations, including failures before engine activation.
 use crate::{
     Config,
-    worker::{Settings, sql::Session},
+    worker::{
+        Settings,
+        drive::Initial,
+        open::Owned,
+        sql::{Session, table_exists},
+    },
 };
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -19,13 +24,15 @@ impl Ticket {
         &mut self,
         config: &Config,
         settings: &Settings,
-        initial: Option<Session>,
+        initial: Option<Initial>,
         failures: u32,
-    ) -> Result<Session> {
-        let session =
-            if let Some(session) = initial { session } else { Session::connect(config).await? };
-        session.own(&settings.catalog_schema, &settings.query_id, &settings.tenant_id).await?;
-        super::super::tenant::namespace(config, settings, &session).await?;
+    ) -> Result<Initial> {
+        let initial = if let Some(initial) = initial {
+            initial
+        } else {
+            Initial { owned: Owned::connect(config, settings).await?, resolved: None }
+        };
+        let session = &initial.owned.session;
         self.token = session
             .client
             .query_one("SELECT pg_catalog.gen_random_uuid()::text", &[])
@@ -35,7 +42,7 @@ impl Ticket {
         let value = self.value(settings, "starting", (failures, None));
         session.client.execute(&format!("INSERT INTO {}.pgderive_worker_attempts(query_id,owner_pid,updated_at,diagnostics) VALUES($1,pg_backend_pid(),clock_timestamp(),$2) ON CONFLICT(query_id) DO UPDATE SET owner_pid=EXCLUDED.owner_pid,updated_at=EXCLUDED.updated_at,diagnostics=EXCLUDED.diagnostics",settings.catalog_schema), &[&settings.query_id,&value]).await?;
         self.installed = true;
-        Ok(session)
+        Ok(initial)
     }
     pub(in crate::worker) async fn failure(
         &self,
@@ -45,11 +52,8 @@ impl Ticket {
         error: &anyhow::Error,
     ) -> Result<bool> {
         anyhow::ensure!(self.installed, "attempt has no persistence identity");
-        let session = Session::connect(config).await?;
-        if !session
-            .try_own(&settings.catalog_schema, &settings.query_id, &settings.tenant_id)
-            .await?
-        {
+        let mut session = Session::connect(config).await?;
+        if !session.try_own(settings, &settings.query_id).await? {
             return Ok(false);
         }
         self.record(
@@ -87,9 +91,7 @@ pub(in crate::worker) async fn observed(
     settings: &Settings,
 ) -> Result<Option<Value>> {
     let table = format!("{}.pgderive_worker_attempts", settings.catalog_schema);
-    let present: bool =
-        sql.query_one("SELECT to_regclass($1) IS NOT NULL", &[&table]).await?.try_get(0)?;
-    if !present {
+    if !table_exists(sql, &table).await? {
         return Ok(None);
     }
     let scope = format!("pgderive-worker:{}:{}", settings.catalog_schema, settings.query_id);

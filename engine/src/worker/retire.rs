@@ -1,5 +1,8 @@
 //! Journaled query removal; reader roots remain protected after membership retirement.
-use super::{spec::Settings, sql::Session};
+use super::{
+    spec::Settings,
+    sql::{Session, table_exists},
+};
 use crate::{
     catalog::{Catalog, Sink},
     source::Contract,
@@ -31,7 +34,7 @@ pub(super) async fn execute(
     session: &mut Session,
     state: &mut super::lifecycle::State,
 ) -> Result<()> {
-    session.own(&settings.catalog_schema, &settings.query_id, &settings.tenant_id).await?;
+    session.own(settings, &settings.query_id).await?;
     if state.removal.is_none() {
         intent(&mut session.client, settings, logical, state).await?;
     }
@@ -46,11 +49,7 @@ pub(super) async fn execute(
 
 async fn load_removal(sql: &Client, settings: &Settings) -> Result<Removal> {
     let registration = format!("{}.pgderive_worker_registration", settings.catalog_schema);
-    let exists: bool = sql
-        .query_one("SELECT pg_catalog.to_regclass($1) IS NOT NULL", &[&registration])
-        .await?
-        .try_get(0)?;
-    ensure!(exists, "drop requires an existing registration");
+    ensure!(table_exists(sql, &registration).await?, "drop requires an existing registration");
     let row = sql
         .query_opt(
             &format!(

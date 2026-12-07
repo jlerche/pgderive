@@ -4,10 +4,38 @@ use crate::{
     catalog::{Catalog, Snapshot, Writer},
     engine::plan::Settings as EngineSettings,
     source::{Contract, Export},
+    storage::tenant::{self, Store},
 };
 use anyhow::{Context, Result, ensure};
 
 use std::sync::Arc;
+
+pub(super) struct Owned {
+    pub(super) session: Session,
+    pub(super) store: Arc<Store>,
+}
+impl Owned {
+    pub(super) async fn connect(config: &Config, settings: &Settings) -> Result<Self> {
+        let mut session = Session::connect(config).await?;
+        session.own(settings, &settings.query_id).await?;
+        Self::with_storage(config, settings, session).await
+    }
+    pub(super) async fn with_storage(
+        config: &Config,
+        settings: &Settings,
+        session: Session,
+    ) -> Result<Self> {
+        let store = Box::pin(tenant::build(config, settings, &session.client)).await?;
+        Ok(Self { session, store })
+    }
+    async fn refresh_storage(&mut self, config: &Config, settings: &Settings) -> Result<()> {
+        // A shared uploader can fail while this worker is waiting for recovery admission.
+        if !self.store.uploader_open() {
+            self.store = Box::pin(tenant::build(config, settings, &self.session.client)).await?;
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct Open {
     pub(super) source_keys: Arc<super::epoch::features::Keys>,
@@ -20,7 +48,7 @@ pub(super) struct Open {
     pub(super) query: relational::Query,
     pub(super) compiled: crate::compiler::Compiled,
     pub(super) writer: Writer,
-    pub(super) store: Arc<dyn crate::storage::PageStore>,
+    pub(super) store: Arc<Store>,
     pub(super) nonce: String,
     pub(super) replication: Config,
 }
@@ -38,25 +66,31 @@ impl Open {
         input.append(batch, self.compiled.relational())?;
         input.seal(time)
     }
-    pub(super) async fn connect_with_session(
+    pub(super) async fn connect(
         config: &Config,
         settings: &Settings,
-        session: Session,
+        initial: super::drive::Initial,
     ) -> Result<Self> {
-        session.own(&settings.catalog_schema, &settings.query_id, &settings.tenant_id).await?;
-        let resolved = super::lifecycle::resolve(&*session.client, config, settings).await?;
-        Self::raw(&resolved.config, &resolved.settings, session).await
+        let super::drive::Initial { owned, resolved } = initial;
+        let resolved = if let Some(resolved) = resolved {
+            resolved
+        } else {
+            let sql = &*owned.session.client;
+            let state = super::lifecycle::startup_state(sql, settings).await?;
+            super::lifecycle::resolve(sql, config, settings, state).await?
+        };
+        Self::raw(&resolved.config, &resolved.settings, owned).await
     }
 
     pub(super) async fn raw(
         config: &Config,
         settings: &Settings,
-        mut session: Session,
+        mut owned: Owned,
     ) -> Result<Self> {
         settings.validate()?;
-        session.own(&settings.catalog_schema, &settings.query_id, &settings.tenant_id).await?;
-        let store =
-            Box::pin(crate::storage::tenant::build(config, settings, &session.client)).await?;
+        owned.session.own(settings, &settings.query_id).await?;
+        owned.refresh_storage(config, settings).await?;
+        let Owned { mut session, store } = owned;
         let catalog = Catalog::new(&settings.catalog_schema, &settings.query_id)?;
         catalog.install(&session.client).await?;
         let contract = registration::source(&mut session.client, config, settings).await?;

@@ -41,7 +41,6 @@ where
     let storage_runtime = super::resources::install(&mut configs, &limits)?;
     let mut queries = Vec::with_capacity(configs.len());
     for config in configs {
-        config.validate()?;
         let settings = config.worker.clone().context("configuration requires a worker section")?;
         queries.push((config, settings));
     }

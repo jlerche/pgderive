@@ -49,7 +49,7 @@ pub(super) async fn prepare(
                         "single input exceeds tenant/process memtable capacity after checkpoint",
                     )));
                 }
-                open.replication.capacity.as_ref().context("pooled capacity missing")?.pressure(
+                super::resources::pooled(&open.replication)?.pressure(
                     error
                         .downcast_ref::<PooledMemtableFull>()
                         .context("pooled pressure missing")?

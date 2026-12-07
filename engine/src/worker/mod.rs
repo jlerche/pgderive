@@ -31,18 +31,6 @@ use anyhow::Result;
 pub use lifecycle::{drop_query, rebuild};
 pub use spec::{QueryDefinition, Settings};
 
-/// Start or resume a durable grouped worker using the configuration's worker section.
-///
-/// The catalog schema must already exist and the object prefix must be exclusively
-/// owned by it. Ctrl-C drains the current publication before stopping; no received
-/// transaction is acknowledged before authoritative sink/membership/progress COMMIT.
-///
-/// # Errors
-/// Returns configuration, source contract, bootstrap, retry exhaustion or output errors.
-pub async fn run(config: Config) -> Result<()> {
-    run_many(vec![config], ProcessLimits::default()).await
-}
-
 #[cfg(test)]
 mod tests;
 

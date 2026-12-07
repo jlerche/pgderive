@@ -83,17 +83,13 @@ impl Default for Registry {
     }
 }
 impl Registry {
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the initialized group is moved into the returned virtual store after catalog registration"
-    )]
     pub(crate) async fn store(
         &self,
         config: &crate::Config,
         settings: &crate::worker::Settings,
         identity: &Value,
         id: String,
-    ) -> Result<Arc<dyn crate::storage::PageStore>> {
+    ) -> Result<Arc<Store>> {
         self.reap().await?;
         let control =
             config.tenant_storage.as_ref().context("worker requires tenant storage metadata")?;

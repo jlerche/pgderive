@@ -214,11 +214,7 @@ pub(super) async fn publication_history(
         return Ok(Value::Null);
     };
     let table = format!("{}.pgderive_publication_minutes", settings.catalog_schema);
-    if !sql
-        .query_one("SELECT pg_catalog.to_regclass($1) IS NOT NULL", &[&table])
-        .await?
-        .try_get::<_, bool>(0)?
-    {
+    if !super::sql::table_exists(sql, &table).await? {
         return Ok(Value::Null);
     }
     let row = sql

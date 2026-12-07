@@ -89,6 +89,10 @@ impl Resources {
     }
 }
 
+pub(super) fn pooled(config: &Config) -> Result<&Resources> {
+    config.capacity.as_deref().context("pooled capacity missing")
+}
+
 pub(super) fn install(
     configs: &mut [Config],
     limits: &Limits,

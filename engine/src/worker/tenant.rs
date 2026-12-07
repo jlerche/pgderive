@@ -1,24 +1,13 @@
 //! Immutable catalog ownership, separate from connection authorization.
 use anyhow::{Context, Result, ensure};
 use tokio_postgres::GenericClient;
-pub(super) async fn namespace(
-    config: &crate::Config,
-    settings: &super::Settings,
-    session: &super::sql::Session,
-) -> Result<()> {
-    Box::pin(crate::storage::tenant::build(config, settings, &session.client)).await?;
-    Ok(())
-}
-
 pub(super) async fn verify(
     sql: &(impl GenericClient + Sync),
     schema: &str,
     tenant: &str,
 ) -> Result<bool> {
     let owner = format!("{schema}.pgderive_tenant_owner");
-    let exists: bool =
-        sql.query_one("SELECT to_regclass($1) IS NOT NULL", &[&owner]).await?.try_get(0)?;
-    if !exists {
+    if !super::sql::table_exists(sql, &owner).await? {
         let bound: bool = sql.query_one(
             "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relname LIKE 'pgderive\\_%' ESCAPE '\\')",
             &[&schema],

@@ -15,6 +15,7 @@ use anyhow::{Context, Result, ensure};
 pub use registry::Registry;
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
+pub use store::Store;
 
 pub fn checksum(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -43,7 +44,7 @@ pub async fn build(
     config: &crate::Config,
     settings: &crate::worker::Settings,
     sql: &crate::catalog::Connection,
-) -> Result<Arc<dyn super::PageStore>> {
+) -> Result<Arc<Store>> {
     let row=sql.query_one(&format!("SELECT o.catalog_id::text,json_build_object('cluster',s.system_identifier::text,'database',(SELECT oid FROM pg_database WHERE datname=current_database()),'schema',$1::text) FROM {}.pgderive_tenant_owner o CROSS JOIN pg_control_system() s WHERE singleton AND tenant_id=$2",settings.catalog_schema),&[&settings.catalog_schema,&settings.tenant_id]).await?;
     let id = row.try_get(0)?;
     let identity = row.try_get(1)?;

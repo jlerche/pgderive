@@ -21,7 +21,7 @@ use std::{
 };
 
 #[derive(Debug)]
-pub(super) struct Store {
+pub struct Store {
     pub(super) group: Arc<Group>,
     pub(super) catalog: Catalog,
 }
@@ -31,6 +31,10 @@ impl std::fmt::Display for Store {
     }
 }
 impl Store {
+    pub fn uploader_open(&self) -> bool {
+        self.group.open()
+    }
+
     fn missing(path: &Path) -> object_store::Error {
         object_store::Error::NotFound {
             path: path.to_string(),

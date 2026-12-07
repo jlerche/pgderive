@@ -1,4 +1,4 @@
-use super::{Config, Context, Duration, Open, Result, Session, Settings, ensure, timeout, watch};
+use super::{Config, Context, Duration, Initial, Open, Result, Settings, ensure, timeout, watch};
 use crate::{acknowledged::Stream, catalog::Durable};
 
 pub(super) struct Opened {
@@ -11,22 +11,19 @@ pub(super) struct Opened {
 pub(super) async fn open(
     config: &Config,
     settings: &Settings,
-    session: Session,
+    initial: Initial,
     control: (&mut watch::Receiver<bool>, &mut crate::worker::epoch::Count),
 ) -> Result<Opened> {
     let (stop, count) = control;
-    let resources = config.capacity.clone();
-    let recovery = match &resources {
-        Some(resources) => Some(tokio::select! {
-            permit=resources.process.recovery.clone().acquire_owned() => permit.context("recovery admission closed")?,
-            signal=stop.changed() => {
-                signal.context("worker stop monitor closed")?;
-                anyhow::bail!("shutdown interrupted recovery admission");
-            }
-        }),
-        None => None,
+    let recovery_slot = super::resources::pooled(config)?.process.recovery.clone();
+    let recovery = tokio::select! {
+        permit=recovery_slot.acquire_owned() => permit.context("recovery admission closed")?,
+        signal=stop.changed() => {
+            signal.context("worker stop monitor closed")?;
+            anyhow::bail!("shutdown interrupted recovery admission");
+        }
     };
-    let opening = Open::connect_with_session(config, settings, session);
+    let opening = Open::connect(config, settings, initial);
     let mut open = timeout(Duration::from_secs(settings.startup_timeout_secs), Box::pin(opening))
         .await
         .context("worker startup/recovery timed out")??;

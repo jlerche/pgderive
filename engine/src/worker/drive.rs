@@ -2,7 +2,13 @@ mod admission;
 mod retry_wait;
 mod startup;
 use super::epoch::model::Observation;
-use super::{open::Open, program::relational, spec::Settings, sql::Session};
+use super::{
+    lifecycle::Resolved,
+    open::{Open, Owned},
+    program::relational,
+    resources,
+    spec::Settings,
+};
 use crate::{Config, catalog::Progress};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -15,6 +21,11 @@ use tokio::{
     time::{Duration, sleep, timeout},
 };
 
+pub(super) struct Initial {
+    pub(super) owned: Owned,
+    pub(super) resolved: Option<Resolved>,
+}
+
 pub(super) async fn run_controlled(
     config: Config,
     settings: Settings,
@@ -26,12 +37,13 @@ pub(super) async fn run_controlled(
 pub(super) async fn run_initial<S: std::future::Future<Output = std::io::Result<()>>>(
     config: Config,
     settings: Settings,
-    initial: Option<Session>,
+    initial: Initial,
     shutdown: S,
 ) -> Result<()> {
     let (signal, mut stop) = watch::channel(false);
     let identity = crate::diagnostics::Identity::new(&config, &settings);
-    let work = crate::diagnostics::scope(identity, retry(&config, &settings, &mut stop, initial));
+    let work =
+        crate::diagnostics::scope(identity, retry(&config, &settings, &mut stop, Some(initial)));
     tokio::pin!(work);
     tokio::pin!(shutdown);
     tokio::select! {
@@ -60,7 +72,7 @@ async fn retry(
     config: &Config,
     settings: &Settings,
     stop: &mut watch::Receiver<bool>,
-    mut initial: Option<Session>,
+    mut initial: Option<Initial>,
 ) -> Result<()> {
     let started = Instant::now();
     let mut metrics = Metrics::default();
@@ -69,16 +81,16 @@ async fn retry(
             return emit(&json!({"event":"stopped","retries":metrics.retries}));
         }
         let mut ticket = super::health::attempts::Ticket::new();
-        let opening = timeout(
+        let result = match timeout(
             Duration::from_secs(settings.startup_timeout_secs),
             ticket.start(config, settings, initial.take(), metrics.failures),
         )
         .await
         .context("worker attempt startup timed out")
-        .and_then(std::convert::identity);
-        let result = match opening {
-            Ok(session) => {
-                Box::pin(attempt(config, settings, stop, &mut metrics, (session, &ticket))).await
+        .and_then(std::convert::identity)
+        {
+            Ok(initial) => {
+                Box::pin(attempt(config, settings, stop, &mut metrics, (initial, &ticket))).await
             }
             Err(error) => Err(error),
         };
@@ -171,7 +183,7 @@ async fn attempt(
     settings: &Settings,
     stop: &mut watch::Receiver<bool>,
     metrics: &mut Metrics,
-    initial: (Session, &super::health::attempts::Ticket),
+    initial: (Initial, &super::health::attempts::Ticket),
 ) -> Result<(u64, String)> {
     let ticket = initial.1;
     let mut startup = crate::timing::Clock::new(settings.phase_metrics);
@@ -265,7 +277,7 @@ async fn consume(
     };
     let interval = Duration::from_millis(settings.checkpoint_interval_ms);
     let mut deadline = tokio::time::Instant::now() + interval;
-    let mut pressure = Pressure::new(open);
+    let mut pressure = Pressure::new(open)?;
     loop {
         start_collector(open, settings)?;
         let durable = open.writer.confirmed(&mut open.session.client, open.query.plan()).await?;
@@ -623,34 +635,19 @@ pub(super) fn emit(event: &Value) -> Result<()> {
     Ok(())
 }
 
-async fn pooled_pressure(
-    receiver: Option<&mut watch::Receiver<u64>>,
-) -> Result<(), watch::error::RecvError> {
-    match receiver {
-        Some(receiver) => receiver.changed().await,
-        None => std::future::pending().await,
-    }
-}
-
-struct Pressure(Option<watch::Receiver<u64>>, bool);
+struct Pressure(watch::Receiver<u64>, bool);
 impl Pressure {
     async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
-        pooled_pressure(self.0.as_mut()).await?;
+        self.0.changed().await?;
         self.1 = true;
         Ok(())
     }
-    fn new(open: &Open) -> Self {
-        Self(
-            open.replication.capacity.as_ref().map(|resources| resources.pressure.subscribe()),
-            false,
-        )
+    fn new(open: &Open) -> Result<Self> {
+        Ok(Self(resources::pooled(&open.replication)?.pressure.subscribe(), false))
     }
     fn requested(&mut self) -> Result<bool> {
-        let changed = std::mem::take(&mut self.1)
-            || self.0.as_ref().map(watch::Receiver::has_changed).transpose()?.unwrap_or(false);
-        if let Some(receiver) = &mut self.0 {
-            drop(receiver.borrow_and_update());
-        }
+        let changed = std::mem::take(&mut self.1) || self.0.has_changed()?;
+        drop(self.0.borrow_and_update());
         Ok(changed)
     }
 }
@@ -660,7 +657,7 @@ mod retry_tests {
     #[tokio::test]
     async fn observed_pressure_still_requests_a_checkpoint() -> anyhow::Result<()> {
         let (sender, receiver) = tokio::sync::watch::channel(0);
-        let mut pressure = super::Pressure(Some(receiver), false);
+        let mut pressure = super::Pressure(receiver, false);
         sender.send_replace(1);
         pressure.changed().await?;
         assert!(pressure.requested()?);

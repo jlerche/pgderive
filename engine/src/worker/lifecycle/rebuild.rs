@@ -2,7 +2,12 @@
 use super::{Base, Generation, Phase, State, own, read, save};
 use crate::{
     Config,
-    worker::{admin, open::Open, spec::Settings, sql::Session},
+    worker::{
+        admin,
+        open::{Open, Owned},
+        spec::Settings,
+        sql::{Session, table_exists},
+    },
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -27,45 +32,44 @@ async fn rebuild_owned(config: &Config) -> Result<Value> {
             .is_none_or(|s| s.sink_output == crate::catalog::SinkOutput::Postgres),
         "stdout sink does not support rebuild; drop and create a fresh diagnostic stream"
     );
-    let (session, settings) = own(config).await?;
-    let session = Box::pin(run_owned(config, &settings, session, false)).await?;
-    drop(session);
+    let (owned, settings) = own(config).await?;
+    let owned = Box::pin(run_owned(config, &settings, owned, false)).await?;
+    drop(owned);
     admin::status(config).await
 }
 
 pub(in crate::worker) async fn run_owned(
     config: &Config,
     settings: &Settings,
-    mut session: Session,
+    mut owned: Owned,
     recreate: bool,
-) -> Result<Session> {
+) -> Result<Owned> {
     if !recreate {
-        require_table_sink(&session, settings).await?;
+        require_table_sink(&owned.session, settings).await?;
     }
     let signature = signature(config).await?;
-    let mut state = prepare(config, settings, &mut session, &signature, recreate).await?;
+    let mut state = prepare(config, settings, &mut owned.session, &signature, recreate).await?;
     if state.phase == Phase::Building {
         let generation =
             state.pending.clone().context("building lifecycle has no pending generation")?;
         if let Some(old) = &state.active {
-            session.own(&settings.catalog_schema, &old.query, &settings.tenant_id).await?;
+            owned.session.own(settings, &old.query).await?;
         }
         let (native_config, native_settings) = generation.apply(config, settings)?;
-        let mut opened = Open::raw(&native_config, &native_settings, session).await?;
+        let mut opened = Open::raw(&native_config, &native_settings, owned).await?;
         boundary(&opened, settings, &state).await?;
         cutover(&mut opened, settings, &mut state, generation).await?;
-        session = opened.session;
+        owned = Owned { session: opened.session, store: opened.store };
     }
-    retire(config, settings, &mut session, &mut state).await?;
-    super::control::collected(config, settings, &mut session, super::control::CollectionMode::Turn)
-        .await?;
-    Ok(session)
+    retire(config, settings, &mut owned.session, &mut state).await?;
+    super::control::collected(settings, &mut owned, super::control::CollectionMode::Turn).await?;
+    Ok(owned)
 }
 
 async fn require_table_sink(session: &Session, settings: &Settings) -> Result<()> {
     let (query, _) = super::current(&*session.client, settings).await?;
     let table = format!("{}.pgderive_worker_registration", settings.catalog_schema);
-    if super::exists(&*session.client, &table).await? {
+    if table_exists(&*session.client, &table).await? {
         let row = session
             .client
             .query_opt(&format!("SELECT sink->>'output' FROM {table} WHERE query_id=$1"), &[&query])
@@ -149,13 +153,13 @@ async fn prepare(
     Ok(state)
 }
 
-pub(super) async fn registered(
+pub(in crate::worker) async fn registered(
     sql: &tokio_postgres::Client,
     settings: &Settings,
     query: &str,
 ) -> Result<bool> {
     let table = format!("{}.pgderive_worker_registration", settings.catalog_schema);
-    if !super::exists(sql, &table).await? {
+    if !table_exists(sql, &table).await? {
         return Ok(false);
     }
     Ok(sql
