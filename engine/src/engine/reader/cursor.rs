@@ -51,12 +51,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
         key: &K,
         previous: Option<&Self>,
     ) -> Self {
-        let start = previous
-            .filter(|old| {
-                Arc::ptr_eq(&old.rows, &rows) && old.end.as_ref().is_some_and(|bound| bound < key)
-            })
-            .map_or(0, |old| old.position.min(rows.len()));
-        let position = crate::engine::search::advance(&rows, start, |row| row.0.0 < *key);
+        let position = Self::seek_reusing(&rows, key, previous);
         Self {
             source: Source::Memory(rows.clone()),
             rows,
@@ -64,6 +59,15 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
             position,
             end: Some(key.clone()),
         }
+    }
+
+    fn seek_reusing(rows: &Arc<Vec<Entry<K, V>>>, key: &K, previous: Option<&Self>) -> usize {
+        let start = previous
+            .filter(|old| {
+                Arc::ptr_eq(&old.rows, rows) && old.end.as_ref().is_some_and(|bound| bound < key)
+            })
+            .map_or(0, |old| old.position.min(rows.len()));
+        crate::engine::search::advance(rows, start, |row| row.0.0 < *key)
     }
 
     pub(crate) async fn object_key_page(
@@ -89,12 +93,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
                 batch.read_page(page).await?
             }
         };
-        let start = previous
-            .filter(|old| {
-                Arc::ptr_eq(&old.rows, &rows) && old.end.as_ref().is_some_and(|bound| bound < key)
-            })
-            .map_or(0, |old| old.position.min(rows.len()));
-        let position = crate::engine::search::advance(&rows, start, |row| row.0.0 < *key);
+        let position = Self::seek_reusing(&rows, key, previous);
         Ok(Some(Self {
             source: Source::Object(batch),
             rows,
@@ -185,22 +184,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
             self.position += 1;
             return Ok(());
         }
-        if let Source::Object(batch) = &self.source
-            && self.block + 1 < batch.block_count()
-        {
-            let first = batch.leaf(self.block + 1).await?.block.first.0;
-            if self.end.as_ref().is_some_and(|key| first > *key) {
-                self.position = self.rows.len();
-                return Ok(());
-            }
-            let rows = batch.read(self.block + 1).await?;
-            self.rows = rows;
-            self.block += 1;
-            self.position = 0;
-            return Ok(());
-        }
-        self.position = self.rows.len();
-        Ok(())
+        self.advance_span().await
     }
 
     /// Seek to the first full tuple whose navigation key is >= key.

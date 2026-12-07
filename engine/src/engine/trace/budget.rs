@@ -120,10 +120,8 @@ pub(super) fn restrict<K: BatchData, V: BatchData>(
         "invalid physical selection lengths"
     );
     let mut candidates = Vec::with_capacity(parts.len());
-    let mut offset = 0_usize;
-    for (cohort, count) in cohorts.iter().enumerate() {
-        let end = offset.checked_add(*count).context("physical cohort overflow")?;
-        for part in parts.get(offset..end).context("invalid physical cohort")? {
+    super::visit_cohorts(parts, cohorts, |cohort, group| {
+        for part in group {
             candidates.push(
                 part.merging
                     .as_ref()
@@ -137,9 +135,8 @@ pub(super) fn restrict<K: BatchData, V: BatchData>(
                     .transpose()?,
             );
         }
-        offset = end;
-    }
-    ensure!(offset == parts.len(), "invalid physical cohort count");
+        Ok(())
+    })?;
     let pressure =
         parts.iter().map(|p| p.retained.len() + usize::from(p.merging.is_some())).sum::<usize>()
             >= ROOT_PRESSURE;

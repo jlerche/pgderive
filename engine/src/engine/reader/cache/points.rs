@@ -1,5 +1,6 @@
 //! Bounded complete logical-key slices, scoped by owning lineage identities.
 use super::{BatchData, Entry, SharedRows};
+use crate::engine::execution::{CapacityExceeded, record_size};
 use anyhow::{Context as _, Result, ensure};
 use sha2::{Digest as _, Sha256};
 use std::{any::TypeId, sync::Arc};
@@ -116,6 +117,13 @@ impl Points {
             })
             .transpose()
     }
+    pub(crate) fn discard<K: BatchData, V: BatchData>(
+        &self,
+        scope: &CacheScope,
+        key: &KeyIdentity<K>,
+    ) {
+        drop(self.cache.remove(&Self::identity::<K, V>(scope, key)));
+    }
     pub(crate) fn insert<K: BatchData, V: BatchData>(
         &self,
         scope: &CacheScope,
@@ -130,9 +138,13 @@ impl Points {
         if self.bytes == 0 {
             return Ok(false);
         }
-        let Ok(payload) = crate::engine::execution::record_size(&rows.as_slice(), 64 * 1024) else {
-            drop(self.cache.remove(&identity));
-            return Ok(false);
+        let payload = match record_size(&rows.as_slice(), 64 * 1024) {
+            Ok(payload) => payload,
+            Err(error) if error.is::<CapacityExceeded>() => {
+                drop(self.cache.remove(&identity));
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
         };
         let charge = rows
             .capacity()
@@ -154,6 +166,7 @@ impl Points {
         if let Some(pool) = &self.capacity
             && !pool.retain(rows.clone(), charge)?
         {
+            drop(self.cache.remove(&identity));
             return Ok(false);
         }
         drop(self.cache.insert(identity, Cached { rows, charge }));

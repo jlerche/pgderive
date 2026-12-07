@@ -1,7 +1,7 @@
 //! Size-tiered logical runs; a multipack upload remains one run across restart.
 use super::{Run, TraceSnapshot};
 use crate::engine::{Batch, reader::BatchData};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::sync::Arc;
 
 const TIER_FAN_IN: usize = 8;
@@ -65,10 +65,7 @@ fn select_tier<K: BatchData, V: BatchData>(
     }
     let mut tiers = Vec::with_capacity(cohorts.len());
     let mut counts = vec![0_usize; usize::try_from(usize::BITS)?];
-    let mut offset = 0_usize;
-    for count in cohorts {
-        let end = offset.checked_add(*count).context("trace cohort count overflow")?;
-        let cohort = runs.get(offset..end).context("invalid trace run cohorts")?;
+    super::visit_cohorts(runs, cohorts, |_, cohort| {
         let rows = cohort.iter().try_fold(0_usize, |total, run| {
             let rows = run.row_count();
             total.checked_add(rows).context("flush row count overflow")
@@ -78,9 +75,8 @@ fn select_tier<K: BatchData, V: BatchData>(
         let tier = usize::try_from(rows.max(1).ilog2())?;
         counts[tier] += 1;
         tiers.push(tier);
-        offset = end;
-    }
-    ensure!(offset == runs.len(), "invalid trace run cohorts");
+        Ok(())
+    })?;
     let selected = counts.iter().position(|count| *count >= TIER_FAN_IN);
     Ok(tiers.into_iter().map(|tier| Some(tier) == selected).collect())
 }

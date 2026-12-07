@@ -13,6 +13,7 @@ pub(crate) mod packing;
 mod reachability;
 mod slices;
 mod streaming;
+#[cfg(test)]
 mod upload;
 pub(crate) mod work;
 pub use streaming::WriteLimits;

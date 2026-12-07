@@ -11,8 +11,8 @@ async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
         memory_bytes: 1024 * 1024,
         disk_bytes: 64 * 1024 * 1024,
     };
-    let cache = settings.open().await?;
-    assert!(settings.open().await.is_err());
+    let cache = settings.open_with_capacity(None, None).await?;
+    assert!(settings.open_with_capacity(None, None).await.is_err());
     let payload = vec![42; 1024];
     let digest = hash(&payload);
     cache.insert("block", payload.clone());
@@ -28,7 +28,7 @@ async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
     drop(reopened);
     let mut invalid = settings;
     invalid.memory_bytes = 0;
-    if invalid.open().await.is_ok() {
+    if invalid.open_with_capacity(None, None).await.is_ok() {
         bail!("accepted invalid cache limits");
     }
     Ok(())
@@ -49,7 +49,7 @@ async fn disk_hit_never_masks_missing_or_corrupt_durable_state() -> Result<()> {
         memory_bytes: 1024 * 1024,
         disk_bytes: 64 * 1024 * 1024,
     };
-    let encoded = Arc::new(settings.open().await?);
+    let encoded = Arc::new(settings.open_with_capacity(None, None).await?);
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let batch = Batch::from_updates([((1_i64, "payload".repeat(100)), 3)])?;
     let reference = ObjectBatch::write(store.clone(), &batch, "cache-fixture", 1).await?;
@@ -135,7 +135,7 @@ async fn canceled_close_keeps_shutdown_owned() -> Result<()> {
         memory_bytes: 1024 * 1024,
         disk_bytes: 64 * 1024 * 1024,
     };
-    let cache = Arc::new(settings.open().await?);
+    let cache = Arc::new(settings.open_with_capacity(None, None).await?);
     cache.insert("pending", vec![42; 512 * 1024]);
     let closing = tokio::spawn(async move { cache.close().await });
     tokio::task::yield_now().await;
@@ -162,7 +162,7 @@ async fn point_prefetch_respects_encoded_cache_without_redundant_object_reads() 
             memory_bytes: 1024 * 1024,
             disk_bytes: 64 * 1024 * 1024,
         }
-        .open()
+        .open_with_capacity(None, None)
         .await?,
     );
     let store = Arc::new(Store::unpaced());

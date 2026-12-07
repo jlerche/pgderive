@@ -30,6 +30,22 @@ pub(crate) use validation::ValidatedBag;
 // still consume this explicit budget. Durable outputs remain capped at 128 roots.
 pub(crate) const MAX_RUNS: usize = 256;
 
+// A logical upload cohort contains one or more consecutive physical roots.
+fn visit_cohorts<'a, T>(
+    mut roots: &'a [T],
+    counts: &[usize],
+    mut visit: impl FnMut(usize, &'a [T]) -> Result<()>,
+) -> Result<()> {
+    for (index, &count) in counts.iter().enumerate() {
+        ensure!(count > 0, "empty trace cohort");
+        let (cohort, rest) = roots.split_at_checked(count).context("invalid trace run cohorts")?;
+        visit(index, cohort)?;
+        roots = rest;
+    }
+    ensure!(roots.is_empty(), "invalid trace run cohorts");
+    Ok(())
+}
+
 /// One immutable run, in memory or in object storage.
 #[derive(Debug, Clone)]
 pub enum Run<K: BatchData, V: BatchData> {
@@ -198,6 +214,7 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
     ///
     /// # Errors
     /// Returns selected-block integrity/read failures or final coefficient overflow.
+    #[cfg(test)]
     pub async fn tuple_weight(&self, tuple: &(K, V)) -> Result<i64> {
         let mut weight = num_bigint::BigInt::from(0);
         for run in &self.runs {
@@ -295,7 +312,8 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
         };
         next.consolidate_memory()?;
         ensure!(next.runs.len() <= MAX_RUNS, "arrangement run limit requires checkpoint");
-        next.logical_cache = self.logical_cache.as_ref().map(|cache| cache.append(&added_cache));
+        next.logical_cache =
+            self.logical_cache.as_ref().map(|cache| cache.append(&added_cache)).transpose()?;
         if next.logical_cache.is_none() {
             next.logical_cache = next.runs.iter().find_map(|run| match run {
                 Run::Object(object) => cache::State::new(object.block_cache()),

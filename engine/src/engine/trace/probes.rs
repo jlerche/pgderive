@@ -98,8 +98,12 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
     }
     pub(crate) async fn prepare_key(&self, key: &K, allowance: usize) -> Result<PreparedKey<K, V>> {
         let identity = Arc::new(KeyIdentity::new(key)?);
-        let (complete, ticket) =
-            self.cache.as_ref().map_or((None, None), |cache| cache.lookup(&identity, allowance));
+        let (complete, ticket) = if let Some(cache) = &self.cache {
+            let (rows, ticket) = cache.lookup(&identity, allowance)?;
+            (rows, Some(ticket))
+        } else {
+            (None, None)
+        };
         if complete.is_some() {
             return Ok(PreparedKey {
                 key: identity,

@@ -23,12 +23,18 @@ async fn streamed_roots_preserve_full_identity_and_enforce_each_budget() -> Resu
         index_blocks: 1,
         output_roots: 32,
     };
-    let roots =
-        ObjectBatch::write_stream(store.clone(), &mut batch.cursor().await?, schema, limits)
-            .await?;
+    let roots = ObjectBatch::write_stream_resident(
+        store.clone(),
+        &mut batch.cursor().await?,
+        schema,
+        (None, limits),
+        Arc::new(BlockCache::new(0, 0)),
+    )
+    .await?;
     assert!(roots.len() > 1);
     let mut actual = Vec::new();
-    for root in &roots {
+    for resident in &roots {
+        let root = resident.reference();
         assert!(store.head(&Path::from(root.path())).await?.size <= 1024);
         let object = ObjectBatch::<i64, i64>::open(store.clone(), root.clone(), schema).await?;
         assert_eq!(object.block_count(), 1);
@@ -44,15 +50,6 @@ async fn streamed_roots_preserve_full_identity_and_enforce_each_budget() -> Resu
     }
     assert_eq!(Batch::from_updates(actual)?, batch);
     let too_few = WriteLimits { output_roots: 1, ..limits };
-    let resident = ObjectBatch::write_stream_resident(
-        store.clone(),
-        &mut batch.cursor().await?,
-        schema,
-        (None, limits),
-        Arc::new(BlockCache::new(0, 0)),
-    )
-    .await?;
-    assert!(resident.iter().map(ObjectBatch::reference).eq(&roots));
     let limited = ObjectBatch::write_stream_resident(
         store.clone(),
         &mut batch.cursor().await?,
@@ -63,11 +60,6 @@ async fn streamed_roots_preserve_full_identity_and_enforce_each_budget() -> Resu
     .await;
     assert!(
         matches!(limited, Err(error) if error.is::<crate::engine::execution::CapacityExceeded>())
-    );
-    assert!(
-        ObjectBatch::write_stream(store.clone(), &mut batch.cursor().await?, schema, too_few)
-            .await
-            .is_err()
     );
     let too_small = WriteLimits { block_bytes: 3, ..limits };
     assert!(
@@ -347,8 +339,12 @@ async fn failed_merged_span_load_keeps_consolidated_position_for_retry() -> Resu
 #[tokio::test]
 async fn writer_moves_pending_boundary_identity_and_validates_across_flushes() -> Result<()> {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-    let mut writer =
-        super::Writer::new(&store, "writer-boundaries", (None, WriteLimits::default()), None)?;
+    let mut writer = super::Writer::new(
+        &store,
+        "writer-boundaries",
+        (None, WriteLimits::default()),
+        Arc::new(BlockCache::new(0, 0)),
+    )?;
     writer.push(((0_i64, "first".to_owned()), 1)).await?;
     assert!(writer.previous.is_none());
     assert!(writer.push(((0, "first".to_owned()), 1)).await.is_err());
@@ -366,7 +362,7 @@ async fn writer_moves_pending_boundary_identity_and_validates_across_flushes() -
     writer.push(((1, "next".to_owned()), 1)).await?;
     assert!(writer.previous.is_none());
     assert!(writer.push(((0, "later".to_owned()), 1)).await.is_err());
-    let roots = writer.finish(&store).await?.0;
+    let roots = writer.finish(&store).await?;
     assert_eq!(roots.len(), 2);
     Ok(())
 }
@@ -392,7 +388,7 @@ async fn writer_reuse_validates_pending_rows_and_then_supplies_the_boundary() ->
         &store,
         "writer-reuse-boundaries",
         (None, WriteLimits::default()),
-        None,
+        Arc::new(BlockCache::new(0, 0)),
     )?;
     writer.push(((5_i64, "pending".to_owned()), 1)).await?;
     assert!(writer.reuse(leaves.remove(0)).await.is_err());
@@ -400,7 +396,7 @@ async fn writer_reuse_validates_pending_rows_and_then_supplies_the_boundary() ->
     writer.reuse(leaves.remove(0)).await?;
     assert!(writer.push(((6, "reused".to_owned()), 1)).await.is_err());
     writer.push(((7, "following".to_owned()), 1)).await?;
-    let roots = writer.finish(&store).await?.0;
+    let roots = writer.finish(&store).await?;
     assert_eq!(roots.len(), 1);
     Ok(())
 }

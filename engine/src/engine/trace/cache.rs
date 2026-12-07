@@ -2,9 +2,14 @@
 use super::Run;
 use crate::engine::reader::{BatchData, BlockCache};
 use crate::engine::reader::{CacheScope, Entry, KeyIdentity, PointRows, Points};
+use crate::engine::{
+    Batch,
+    execution::{CapacityExceeded, record_size},
+};
+use anyhow::{Result, anyhow};
 use std::sync::{Arc, Mutex};
 
-type Lookup<K, V> = (Option<PointRows<K, V>>, Option<Ticket>);
+type Lookup<K, V> = (Option<PointRows<K, V>>, Ticket);
 
 #[derive(Clone, Debug)]
 pub(super) struct State {
@@ -17,6 +22,12 @@ struct Head {
     tag: Arc<()>,
     scope: CacheScope,
     populated: bool,
+}
+impl Head {
+    fn clear(&mut self) {
+        self.scope = CacheScope::new();
+        self.populated = false;
+    }
 }
 #[derive(Clone)]
 pub(super) struct Ticket {
@@ -43,52 +54,52 @@ impl State {
         &self,
         key: &KeyIdentity<K>,
         allowance: usize,
-    ) -> Lookup<K, V> {
-        let Ok(mut head) = self.head.lock() else { return (None, None) };
+    ) -> Result<Lookup<K, V>> {
+        let mut head = self.head.lock().map_err(|_| anyhow!("trace cache lock poisoned"))?;
         if !Arc::ptr_eq(&head.tag, &self.tag) {
             head.tag = self.tag.clone();
-            head.scope = CacheScope::new();
-            head.populated = false;
+            head.clear();
         }
-        let rows = self.points.get(&head.scope, key, allowance).unwrap_or_else(|_| {
-            head.scope = CacheScope::new();
-            head.populated = false;
-            None
-        });
+        let rows = self.points.get(&head.scope, key, allowance).inspect_err(|_| head.clear())?;
         if rows.is_some() {
             self.points.record_hit();
         }
-        let ticket = Ticket { state: self.clone(), scope: head.scope.clone() };
-        (rows, Some(ticket))
+        let scope = head.scope.clone();
+        drop(head);
+        let ticket = Ticket { state: self.clone(), scope };
+        Ok((rows, ticket))
     }
-    pub(super) fn append<K: BatchData, V: BatchData>(&self, added: &[Run<K, V>]) -> Self {
+    pub(super) fn append<K: BatchData, V: BatchData>(&self, added: &[Run<K, V>]) -> Result<Self> {
         let tag = Arc::new(());
-        if let Ok(mut head) = self.head.lock() {
-            let update = Arc::ptr_eq(&head.tag, &self.tag)
-                && added.iter().all(|run| matches!(run, Run::Memory(_)));
-            if !update || (head.populated && self.update(&head.scope, added).is_err()) {
-                head.scope = CacheScope::new();
-                head.populated = false;
+        let mut head = self.head.lock().map_err(|_| anyhow!("trace cache lock poisoned"))?;
+        match (Arc::ptr_eq(&head.tag, &self.tag), added) {
+            (true, [Run::Memory(batch)]) => {
+                if head.populated {
+                    // An earlier key may already have changed. Retire the scope on error.
+                    self.update(&head.scope, batch).inspect_err(|_| head.clear())?;
+                }
             }
-            head.tag = tag.clone();
+            (true, []) => {}
+            // Multiple runs can have wider intermediate coefficients than their
+            // final consolidated result. Rebuild their keys from the complete trace.
+            _ => head.clear(),
         }
-        Self { tag, head: self.head.clone(), points: self.points.clone() }
+        head.tag = tag.clone();
+        drop(head);
+        Ok(Self { tag, head: self.head.clone(), points: self.points.clone() })
     }
     fn update<K: BatchData, V: BatchData>(
         &self,
         scope: &CacheScope,
-        added: &[Run<K, V>],
-    ) -> anyhow::Result<()> {
-        for run in added {
-            let Run::Memory(batch) = run else { continue };
-            let rows = batch.shared_entries();
-            let mut start = 0;
-            while start < rows.len() {
-                let key = KeyIdentity::new(&rows[start].0.0)?;
-                let end = start + rows[start..].partition_point(|row| &row.0.0 == key.key());
-                self.update_key(scope, &key, &rows[start..end])?;
-                start = end;
-            }
+        batch: &Batch<K, V>,
+    ) -> Result<()> {
+        let rows = batch.shared_entries();
+        let mut start = 0;
+        while start < rows.len() {
+            let key = KeyIdentity::new(&rows[start].0.0)?;
+            let end = start + rows[start..].partition_point(|row| &row.0.0 == key.key());
+            self.update_key(scope, &key, &rows[start..end])?;
+            start = end;
         }
         Ok(())
     }
@@ -97,9 +108,15 @@ impl State {
         scope: &CacheScope,
         key: &KeyIdentity<K>,
         rows: &[Entry<K, V>],
-    ) -> anyhow::Result<()> {
+    ) -> Result<()> {
         let Some(prior) = self.points.get::<K, V>(scope, key, 64 * 1024)? else { return Ok(()) };
-        crate::engine::execution::record_size(&rows, 64 * 1024)?;
+        if let Err(error) = record_size(&rows, 64 * 1024) {
+            if error.is::<CapacityExceeded>() {
+                self.points.discard::<K, V>(scope, key);
+                return Ok(());
+            }
+            return Err(error);
+        }
         let merged = crate::engine::zset::merge_canonical(&prior.rows, rows)?;
         self.points.insert(scope, key, Arc::new(merged)).map(|_| ())
     }
@@ -109,24 +126,22 @@ impl Ticket {
         &self,
         key: &KeyIdentity<K>,
         rows: Arc<Vec<Entry<K, V>>>,
-    ) {
-        let Ok(mut head) = self.state.head.lock() else { return };
+    ) -> Result<()> {
+        let mut head = self.state.head.lock().map_err(|_| anyhow!("trace cache lock poisoned"))?;
         if !Arc::ptr_eq(&head.tag, &self.state.tag) || head.scope != self.scope {
-            return;
+            return Ok(());
         }
-        let Ok(admitted) = self.state.points.insert(&self.scope, key, rows) else {
-            head.scope = CacheScope::new();
-            head.populated = false;
-            return;
-        };
+        let admitted =
+            self.state.points.insert(&self.scope, key, rows).inspect_err(|_| head.clear())?;
         head.populated |= admitted;
+        drop(head);
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::Batch;
     use serde::{Deserialize, Serialize};
     use std::sync::atomic::{AtomicUsize, Ordering};
     static SERIALIZATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -144,23 +159,49 @@ mod tests {
             .ok_or_else(|| anyhow::anyhow!("cache disabled"))?;
         let run = Run::Memory(Arc::new(Batch::from_updates([((Counted(1), 1_i64), 1)])?));
         SERIALIZATIONS.store(0, Ordering::Relaxed);
-        let next = state.append(std::slice::from_ref(&run));
+        let next = state.append(std::slice::from_ref(&run))?;
         assert_eq!(SERIALIZATIONS.load(Ordering::Relaxed), 0);
         assert!(!next.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
         assert!(!Arc::ptr_eq(&state.tag, &next.tag));
         let key = KeyIdentity::new(&Counted(1))?;
-        let (_, ticket) = next.lookup::<Counted, i64>(&key, 4096);
-        ticket
-            .ok_or_else(|| anyhow::anyhow!("missing ticket"))?
-            .remember(&key, Arc::new(vec![((Counted(1), 1_i64), 1)]));
+        let (_, ticket) = next.lookup::<Counted, i64>(&key, 4096)?;
+        ticket.remember(&key, Arc::new(vec![((Counted(1), 1_i64), 1)]))?;
         assert!(next.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
         SERIALIZATIONS.store(0, Ordering::Relaxed);
-        let latest = next.append(&[run]);
+        let latest = next.append(&[run])?;
         assert!(SERIALIZATIONS.load(Ordering::Relaxed) > 0);
-        let (rows, _) = latest.lookup::<Counted, i64>(&key, 4096);
+        let (rows, _) = latest.lookup::<Counted, i64>(&key, 4096)?;
         assert_eq!(rows.ok_or_else(|| anyhow::anyhow!("missing updated key"))?.rows[0].1, 2);
-        let _ = state.lookup::<Counted, i64>(&key, 4096);
+        let _ = state.lookup::<Counted, i64>(&key, 4096)?;
         assert!(!state.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
+        Ok(())
+    }
+    #[test]
+    fn failed_update_discards_changes_to_the_prior_cache_scope() -> Result<()> {
+        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+        struct Failable(i64);
+        impl Serialize for Failable {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                if self.0 == 2 {
+                    return Err(serde::ser::Error::custom("key cannot be encoded"));
+                }
+                serializer.serialize_i64(self.0)
+            }
+        }
+        let state =
+            State::new(&BlockCache::new(4096, 8)).ok_or_else(|| anyhow!("cache disabled"))?;
+        let key = KeyIdentity::new(&Failable(1))?;
+        let (_, ticket) = state.lookup::<Failable, i64>(&key, 4096)?;
+        ticket.remember(&key, Arc::new(vec![((Failable(1), 0_i64), 1)]))?;
+        assert!(state.lookup::<Failable, i64>(&key, 4096)?.0.is_some());
+
+        let run = Run::Memory(Arc::new(Batch::from_updates([
+            ((Failable(1), 0_i64), 1),
+            ((Failable(2), 0_i64), 1),
+        ])?));
+        let err = state.append(&[run]).err().ok_or_else(|| anyhow!("cache update succeeded"))?;
+        assert!(err.to_string().contains("key cannot be encoded"));
+        assert!(state.lookup::<Failable, i64>(&key, 4096)?.0.is_none());
         Ok(())
     }
 }

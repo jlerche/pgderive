@@ -522,12 +522,7 @@ impl State {
         let end = identity.2.saturating_add(identity.4).min(identity.3);
         let pack = Pack { path: identity.0.clone(), hash: identity.1.clone(), bytes: identity.3 };
         if let Some((key, window)) = self.pinned_window(&pack, &(identity.2..end), true)? {
-            if key.2 == identity.2 && u64::try_from(window.bytes.len())? == end - identity.2 {
-                return Ok(Some(window.bytes));
-            }
-            let start = usize::try_from(identity.2 - key.2)?;
-            let stop = usize::try_from(end - key.2)?;
-            return Ok(Some(Arc::new(window.bytes[start..stop].to_vec())));
+            return Ok(Some(covered_bytes(key.2, identity.2..end, window.bytes)?));
         }
         for (key, entry) in &self.windows {
             if same_pack(key, identity)
@@ -535,18 +530,22 @@ impl State {
                 && key.2 + u64::try_from(entry.bytes.len())? >= end
             {
                 drop(self.policy.get(key));
-                if key.2 == identity.2 && u64::try_from(entry.bytes.len())? == end - identity.2 {
-                    return Ok(Some(entry.bytes.clone()));
-                }
                 // A wider cover may arrive while a narrow request waits on its
                 // flight stripe. Return its slice instead of fetching it again.
-                let start = usize::try_from(identity.2 - key.2)?;
-                let stop = usize::try_from(end - key.2)?;
-                return Ok(Some(Arc::new(entry.bytes[start..stop].to_vec())));
+                return Ok(Some(covered_bytes(key.2, identity.2..end, entry.bytes.clone())?));
             }
         }
         Ok(None)
     }
+}
+
+fn covered_bytes(start: u64, range: Range<u64>, bytes: Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>> {
+    if start == range.start && u64::try_from(bytes.len())? == range.end - range.start {
+        return Ok(bytes);
+    }
+    let first = usize::try_from(range.start - start)?;
+    let last = usize::try_from(range.end - start)?;
+    Ok(Arc::new(bytes[first..last].to_vec()))
 }
 
 fn same_pack(left: &Identity, right: &Identity) -> bool {

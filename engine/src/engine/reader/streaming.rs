@@ -1,5 +1,5 @@
 use super::{
-    BatchCursor, BatchData, BlockCache, Entry, ObjectBatch, ObjectRef, bounded,
+    BatchCursor, BatchData, BlockCache, Entry, ObjectBatch, bounded,
     format::{Block, Pack, TARGET_OBJECT_BYTES, header_bytes, pack_bytes},
 };
 use anyhow::{Context, Result, ensure};
@@ -71,41 +71,14 @@ struct Writer<K: BatchData, V: BatchData> {
     payload_pack: Option<usize>,
     packs: Vec<Pack>,
     pack_bytes: usize,
-    references: Vec<ObjectRef>,
     resident: Vec<ObjectBatch<K, V>>,
-    cache: Option<Arc<BlockCache>>,
+    cache: Arc<BlockCache>,
     previous: Option<(K, V)>,
 }
 impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
-    /// Write into a unique upload namespace while returning globally readable refs.
-    /// A namespace must never be reused after its durable upload reservation closes.
-    ///
-    /// # Errors
-    /// Rejects invalid namespaces, noncanonical input, limits or object I/O failures.
-    pub async fn write_stream_namespaced(
-        store: Arc<dyn ObjectStore>,
-        cursor: &mut impl BatchCursor<Key = K, Val = V>,
-        schema: &str,
-        target: (&str, WriteLimits),
-    ) -> Result<Vec<ObjectRef>> {
-        ensure!(super::object::valid_namespace(target.0), "invalid streaming upload namespace");
-        Ok(Self::stream_upload(store, cursor, schema, (Some(target.0), target.1), None).await?.0)
-    }
-    /// Stream a canonical cursor into bounded blocks and nonoverlapping roots.
-    /// No trace membership is published here. Exact consolidation and final i64
-    /// representability belong to the logical input cursor, before physical splits.
-    ///
-    /// # Errors
-    /// Rejects noncanonical rows, oversized individual rows/fences or GET/PUT failures.
-    /// Any partial uploads remain unpublished; retry from a fresh pinned cursor.
-    pub async fn write_stream(
-        store: Arc<dyn ObjectStore>,
-        cursor: &mut impl BatchCursor<Key = K, Val = V>,
-        schema: &str,
-        limits: WriteLimits,
-    ) -> Result<Vec<ObjectRef>> {
-        Ok(Self::stream_upload(store, cursor, schema, (None, limits), None).await?.0)
-    }
+    /// Stream canonical rows into bounded roots and retain their validated metadata.
+    /// A supplied namespace must belong to a live upload reservation. Partial
+    /// uploads remain unpublished on error. Retry from a fresh pinned cursor.
     pub(crate) async fn write_stream_resident(
         store: Arc<dyn ObjectStore>,
         cursor: &mut impl BatchCursor<Key = K, Val = V>,
@@ -113,15 +86,6 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         target: (Option<&str>, WriteLimits),
         cache: Arc<BlockCache>,
     ) -> Result<Vec<Self>> {
-        Ok(Self::stream_upload(store, cursor, schema, target, Some(cache)).await?.1)
-    }
-    async fn stream_upload(
-        store: Arc<dyn ObjectStore>,
-        cursor: &mut impl BatchCursor<Key = K, Val = V>,
-        schema: &str,
-        target: (Option<&str>, WriteLimits),
-        cache: Option<Arc<BlockCache>>,
-    ) -> Result<(Vec<ObjectRef>, Vec<Self>)> {
         let mut writer = Writer::new(&store, schema, target, cache)?;
         while cursor.current().is_some() {
             if let Some(span) = cursor.current_span() {
@@ -143,7 +107,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         store: &Arc<dyn ObjectStore>,
         schema: &str,
         target: (Option<&str>, WriteLimits),
-        cache: Option<Arc<BlockCache>>,
+        cache: Arc<BlockCache>,
     ) -> Result<Self> {
         let (namespace, limits) = target;
         if let Some(namespace) = namespace {
@@ -168,27 +132,20 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             payload_pack: None,
             packs: Vec::new(),
             pack_bytes: pack_bytes()? + namespace.map_or(0, |namespace| namespace.len() + 1),
-            references: Vec::new(),
             resident: Vec::new(),
             previous: None,
         })
     }
-    async fn finish(
-        mut self,
-        store: &Arc<dyn ObjectStore>,
-    ) -> Result<(Vec<ObjectRef>, Vec<ObjectBatch<K, V>>)> {
+    async fn finish(mut self, store: &Arc<dyn ObjectStore>) -> Result<Vec<ObjectBatch<K, V>>> {
         self.flush_block().await?;
         self.flush_root().await?;
         if let Some(namespace) = &self.namespace {
-            for reference in &mut self.references {
-                reference.qualify(namespace)?;
-            }
             for batch in &mut self.resident {
                 Arc::make_mut(&mut batch.reference).qualify(namespace)?;
                 batch.store = store.clone();
             }
         }
-        Ok((self.references, self.resident))
+        Ok(self.resident)
     }
 
     async fn push(&mut self, row: Entry<K, V>) -> Result<()> {
@@ -290,10 +247,8 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         // These immutable local computations cannot publish membership. Keeping
         // them in the bounded cache avoids pinning every page until the pack PUT.
         // Neither a reference nor durable progress escapes before both PUTs.
-        if let Some(cache) = &self.cache
-            && cache.retains_output()?
-        {
-            cache.insert(
+        if self.cache.retains_output()? {
+            self.cache.insert(
                 &self.schema,
                 block.hash.clone(),
                 Arc::new(self.rows.clone()),
@@ -401,7 +356,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         Ok(())
     }
     async fn flush_root(&mut self) -> Result<()> {
-        let roots = self.references.len() + self.resident.len();
+        let roots = self.resident.len();
         if self.blocks.is_empty() && roots != 0 {
             return Ok(());
         }
@@ -413,49 +368,38 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         super::work::spend(self.fence_bytes).await;
         let packs = std::mem::take(&mut self.packs);
         let blocks = std::mem::take(&mut self.blocks);
-        let resident = if let Some(cache) = &self.cache {
-            Some((
-                cache,
-                super::format::row_count(&blocks)?,
-                blocks.iter().map(|block| block.max_weight).max().unwrap_or(0),
-            ))
-        } else {
-            None
-        };
+        let rows = super::format::row_count(&blocks)?;
+        let max_weight = blocks.iter().map(|block| block.max_weight).max().unwrap_or(0);
         let (reference, mut index, head) = ObjectBatch::<K, V>::upload_index(
             &self.store,
             &self.schema,
             (packs, blocks),
             self.limits.index_bytes,
-            self.cache.as_deref(),
+            &self.cache,
         )
         .await?;
-        if let Some((cache, rows, max_weight)) = resident {
-            if index.pack.is_some()
-                && let (Some(address), Some(head)) = (&index.node, &head)
-            {
-                cache.index.insert(
-                    &address.hash,
-                    address.length,
-                    head.clone(),
-                    bounded::encoded_len(head.node())?,
-                )?;
-            }
-            let head = if index.pack.is_none() { head } else { None };
-            index.inline = None;
-            self.resident.push(ObjectBatch {
-                store: self.store.clone(),
-                reference: Arc::new(reference),
-                rows,
-                max_weight,
-                index: Arc::new(index),
-                head,
-                cache: cache.clone(),
-                span: None,
-            });
-        } else {
-            self.references.push(reference);
+        if index.pack.is_some()
+            && let (Some(address), Some(head)) = (&index.node, &head)
+        {
+            self.cache.index.insert(
+                &address.hash,
+                address.length,
+                head.clone(),
+                bounded::encoded_len(head.node())?,
+            )?;
         }
+        let head = if index.pack.is_none() { head } else { None };
+        index.inline = None;
+        self.resident.push(ObjectBatch {
+            store: self.store.clone(),
+            reference: Arc::new(reference),
+            rows,
+            max_weight,
+            index: Arc::new(index),
+            head,
+            cache: self.cache.clone(),
+            span: None,
+        });
         self.fence_bytes = 0;
         Ok(())
     }

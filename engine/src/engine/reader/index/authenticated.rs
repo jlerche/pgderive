@@ -19,6 +19,13 @@ impl<T: Ord + Clone + Serialize> Authenticated<T> {
         pack_bytes: u64,
     ) -> Result<Self> {
         node.validate(address, pack_bytes)?;
+        Self::from_validated(node, address)
+    }
+    // An enclosing inline root already checked the checksum and node structure.
+    pub(in crate::engine::reader) fn from_validated(
+        node: Arc<Node<T>>,
+        address: &Address<T>,
+    ) -> Result<Self> {
         let child_end = match node.as_ref() {
             Node::Leaf(_) => 0,
             Node::Branch(children) => children.iter().try_fold(0, |end, child| {

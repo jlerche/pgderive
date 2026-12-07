@@ -21,7 +21,7 @@ async fn replacement_root_authenticates_data_in_an_older_upload_namespace() -> R
         schema,
         (original.test_packs().await?, original.test_blocks().await?),
         super::super::bounded::MAX_BYTES,
-        None,
+        &BlockCache::new(0, 0),
     )
     .await?;
     replacement.qualify(namespace)?;

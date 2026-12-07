@@ -120,6 +120,7 @@ impl<T: Ord + Clone> ZSet<T> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn weight(&self, tuple: &T) -> i64 {
         self.entries
             .binary_search_by(|entry| entry.0.cmp(tuple))

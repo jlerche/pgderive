@@ -106,13 +106,13 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         target: (Option<&str>, WriteLimits),
         cache: Arc<BlockCache>,
     ) -> Result<Vec<Self>> {
-        let mut writer = Writer::new(&store, schema, target, Some(cache))?;
+        let mut writer = Writer::new(&store, schema, target, cache)?;
         let mut inputs = Vec::new();
         for run in runs {
             inputs.push(Input::open(run, &store, schema).await?);
         }
         merge(&mut inputs, &mut writer).await?;
-        Ok(writer.finish(&store).await?.1)
+        writer.finish(&store).await
     }
 }
 

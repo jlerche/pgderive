@@ -21,22 +21,18 @@ pub(super) fn restrict<K: BatchData, V: BatchData>(
 ) -> Result<Vec<bool>> {
     ensure!(cohorts.len() == selected.len(), "invalid window selection length");
     let mut roots = Vec::with_capacity(runs.len());
-    let mut offset = 0_usize;
-    for (cohort, (count, selected)) in cohorts.iter().zip(selected).enumerate() {
-        ensure!(*count > 0, "empty window cohort");
-        let end = offset.checked_add(*count).context("window cohort offset overflow")?;
-        for run in runs.get(offset..end).context("invalid window cohort")? {
+    super::visit_cohorts(runs, cohorts, |cohort, group| {
+        for run in group {
             roots.push(Root {
                 bounds: run.key_bounds(),
                 rows: run.row_count(),
                 cohort,
                 memory: matches!(run, Run::Memory(_)),
-                selected: *selected,
+                selected: selected[cohort],
             });
         }
-        offset = end;
-    }
-    ensure!(offset == runs.len(), "invalid window cohort count");
+        Ok(())
+    })?;
     choose(&roots, cohorts.len())
 }
 

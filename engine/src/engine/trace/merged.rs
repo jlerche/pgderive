@@ -289,7 +289,7 @@ impl<K: BatchData, V: BatchData> KeyCursor<K, V> {
             if stage.workspace.current().is_none()
                 && let Some(collector) = self.collector.take()
             {
-                collector.ticket.remember(&collector.key, Arc::new(collector.rows));
+                collector.ticket.remember(&collector.key, Arc::new(collector.rows))?;
             }
         }
         stage.commit();

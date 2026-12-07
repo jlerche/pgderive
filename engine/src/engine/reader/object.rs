@@ -3,7 +3,6 @@ use super::{
     format::{Block, Pack, hash, hash_matches, valid_hash, validate},
     index::{Address, Authenticated, Leaf, Node, Root},
 };
-use crate::engine::Batch;
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
 use object_store::{ObjectStore, ObjectStoreExt, path::Path};
@@ -131,56 +130,12 @@ pub struct WeightPage {
     pub(crate) range: std::ops::Range<usize>,
 }
 impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
-    /// Write in a unique upload namespace and return a globally readable root.
-    /// Never reuse the namespace after its durable upload reservation closes.
-    ///
-    /// # Errors
-    /// Rejects invalid namespaces, encoding limits or object I/O failures.
-    pub async fn write_namespaced(
-        store: Arc<dyn ObjectStore>,
-        batch: &Batch<K, V>,
-        schema: &str,
-        target: (&str, usize),
-    ) -> Result<ObjectRef> {
-        ensure!(valid_namespace(target.0), "invalid batch upload namespace");
-        let resident = Self::write_resident(
-            store,
-            batch,
-            schema,
-            (Some(target.0), target.1),
-            Arc::new(BlockCache::new(0, 0)),
-        )
-        .await?;
-        Ok(Arc::unwrap_or_clone(resident.reference))
-    }
-    /// Encode and PUT a canonical batch without publishing trace membership.
-    /// Schema identity must include the key/value types and ordering semantics.
-    ///
-    /// # Errors
-    /// Returns encoding, identity, arithmetic, or object-store errors. Failed or
-    /// uncertain PUTs never publish membership; callers may retry the same bytes.
-    pub async fn write(
-        store: Arc<dyn ObjectStore>,
-        batch: &Batch<K, V>,
-        schema: &str,
-        block_rows: usize,
-    ) -> Result<ObjectRef> {
-        let resident = Self::write_resident(
-            store,
-            batch,
-            schema,
-            (None, block_rows),
-            Arc::new(BlockCache::new(0, 0)),
-        )
-        .await?;
-        Ok(Arc::unwrap_or_clone(resident.reference))
-    }
     pub(super) async fn upload_index(
         store: &Arc<dyn ObjectStore>,
         schema: &str,
         data: IndexData<K, V>,
         limit: usize,
-        cache: Option<&BlockCache>,
+        cache: &BlockCache,
     ) -> Result<IndexUpload<K, V>> {
         let (packs, blocks) = data;
         let (root, packed) = super::index::build(schema, limit, &packs, &blocks).await?;
@@ -207,9 +162,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
                 Ok::<_, anyhow::Error>(Arc::new(Authenticated::new(node, address, pack_bytes)?))
             })
             .transpose()?;
-        if let Some(cache) = cache {
-            super::index::warm(&cache.index, &root, &packed).await?;
-        }
+        super::index::warm(&cache.index, &root, &packed).await?;
         if let Some(pack) = &root.pack {
             super::bounded::put(store, &pack.path, packed).await?;
         }
@@ -273,10 +226,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             .take()
             .map(|node| {
                 let address = index.node.as_ref().context("missing inline address")?;
-                Ok::<_, anyhow::Error>(Arc::new(Authenticated::new(
+                Ok::<_, anyhow::Error>(Arc::new(Authenticated::from_validated(
                     Arc::new(node),
                     address,
-                    address.length,
                 )?))
             })
             .transpose()?;
@@ -291,7 +243,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             cache,
             span: None,
         };
-        if let Some(address) = &batch.index.node {
+        if batch.head.is_none()
+            && let Some(address) = &batch.index.node
+        {
             batch.node(address).await?;
         }
         if let Some(range) = selection {
@@ -343,6 +297,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     ///
     /// # Errors
     /// Returns an encoding or checked-size error.
+    #[cfg(test)]
     pub fn resident_index_bytes(&self) -> Result<usize> {
         let root = super::bounded::encoded_len(self.index.as_ref())?;
         let root = root.checked_add(self.span_charge()?).context("span charge overflow")?;
@@ -401,8 +356,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             .await?;
         let decoded = super::compression::decode(&bytes)?;
         let node: Arc<Node<(K, V)>> = Arc::new(serde_json::from_slice(&decoded)?);
-        let authenticated = Arc::new(Authenticated::new(node, address, pack.bytes)?);
-        let node = authenticated.checked(address, pack.bytes)?;
+        let authenticated = Arc::new(Authenticated::new(node.clone(), address, pack.bytes)?);
         self.cache.index.insert(&address.hash, address.length, authenticated, decoded.len())?;
         Ok(node)
     }
@@ -478,6 +432,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         Ok(Some((leaf.pack.path.clone(), leaf.block.offset..end)))
     }
 
+    #[cfg(test)]
     pub(crate) async fn tuple_weight(&self, tuple: &(K, V)) -> Result<i64> {
         if self.index.node.as_ref().is_none_or(|root| tuple < &root.first || tuple > &root.last) {
             return Ok(0);

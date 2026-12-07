@@ -56,13 +56,10 @@ pub struct Pool {
     state: Mutex<State>,
 }
 
-/// Current live allocation charges; not an allocator or RSS measurement.
-#[derive(Debug, Serialize)]
-pub struct Stats {
-    /// Process-wide byte ceiling.
-    pub limit: usize,
-    /// Per-tenant ceiling within the shared process budget.
-    pub tenant_limit: usize,
+/// Current live allocation charges used by accounting tests.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct Stats {
     /// Current charges, including allocations pinned outside their cache.
     pub used: usize,
     /// Highest reserved charge, including weak-backed credits awaiting a sweep.
@@ -121,19 +118,14 @@ impl Pool {
     ///
     /// # Errors
     /// Returns a poisoned accounting lock.
-    pub fn stats(&self) -> Result<Stats> {
+    #[cfg(test)]
+    pub(crate) fn stats(&self) -> Result<Stats> {
         let mut state = self.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
         state.sweep()?;
         let tenants =
             state.tenants.iter().map(|(tenant, bytes)| (tenant.to_string(), *bytes)).collect();
         let used = state.total;
-        Ok(Stats {
-            limit: self.limit,
-            tenant_limit: self.tenant_limit,
-            used,
-            peak: state.peak,
-            tenants,
-        })
+        Ok(Stats { used, peak: state.peak, tenants })
     }
     pub(crate) fn observation(&self, tenant: &str) -> Result<Observation> {
         let mut state = self.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
@@ -235,13 +227,10 @@ impl Admission {
         Ok(None)
     }
     pub(crate) fn retain(&self, allocation: Arc<Allocation>, bytes: usize) -> Result<bool> {
-        if self.try_admit(allocation.clone(), bytes)? {
+        let requested = requests(vec![(allocation, bytes)]);
+        let Some(tenant_pressure) = self.admit_batch(&requested)? else {
             return Ok(true);
-        }
-        let usage = self.pool.stats()?;
-        let tenant_pressure =
-            usage.tenants.get(self.tenant.as_ref()).copied().unwrap_or(0).saturating_add(bytes)
-                > usage.tenant_limit;
+        };
         let owners = {
             let mut state =
                 self.pool.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
@@ -259,11 +248,10 @@ impl Admission {
         };
         for owner in owners {
             owner.reclaim();
-            if self.try_admit(allocation.clone(), bytes)? {
+            if self.admit_batch(&requested)?.is_none() {
                 return Ok(true);
             }
         }
-        drop(allocation);
         Ok(false)
     }
 }

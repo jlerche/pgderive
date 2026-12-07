@@ -40,13 +40,6 @@ impl CacheConfig {
         );
         Ok(())
     }
-    /// Open an exclusively owned cache directory. Existing cache contents are disposable.
-    ///
-    /// # Errors
-    /// Returns invalid configuration, directory ownership or Foyer initialization errors.
-    pub async fn open(&self) -> Result<EncodedCache> {
-        self.open_with_capacity(None, None).await
-    }
     pub(crate) async fn open_with_capacity(
         &self,
         capacity: Option<Arc<()>>,

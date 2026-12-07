@@ -24,11 +24,13 @@ impl<K: Ord + Clone, V: Ord + Clone> BatchBuilder<K, V> {
     }
 
     /// Merge unfinished partial work without premature representability checks.
+    #[cfg(test)]
     pub fn merge(&mut self, other: Self) {
         self.weights.merge(other.weights);
     }
 
     /// Include an already finalized input batch.
+    #[cfg(test)]
     pub fn extend(&mut self, batch: &Batch<K, V>) {
         for ((key, value), weight) in batch.iter() {
             self.push(key.clone(), value.clone(), *weight);

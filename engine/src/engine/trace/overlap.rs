@@ -1,7 +1,7 @@
 //! Cross-tier consolidation for balanced overlapping logical runs.
 use super::Run;
 use crate::engine::reader::BatchData;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 
 struct Cohort<'a, K> {
     rows: usize,
@@ -65,14 +65,10 @@ pub(super) fn select<K: BatchData, V: BatchData>(
     counts: &[usize],
 ) -> Result<Option<Vec<bool>>> {
     let mut cohorts = Vec::with_capacity(counts.len());
-    let mut offset = 0_usize;
-    for count in counts {
-        ensure!(*count > 0, "empty overlap cohort");
-        let end = offset.checked_add(*count).context("overlap cohort offset overflow")?;
-        cohorts.push(describe(runs.get(offset..end).context("invalid overlap cohort")?)?);
-        offset = end;
-    }
-    ensure!(offset == runs.len(), "invalid overlap cohort count");
+    super::visit_cohorts(runs, counts, |_, group| {
+        cohorts.push(describe(group)?);
+        Ok(())
+    })?;
     let mut best = Vec::new();
     let mut best_rows = usize::MAX;
     for anchor in cohorts.iter().filter_map(|cohort| cohort.bounds.map(|bounds| bounds.0)) {

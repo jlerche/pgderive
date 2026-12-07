@@ -4,7 +4,6 @@ use anyhow::{Result, ensure};
 use object_store::{ObjectStoreExt as _, PutMode, PutOptions, path::Path};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::sync::Arc;
 
 const MARKERS: &str = ".pgderive-ownership";
 
@@ -61,18 +60,20 @@ pub(super) async fn claim(
         } else {
             &Owner::Branch { version: 1, prefix: prefix.clone() }
         };
-        if matches!(expected, Owner::Catalog { .. })
-            && read(base.as_ref(), &marker).await?.is_none()
-        {
+        let existing = read(base.as_ref(), &marker).await?;
+        if matches!(expected, Owner::Catalog { .. }) && existing.is_none() {
             let scoped = storage.build(&prefix_root, requests)?;
             let page = scoped.page("", None, 1).await?;
-            ensure!(
-                page.result.objects.is_empty()
-                    || read(base.as_ref(), &marker).await?.as_ref() == Some(expected),
-                "unbound object namespace requires a fresh owned prefix"
-            );
+            if !page.result.objects.is_empty() {
+                // Another claimant can publish the marker after the initial miss.
+                ensure!(
+                    read(base.as_ref(), &marker).await?.as_ref() == Some(expected),
+                    "unbound object namespace requires a fresh owned prefix"
+                );
+                continue;
+            }
         }
-        claim_marker(base.clone(), marker, expected).await?;
+        claim_marker(base.as_ref(), &marker, expected, existing.as_ref()).await?;
     }
     Ok(())
 }
@@ -88,19 +89,24 @@ async fn read(store: &dyn PageStore, path: &Path) -> Result<Option<Owner>> {
     }
 }
 
-async fn claim_marker(store: Arc<dyn PageStore>, path: Path, expected: &Owner) -> Result<()> {
-    if let Some(owner) = read(store.as_ref(), &path).await? {
-        ensure!(&owner == expected, "object namespace has another catalog or descendant owner");
+async fn claim_marker(
+    store: &dyn PageStore,
+    path: &Path,
+    expected: &Owner,
+    existing: Option<&Owner>,
+) -> Result<()> {
+    if let Some(owner) = existing {
+        ensure!(owner == expected, "object namespace has another catalog or descendant owner");
         return Ok(());
     }
     let options = PutOptions { mode: PutMode::Create, ..PutOptions::default() };
-    match store.put_opts(&path, serde_json::to_vec(expected)?.into(), options).await {
+    match store.put_opts(path, serde_json::to_vec(expected)?.into(), options).await {
         Ok(_) => Ok(()),
         Err(
             object_store::Error::AlreadyExists { .. } | object_store::Error::Precondition { .. },
         ) => {
             ensure!(
-                read(store.as_ref(), &path).await?.as_ref() == Some(expected),
+                read(store, path).await?.as_ref() == Some(expected),
                 "object namespace ownership race lost"
             );
             Ok(())

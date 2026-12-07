@@ -1,11 +1,86 @@
-//! Retain locally constructed, validated immutable metadata after successful PUTs.
-use super::{BatchData, BatchReader as _, BlockCache, ObjectBatch, WriteLimits};
+//! Test uploads through the resident writer with convenience limits or cold references.
+use super::{
+    BatchCursor, BatchData, BatchReader as _, BlockCache, ObjectBatch, ObjectRef, WriteLimits,
+};
 use crate::engine::Batch;
 use anyhow::{Context, Result};
 use object_store::ObjectStore;
 use std::sync::Arc;
 
 impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
+    pub(crate) async fn write(
+        store: Arc<dyn ObjectStore>,
+        batch: &Batch<K, V>,
+        schema: &str,
+        block_rows: usize,
+    ) -> Result<ObjectRef> {
+        Self::write_resident(
+            store,
+            batch,
+            schema,
+            (None, block_rows),
+            Arc::new(BlockCache::new(0, 0)),
+        )
+        .await
+        .map(Self::into_reference)
+    }
+
+    pub(crate) async fn write_namespaced(
+        store: Arc<dyn ObjectStore>,
+        batch: &Batch<K, V>,
+        schema: &str,
+        target: (&str, usize),
+    ) -> Result<ObjectRef> {
+        Self::write_resident(
+            store,
+            batch,
+            schema,
+            (Some(target.0), target.1),
+            Arc::new(BlockCache::new(0, 0)),
+        )
+        .await
+        .map(Self::into_reference)
+    }
+
+    pub(crate) async fn write_stream(
+        store: Arc<dyn ObjectStore>,
+        cursor: &mut impl BatchCursor<Key = K, Val = V>,
+        schema: &str,
+        limits: WriteLimits,
+    ) -> Result<Vec<ObjectRef>> {
+        Self::write_references(store, cursor, schema, (None, limits)).await
+    }
+
+    pub(crate) async fn write_stream_namespaced(
+        store: Arc<dyn ObjectStore>,
+        cursor: &mut impl BatchCursor<Key = K, Val = V>,
+        schema: &str,
+        target: (&str, WriteLimits),
+    ) -> Result<Vec<ObjectRef>> {
+        Self::write_references(store, cursor, schema, (Some(target.0), target.1)).await
+    }
+
+    async fn write_references(
+        store: Arc<dyn ObjectStore>,
+        cursor: &mut impl BatchCursor<Key = K, Val = V>,
+        schema: &str,
+        target: (Option<&str>, WriteLimits),
+    ) -> Result<Vec<ObjectRef>> {
+        let roots = Self::write_stream_resident(
+            store,
+            cursor,
+            schema,
+            target,
+            Arc::new(BlockCache::new(0, 0)),
+        )
+        .await?;
+        Ok(roots.into_iter().map(Self::into_reference).collect())
+    }
+
+    fn into_reference(self) -> ObjectRef {
+        Arc::unwrap_or_clone(self.reference)
+    }
+
     pub(crate) async fn write_resident(
         store: Arc<dyn ObjectStore>,
         batch: &Batch<K, V>,
@@ -13,7 +88,6 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         target: (Option<&str>, usize),
         cache: Arc<BlockCache>,
     ) -> Result<Self> {
-        // Both upload paths use the same byte/row boundaries and integrity checks.
         // This API returns one root; reject overflow rather than discard membership.
         let limits = WriteLimits {
             block_rows: target.1.min(65_536),
@@ -32,11 +106,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     }
 }
 
-#[cfg(test)]
 #[path = "tests/block_target.rs"]
 mod block_target;
 
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::{reader::WriteLimits, tests::store::Store};

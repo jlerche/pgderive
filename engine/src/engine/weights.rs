@@ -27,6 +27,7 @@ impl<T: Ord> Accumulator<T> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn merge(&mut self, other: Self) {
         for (tuple, weight) in other.entries {
             self.add(tuple, weight);

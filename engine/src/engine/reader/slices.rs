@@ -22,6 +22,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             .saturating_sub(self.span.as_ref().map_or(0, |span| span.range.start))
             .min(self.block_count())
     }
+    #[cfg(test)]
     pub(super) fn span_charge(&self) -> Result<usize> {
         let Some(span) = &self.span else {
             return Ok(0);

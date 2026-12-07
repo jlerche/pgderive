@@ -65,3 +65,32 @@ fn allocation_identity_cannot_be_reassigned_to_another_tenant() -> Result<()> {
     assert!(pool.tenant("bob").try_admit(value, 8).is_err());
     Ok(())
 }
+
+#[test]
+fn increasing_existing_charge_can_reclaim_from_another_tenant() -> Result<()> {
+    #[derive(Debug)]
+    struct Reclaimable(Mutex<Option<Arc<Vec<u8>>>>);
+    impl Reclaim for Reclaimable {
+        fn reclaim(&self) {
+            if let Ok(mut allocation) = self.0.lock() {
+                drop(allocation.take());
+            }
+        }
+    }
+
+    let pool = Pool::new(16, 12)?;
+    let alice = pool.tenant("alice");
+    let bob = pool.tenant("bob");
+    let live = Arc::new(vec![1_u8]);
+    let cached = Arc::new(vec![2_u8]);
+    assert!(alice.try_admit(live.clone(), 8)?);
+    assert!(bob.try_admit(cached.clone(), 6)?);
+    let owner: Arc<dyn Reclaim> = Arc::new(Reclaimable(Mutex::new(Some(cached))));
+    bob.register(&owner)?;
+
+    assert!(alice.retain(live.clone(), 12)?);
+    assert_eq!(pool.stats()?.tenants, BTreeMap::from([("alice".into(), 12)]));
+    drop(live);
+    assert_eq!(pool.stats()?.used, 0);
+    Ok(())
+}

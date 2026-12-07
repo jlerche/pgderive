@@ -106,7 +106,7 @@ async fn empty_retractions_physical_compaction_rebase_and_reopen_are_exact() -> 
             .logical_cache
             .as_ref()
             .context("missing cache")?
-            .lookup::<i64, i64>(&KeyIdentity::new(&1)?, 0)
+            .lookup::<i64, i64>(&KeyIdentity::new(&1)?, 0)?
             .0
             .is_none()
     );
