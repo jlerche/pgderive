@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Compare text extrema and wider ordering with PostgreSQL through retractions."""
 import json
-import os
-import subprocess
 import uuid
 
+from harness_database import control_sql, database, postgres_port
 from native_mv_oracle import binary_difference, expected
 from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
@@ -99,27 +98,15 @@ class OrderingFixture(SqlFixture):
 def qualify(output, command, mode):
     if not mode.startswith('default-'):
         return run_history(output, command, mode, 'pgderive_dev')
-    database = f'pgderive_ordering_{uuid.uuid4().hex[:16]}'
-    port = os.environ.get('PGDERIVE_TEST_POSTGRES_PORT', '55434')
-    pg = ['psql', '-h', '127.0.0.1', '-p', port, '-U', 'postgres',
-          '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc']
-    environment = {**os.environ, 'PGPASSWORD': os.environ.get('PGPASSWORD', 'postgres')}
+    name = f'pgderive_ordering_{uuid.uuid4().hex[:16]}'
     if mode == 'default-extrema':
         locale = "LOCALE_PROVIDER libc LOCALE 'C'"
     else:
-        version = int(subprocess.check_output(pg + ['SHOW server_version_num'], env=environment))
-        name = 'PG_UNICODE_FAST' if mode == 'default-topk' and version >= 180000 else 'C.UTF-8'
-        locale = f"LOCALE_PROVIDER builtin BUILTIN_LOCALE '{name}'"
-    subprocess.run(pg + [f"CREATE DATABASE {database} TEMPLATE template0 ENCODING 'UTF8' {locale}"],
-                   env=environment, check=True)
-    (output/'database.json').write_text(json.dumps({'owned_database': database, 'port': port})+'\n')
-    try:
-        run_history(output, command, mode, database)
-    except BaseException:
-        print('Preserving ordering failure database:', database, flush=True)
-        raise
-    else:
-        subprocess.run(pg + [f'DROP DATABASE {database}'], env=environment, check=True)
+        version = int(control_sql('SHOW server_version_num', port=postgres_port()))
+        builtin = 'PG_UNICODE_FAST' if mode == 'default-topk' and version >= 180000 else 'C.UTF-8'
+        locale = f"LOCALE_PROVIDER builtin BUILTIN_LOCALE '{builtin}'"
+    with database(name, output, f"TEMPLATE template0 ENCODING 'UTF8' {locale}"):
+        run_history(output, command, mode, name)
 
 
 def run_history(output, command, mode, database):

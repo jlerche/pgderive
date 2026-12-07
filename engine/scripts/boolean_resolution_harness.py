@@ -4,6 +4,7 @@ from collections import Counter
 import json
 
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from sql_compiler_harness import SqlFixture
 from worker_harness import History, run_modes
 
@@ -28,11 +29,7 @@ class ResolutionFixture(SqlFixture):
             oracle_query = self.query.replace('COLLATE "C"', cast)
         self.verify_sql(expected(self, self.labels, query_sql=oracle_query))
         assert binary_difference(self) == '0'
-        attributes = ("SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) "
-                      "ORDER BY attnum) FROM pg_attribute WHERE attrelid='%s'::regclass "
-                      "AND attnum>0 AND NOT attisdropped")
-        assert self.sql(attributes % (self.name+'.groups')) == self.sql(
-            attributes % (self.name+'.pgderive_native_oracle'))
+        assert_column_layout(self)
 
     def verify_set(self, left, right):
         if self.mode.endswith('-all'):

@@ -100,8 +100,6 @@ def publish_query(root, sample, name):
                             query = record.get('queries', {}).get(name)
                             if query:
                                 samples.append(query | {'collected_at': record['collected_at']})
-                            elif name == 'totals':
-                                samples.append(record)
                         except (ValueError, TypeError):
                             continue
     document = update(document, samples, now)

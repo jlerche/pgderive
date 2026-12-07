@@ -5,6 +5,7 @@ from decimal import Decimal
 import json
 
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from sql_compiler_harness import SqlFixture
 from worker_harness import History, run_modes
 
@@ -26,9 +27,7 @@ class ValuesFixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0'
-        attrs = ("SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum)"
-                 " FROM pg_attribute WHERE attrelid='%s'::regclass AND attnum>0 AND NOT attisdropped")
-        assert self.sql(attrs % (self.name+'.groups')) == self.sql(attrs % (self.name+'.pgderive_native_oracle'))
+        assert_column_layout(self)
         if self.mode == 'constant':
             memory = {(1, 'é', None, Decimal('1.20'), 'q', 7): 2,
                       (None, None, None, Decimal('2.00'), None, None): 1}

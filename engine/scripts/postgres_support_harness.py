@@ -10,6 +10,7 @@ from numeric_arithmetic_oracle import clean,division,number,rounding
 from temporal_oracle import parse_civil,parse_interval,extract,truncate,encoded
 from functions_compiler_harness import substring
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from sql_compiler_harness import SqlFixture
 from worker_harness import History, harness_arguments, blocked_recovery
 from worker_case_shard import select_cases
@@ -197,9 +198,7 @@ class SupportFixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0', 'Native send representations differ'
-        def columns(table):
-            return self.sql(f"SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum) FROM pg_attribute WHERE attrelid='{self.name}.{table}'::regclass AND attnum>0 AND NOT attisdropped").strip()
-        assert columns('groups') == columns('pgderive_native_oracle'), 'Sink column metadata differs'
+        assert_column_layout(self)
         rows = json.loads(self.sql(f'SELECT json_agg(a) FROM {self.name}.auction a'), parse_float=Decimal) or []
         memory = collections.Counter(tuple(evaluate(case, row) for case in self.cases)
                     for row in rows if included(row))

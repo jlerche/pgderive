@@ -563,9 +563,16 @@ def check_query_restart(owner, outsider, path, other, owner_headers, *, lifecycl
     # Persisted desired state resumes through a real worker-container restart.
     worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
     subprocess.check_call(["docker", "stop", worker], stdout=subprocess.DEVNULL)
-    eventually(lambda: request(owner, detail)["state"] == "recovering", "lost worker heartbeat")
-    stale = request(owner, detail)
-    assert stale["observation_age_seconds"] >= 10, stale
+
+    def stale_observation():
+        snapshot = request(owner, detail)
+        age = snapshot["observation_age_seconds"]
+        if snapshot["state"] == "recovering" and age is not None and age >= 10:
+            return snapshot
+        return None
+
+    # A status request can persist an observation after the last worker heartbeat.
+    stale = eventually(stale_observation, "lost worker heartbeat and stale observation")
     assert stale["operational"]["end_lsn"] == committed, stale
     early = request(owner,own,status=202,body={**query,"name":"Paused before bootstrap"})
     request(owner,f"{own}/{early['id']}/actions",status=202,body={"action":"pause","generation":early["generation"]})

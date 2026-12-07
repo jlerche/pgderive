@@ -5,6 +5,7 @@ from decimal import Decimal
 import json
 import pathlib
 from native_mv_oracle import expected,binary_difference
+from query_result_oracle import assert_column_layout
 from temporal_oracle import parse_civil,extract,encoded
 from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
@@ -38,8 +39,7 @@ class Q14Fixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self,self.labels))
         assert binary_difference(self) == '0','q14 native representation differs'
-        attrs = "SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum) FROM pg_attribute WHERE attrelid='%s'::regclass AND attnum>0 AND NOT attisdropped"
-        assert self.sql(attrs % (self.name+'.groups')) == self.sql(attrs % (self.name+'.pgderive_native_oracle'))
+        assert_column_layout(self)
         rows = json.loads(self.sql(f"SELECT json_agg(r) FROM(SELECT auction,bidder,price,date_time::text,extra FROM {self.name}.bid) r"))
         memory = collections.Counter()
         kind = 'instant' if self.mode == 'instant' else 'stamp'

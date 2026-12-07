@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Sequential isolated storefront memory comparison: one process vs one per query."""
+from harness_cli import worker_command
 import argparse
 from contextlib import ExitStack
 import json
@@ -148,8 +149,7 @@ def main():
     parser.add_argument('--seconds', type=int, default=300)
     parser.add_argument('--mode', choices=['shared', 'separate', 'both'], default='both')
     args, command = parser.parse_known_args()
-    if command[:1] == ['--']:
-        command = command[1:]
+    command = worker_command(command)
     counts = [int(value) for value in args.counts.split(',')]
     assert command and args.seconds > 0 and counts and all(1 <= count <= 32 for count in counts)
     args.output.mkdir(exist_ok=True)

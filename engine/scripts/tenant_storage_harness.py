@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tenant-wide packs across independent databases, including offline-source GC."""
+from harness_cli import worker_command
 import argparse
 from contextlib import ExitStack
 import json
@@ -11,7 +12,8 @@ from types import SimpleNamespace
 
 from harness_control import held_transaction, finish_transaction, wait_records
 from multi_query_memory_harness import advance, configure, start
-from multi_tenant_memory_harness import check, database, fixture_group
+from harness_database import database
+from multi_tenant_memory_harness import check, fixture_group
 
 
 def verify_packs(rows, catalogs):
@@ -162,8 +164,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=pathlib.Path)
     args, command = parser.parse_known_args()
-    if command[:1] == ['--']:
-        command = command[1:]
+    command = worker_command(command)
     assert command
     print(json.dumps(qualify(args.output, command)), flush=True)
 

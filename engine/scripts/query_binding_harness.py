@@ -1,13 +1,14 @@
-from harness_control import commit_proxy
 #!/usr/bin/env python3
 """Initialization binding drift and steady-state inspection tests in a separately owned database.
 
 Catalog mutation is confined to this database. Failures retain it and all logs;
 never alter shared pgderive_dev built-ins, even for a rollback-only test.
 """
+from harness_control import commit_proxy
+from harness_database import database
+
 import json
 import os
-import subprocess
 from worker_case_shard import select_cases
 from worker_harness import Fixture, harness_arguments
 
@@ -179,13 +180,8 @@ def hot_path(output, command, mode, database):
 
 def main():
     output, command = harness_arguments()
-    database = f'pgderive_binding_{os.getpid()}'
-    port = os.environ.get('PGDERIVE_TEST_POSTGRES_PORT', '55434')
-    control = ['psql','-h','127.0.0.1','-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-Atc']
-    environment = {**os.environ, 'PGPASSWORD':os.environ.get('PGPASSWORD','postgres')}
-    subprocess.run(control+[f'CREATE DATABASE {database} TEMPLATE template0'], env=environment, check=True)
-    (output/'database.json').write_text(json.dumps({'owned_database':database,'port':port})+'\n')
-    try:
+    name = f'pgderive_binding_{os.getpid()}'
+    with database(name, output, 'TEMPLATE template0'):
         cases = [(mode, qualify, (mode,)) for mode in
                  ('type', 'varchar', 'helper', 'bootstrap-helper', 'expression', *LOCAL_FUNCTIONS, 'aggregate-sort')]
         cases.extend((mode, hot_path, (mode,)) for mode in ('hot-plain', 'hot-computed'))
@@ -193,12 +189,7 @@ def main():
         for mode, run, arguments in select_cases(cases):
             directory = output/mode
             directory.mkdir()
-            run(directory, command, *arguments, database)
-    except BaseException:
-        print('Preserving binding failure database:',database, flush=True)
-        raise
-    else:
-        subprocess.run(control+[f'DROP DATABASE {database}'], env=environment, check=True)
+            run(directory, command, *arguments, name)
 
 
 if __name__ == '__main__':

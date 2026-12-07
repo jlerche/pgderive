@@ -8,6 +8,7 @@ import json
 from date_bin_compiler_harness import BinFixture
 from native_compiler_harness import qualify as qualify_hopping
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from sql_compiler_harness import SqlFixture
 from numeric_compiler_harness import average
 
@@ -101,11 +102,7 @@ class SeriesFixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0'
-        names = "attname,atttypid,atttypmod,attcollation"
-        layout = (f'SELECT {names} FROM pg_attribute '
-                  "WHERE attrelid='{}'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum")
-        assert self.sql(layout.format(self.name+'.groups')) == self.sql(
-            layout.format(self.name+'.pgderive_native_oracle'))
+        assert_column_layout(self)
         source = json.loads(self.sql(f"SELECT COALESCE(json_agg(auction),'[]') FROM {self.name}.bid"))
         memory = collections.Counter((auction, value, ordinal)
                                      for auction in source

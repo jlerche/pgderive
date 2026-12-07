@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Scoped native Cartesian products against exact PostgreSQL MV and raw bags."""
-from worker_harness import History
+from worker_harness import History, harness_arguments
 import collections
 import json
-import pathlib
-import sys
 from sql_compiler_harness import SqlFixture
 from native_mv_oracle import expected as native_expected
 
@@ -55,7 +53,4 @@ def qualify(output, command):
 
 
 if __name__ == '__main__':
-    command = sys.argv[2:]
-    if command and command[0] == '--':
-        command = command[1:]
-    qualify(pathlib.Path(sys.argv[1]), command)
+    qualify(*harness_arguments())

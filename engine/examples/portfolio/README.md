@@ -51,8 +51,7 @@ python3 examples/portfolio/render.py /path/to/owned/stack-r2
 ```
 
 The historical `examples/portfolio` directory name is retained for repository
-callers. `archive/totals.html` preserves the prior page; it is not published against
-the new schema. Before an explicitly authorized fresh demo, archive the existing
+callers. Before an explicitly authorized fresh demo, archive the existing
 page, private configuration, source data and both catalogs. Retire only recorded
 inactive demo slots and the named demo schemas/source fixtures. Retain old object
 prefixes, inspect each new prefix as empty, and preserve unrelated databases,

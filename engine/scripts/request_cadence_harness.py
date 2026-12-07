@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare two independent tiny-state workers; isolated fixtures, never live demo."""
+from harness_cli import worker_command
 import argparse
 import collections
 import json
@@ -152,7 +153,7 @@ def main():
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     output = args.output
-    command = args.command[1:] if args.command and args.command[0] == '--' else args.command
+    command = worker_command(args.command)
     reports = {}
     for name, interval, ticks, gc in [('five-second-control', 5000, 16, 5000), ('minute-checkpoint', 60000, 0, 300000)]:
         reports[name] = qualify(output/name, command, interval_ms=interval, ticks=ticks, gc_ms=gc, demo=args.demo)

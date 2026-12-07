@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Exercise live replay/reduction evidence with an explicit test-only sentinel."""
 import json
-import pathlib
-import sys
+from worker_harness import harness_arguments
 import application_portfolio_harness as harness
 from application_model import generated, query
+from failure_harness import minimized_replay
 
 
 original_expected = harness.expected
@@ -18,10 +18,7 @@ def injected_expected(spec, model):
 
 
 def main():
-    output = pathlib.Path(sys.argv[1])
-    command = sys.argv[2:]
-    if command[:1]==['--']:
-        command = command[1:]
+    output, command = harness_arguments()
     initial,_ = generated(17)
     trace = {'version':1,'id':'reducer-self-test','seed':17,'spec':query('projection',17),
              'initial':initial,'history':[
@@ -30,20 +27,10 @@ def main():
                  {'rollback':False,'operations':[{'table':'entry','kind':'delete','id':2}]}]}
     harness.expected = injected_expected
     try:
-        try:
-            harness.run_case(output,command,trace,'injected')
-            raise AssertionError('sentinel was not observed')
-        except harness.DifferentialFailure as error:
-            assert error.kind=='memory_oracle'
-        failure = json.loads((output/'injected/failure.json').read_text())
-        assert failure['reduction']['status']=='1-minimal',failure
-        reduced = failure['reduction']['history']
-        assert len(reduced)==1 and reduced[0]['operations'][0]['row']['id']==99,reduced
-        assert (output/'injected/failure-fixture.sql').exists()
+        replay = minimized_replay(output, lambda: harness.run_case(output, command, trace, 'injected'))
     finally:
         harness.expected = original_expected
     # The same SQL/source history succeeds without the explicitly injected oracle fault.
-    replay = json.loads((output/'injected/minimized-replay.json').read_text())
     harness.run_case(output,command,replay,'without-sentinel')
     (output/'qualification.json').write_text(json.dumps({'test_only_injection':True,
         'actual_native_and_source_oracles':'passed; independent result oracle deliberately corrupted', 'reduction':'1-minimal transaction sequence',

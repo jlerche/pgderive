@@ -6,6 +6,7 @@ import collections
 import json
 from sql_compiler_harness import SqlFixture
 from native_mv_oracle import binary_difference, expected as native_expected
+from query_result_oracle import assert_column_layout
 from temporal_oracle import Civil, DAY, Interval, encoded, julian, parse_civil, parse_interval, special
 
 
@@ -111,10 +112,7 @@ class ProjectionFixture(SqlFixture):
                                           'limited_text', 'limited_vartext', 'rounded_stamp', 'rounded_instant',
                                           'rounded_interval', 'interval_edge', 'empty_varchar', 'empty_interval',
                                           'matches_prefix', 'not_suffix', 'escaped_match', 'folded_match', 'folded_not_suffix'])
-            def columns(table):
-                return self.sql(f"""SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum)
-                    FROM pg_attribute WHERE attrelid='{self.name}.{table}'::regclass AND attnum>0 AND NOT attisdropped""")
-            assert columns('groups') == columns('pgderive_native_oracle')
+            assert_column_layout(self)
             assert binary_difference(self) == '0'
         self.verify_sql(expected)
         # Independent raw-source recomputation with explicit true-only qualification.

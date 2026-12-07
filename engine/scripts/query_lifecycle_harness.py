@@ -13,7 +13,7 @@ from sql_compiler_harness import SqlFixture
 from nexmark_projection_harness import ProjectionFixture
 from nexmark_q1_harness import Q1Fixture
 from native_compiler_harness import NativeFixture
-from native_mv_oracle import expected as native_expected
+from query_result_oracle import assert_column_layout, assert_native_bag
 from worker_case_shard import select_cases
 from worker_harness import Worker, harness_arguments
 from harness_control import admin
@@ -66,47 +66,29 @@ def verify_packed_root(root, get):
         page(load(index['pack']), index['node'])
 
 
-def configured(fixture):
-    return fixture.config()
-
-
-
-def inspect(command, fixture, action, config):
-    return admin(fixture, command, action, config)
-
-
 def rejected(command, fixture, action, config):
     return admin(fixture, command, action, config, success=False, timeout=40)
 
 
 def verify_result(fixture, labels):
     fixture.verify()
-    native_expected(fixture, labels)
-    oracle = fixture.name+'.pgderive_native_oracle'
     result = fixture.name+'.groups'
-    difference = fixture.sql(f'''SELECT count(*) FROM
-        ((SELECT * FROM {oracle} EXCEPT ALL SELECT * FROM {result}) UNION ALL
-         (SELECT * FROM {result} EXCEPT ALL SELECT * FROM {oracle})) differences''')
-    assert difference.strip() == '0', 'typed public result differs from native materialized view'
-    metadata = fixture.sql(f'''SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum)
-        FROM pg_attribute WHERE attrelid='{result}'::regclass AND attnum>0 AND NOT attisdropped''')
-    original = fixture.sql(f'''SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum)
-        FROM pg_attribute WHERE attrelid='{oracle}'::regclass AND attnum>0 AND NOT attisdropped''')
-    assert json.loads(metadata) == json.loads(original), 'public result loses native output type/modifier/collation'
+    assert_native_bag(fixture, result, labels)
+    assert_column_layout(fixture)
 
 
 def qualify(output, command, factory):
     fixture = factory(output)
     try:
-        config = configured(fixture)
-        validated = inspect(command, fixture, 'validate', config)
+        config = fixture.config()
+        validated = admin(fixture, command, 'validate', config)
         labels = [column['name'] for column in validated['columns']]
         assert 'placement' not in validated
         assert 'terminal' not in validated['compiled']['relational']['output']
 
         assert fixture.sql(f"SELECT to_regclass('{fixture.name}.pgderive_worker_registration') IS NULL").strip() == 't'
         assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name LIKE '{fixture.name}%'").strip() == '0'
-        assert inspect(command, fixture, 'status', config)['state'] == 'unregistered'
+        assert admin(fixture, command, 'status', config)['state'] == 'unregistered'
         rejected(command, fixture, 'restart', config)
         rejected(command, fixture, 'drop', config)
         original = config.read_text()
@@ -126,7 +108,7 @@ def qualify(output, command, factory):
         for action in ('create', 'restart', 'drop'):
             assert 'another worker owns this query' in rejected(command, fixture, action, config)
         verify_result(fixture, labels)
-        assert inspect(command, fixture, 'status', config)['progress']['logical_time'] == ready['time']
+        assert admin(fixture, command, 'status', config)['progress']['logical_time'] == ready['time']
         changes = [
             f"UPDATE {fixture.name}.bid SET price=NULL WHERE id=1; UPDATE {fixture.name}.auction SET category='changed' WHERE id=1",
             f"UPDATE {fixture.name}.bid SET price=123 WHERE id=2",
@@ -194,17 +176,17 @@ def retire(command, fixture, config, validated, *, paged):
         return logical_get(fixture, path)
     if paged:
         paged_garbage(fixture)
-    retired = inspect(command, fixture, 'drop', config)
+    retired = admin(fixture, command, 'drop', config)
     assert retired['state'] == 'dropped' and retired['collection_passes_complete'] is True
     assert source_rows() == before, 'drop mutated source rows'
     assert fixture.sql(f"SELECT count(*) FROM {fixture.name}.pgderive_queries").strip() == '0'
     assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name LIKE '{fixture.name}%'").strip() == '0'
-    assert inspect(command, fixture, 'status', config)['state'] == 'dropped'
+    assert admin(fixture, command, 'status', config)['state'] == 'dropped'
     assert 'query removal is pending or complete' in rejected(command, fixture, 'restart', config)
     for root in roots:
         verify_packed_root(root, get)
     fixture.sql(f"UPDATE {fixture.name}.pgderive_protections SET active=false WHERE token='external-reader'")
-    assert inspect(command, fixture, 'drop', config)['collection_passes_complete'] is True
+    assert admin(fixture, command, 'drop', config)['collection_passes_complete'] is True
     for root in roots:
         try:
             get(root['path'])
@@ -212,7 +194,7 @@ def retire(command, fixture, config, validated, *, paged):
         except urllib.error.HTTPError as error:
             assert error.code == 404
     if paged:
-        empty_inventory(fixture, fixture.name)
+        empty_inventory(fixture)
 
 
 def namespace_race(output, command):
@@ -220,7 +202,7 @@ def namespace_race(output, command):
     fixture = grouped(output)
     blocker = None
     try:
-        config = configured(fixture)
+        config = fixture.config()
         original = config.read_text()
         # Install catalog DDL without registering unsupported SQL.
         before, after = original.split('[worker.query]')
@@ -279,10 +261,9 @@ def namespace_race(output, command):
         assert len(registered) == 1 and physical == registered, (physical, registered)
         (output/'qualification.json').write_text(json.dumps({'contending_creates':2,'registered':1,'physical_slots':1})+'\n')
         index = workers.index(winner)
-        retired = inspect(command, fixture, 'drop', output/f'create-{index}.toml')
+        retired = admin(fixture, command, 'drop', output/f'create-{index}.toml')
         assert retired['collection_passes_complete'] is True, retired
-        prefix = fixture.name+('_other' if index else '')
-        empty_inventory(fixture, prefix)
+        empty_inventory(fixture)
         assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name LIKE '{fixture.name}%'").strip() == '0'
         fixture.sql(f'DROP PUBLICATION {fixture.name}; DROP SCHEMA {fixture.name} CASCADE')
     except BaseException:

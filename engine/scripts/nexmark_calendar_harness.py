@@ -5,6 +5,7 @@ import json
 import pathlib
 
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from nexmark_q15_harness import counts
 from sql_compiler_harness import SqlFixture
 from temporal_oracle import Civil, HOUR, MINUTE, civil, encoded, parse_civil
@@ -93,11 +94,7 @@ class CalendarFixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0'
-        attributes = """SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation)
-            ORDER BY attnum) FROM pg_attribute WHERE attrelid='%s'::regclass
-            AND attnum>0 AND NOT attisdropped"""
-        assert self.sql(attributes % (self.name + '.groups')) == self.sql(
-            attributes % (self.name + '.pgderive_native_oracle'))
+        assert_column_layout(self)
         rows = json.loads(self.sql(f"""SELECT json_agg(r) FROM
             (SELECT auction,bidder,price,date_time::text,extra,channel FROM {self.source}) r"""))
         for row in rows:

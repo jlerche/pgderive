@@ -6,28 +6,11 @@ import os
 import pathlib
 import socket
 import subprocess
-import sys
-from query_lifecycle_harness import configured, grouped, rejected
-from query_rebuild_harness import command, verify
-from worker_harness import Worker
-from harness_control import Server
-
-
-def certificates(output, hostname="localhost"):
-    def run(args):
-        with (output/'certificate-generation.log').open('a') as log:
-            subprocess.run(['openssl']+args, check=True, stdout=log, stderr=log)
-    for label in ['ca','wrong-ca']:
-        run(['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj',f'/CN={label}',
-             '-keyout',str(output/f'{label}.key'),'-out',str(output/f'{label}.pem')])
-    run(['req','-new','-newkey','rsa:2048','-nodes','-subj',f'/CN={hostname}',
-         '-keyout',str(output/'server.key'),'-out',str(output/'server.csr')])
-    (output/'extensions.txt').write_text(f'subjectAltName=DNS:{hostname}\nextendedKeyUsage=serverAuth\n')
-    run(['x509','-req','-in',str(output/'server.csr'),'-CA',str(output/'ca.pem'),
-         '-CAkey',str(output/'ca.key'),'-CAcreateserial','-days','1',
-         '-extfile',str(output/'extensions.txt'),'-out',str(output/'server.pem')])
-    for path in output.glob('*.key'):
-        path.chmod(0o600)
+from harness_tls import certificates
+from query_lifecycle_harness import grouped, rejected
+from query_rebuild_harness import verify
+from worker_harness import Worker, harness_arguments
+from harness_control import admin, Server
 
 
 def qualify(output, binary):
@@ -59,7 +42,7 @@ def qualify(output, binary):
             subprocess.run(['docker','exec',name,'sh','-c',
                 f"sed -i '1i hostnossl all {role} 0.0.0.0/0 reject\\nhostnossl all {role} ::/0 reject' /var/lib/postgresql/data/pg_hba.conf"],check=True)
             fixture.sql('SELECT pg_reload_conf()')
-            config = configured(fixture)
+            config = fixture.config()
             fixture.sql(f'CREATE SCHEMA {fixture.name}_storage AUTHORIZATION {role}')
             fixture.environment['PGDERIVE__POSTGRES__PASSWORD']='owned-fixture-password'
             fixture.environment['PGDERIVE__TENANT_STORAGE__POSTGRES__PASSWORD']='owned-fixture-password'
@@ -99,7 +82,7 @@ def qualify(output, binary):
                 denials.append({'operation':statement.split()[0],'stderr':result.stderr})
             no_tls = subprocess.run(restricted_pg+['SELECT 1'],env={**restricted_env,'PGSSLMODE':'disable'},text=True,capture_output=True)
             assert no_tls.returncode != 0 and 'pg_hba.conf rejects' in no_tls.stderr, no_tls.stderr
-            labels = [column['name'] for column in command(fixture,binary,'validate',config)['columns']]
+            labels = [column['name'] for column in admin(fixture,binary,'validate',config)['columns']]
             logs = output/'initial'; logs.mkdir()
             worker = Worker(binary+['query','create'],config,logs,fixture.environment)
             fixture.workers.append(worker)
@@ -115,8 +98,8 @@ def qualify(output, binary):
             worker = Worker(binary+['query','restart'],config,logs,fixture.environment)
             fixture.workers.append(worker); worker.event('ready')
             verify(fixture,labels); worker.finish(graceful=True)
-            command(fixture,binary,'rebuild',config); verify(fixture,labels)
-            command(fixture,binary,'drop',config)
+            admin(fixture,binary,'rebuild',config); verify(fixture,labels)
+            admin(fixture,binary,'drop',config)
             attributes = json.loads(fixture.sql(f"SELECT row_to_json(r) FROM (SELECT rolname,rolsuper,rolreplication,rolcreatedb,rolcreaterole,rolbypassrls FROM pg_roles WHERE rolname='{role}') r"))
             assert attributes['rolreplication'] and not any(attributes[key] for key in ['rolsuper','rolcreatedb','rolcreaterole','rolbypassrls'])
             (output/'qualification.json').write_text(json.dumps({'role':attributes,'source_write_denials':denials,'cleartext_rejected':True,'encrypted_connections':encrypted,
@@ -134,7 +117,6 @@ def qualify(output, binary):
 
 
 if __name__=='__main__':
-    output = pathlib.Path(sys.argv[1]); output.mkdir(parents=True,exist_ok=True)
-    binary = sys.argv[2:]
-    if binary and binary[0]=='--': binary=binary[1:]
+    output, binary = harness_arguments()
+    output.mkdir(parents=True, exist_ok=True)
     qualify(output,binary)

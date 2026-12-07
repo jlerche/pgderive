@@ -1,7 +1,5 @@
 """Storefront schema, five-second workload and nonsecret renderer regressions."""
-import gzip
 import importlib.util
-import sys
 import pathlib
 import re
 import shutil
@@ -19,19 +17,6 @@ def module(name):
 
 
 class PortfolioDemo(unittest.TestCase):
-    def test_sql_backup_round_trip_and_failed_evidence(self):
-        backup=module('backup')
-        with tempfile.TemporaryDirectory() as directory:
-            root=pathlib.Path(directory);path=root/'source.sql.gz'
-            command=[sys.executable,'-c',"print('CREATE TABLE source; INSERT INTO source VALUES(1);')"]
-            size=backup.dump_sql(command,path,['CREATE TABLE source','INSERT INTO source'])
-            with gzip.open(path,'rb') as stream:self.assertEqual(len(stream.read()),size)
-            self.assertEqual(path.stat().st_mode&0o777,0o600)
-            self.assertFalse(path.with_suffix('.plain.sql').exists())
-            failed=root/'failed.sql.gz'
-            with self.assertRaises(ValueError):backup.dump_sql(command,failed,['missing expected object'])
-            self.assertTrue(failed.exists());self.assertTrue(failed.with_suffix('.plain.sql').exists())
-
     def test_asset_hashes_change_and_metrics_are_closed(self):
         renderer=module('render')
         with tempfile.TemporaryDirectory() as directory:

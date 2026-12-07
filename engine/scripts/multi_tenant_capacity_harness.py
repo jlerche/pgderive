@@ -8,7 +8,8 @@ import signal
 import subprocess
 import time
 
-from multi_tenant_memory_harness import database, fixture_group, check
+from harness_database import database
+from multi_tenant_memory_harness import fixture_group, check
 from multi_query_memory_harness import advance, configure, start, wait_for_fence
 from worker_case_shard import select_cases
 from worker_harness import Worker, harness_arguments

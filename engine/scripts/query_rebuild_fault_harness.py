@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
 """Witnessed rebuild COMMIT failures and process kills in sequential owned fixtures."""
 import json
-import pathlib
 import subprocess
-import sys
 import time
 
 from query_removal_harness import setup, cleanup, wait_records
 from query_lifecycle_harness import rejected
-from query_rebuild_harness import command, verify
+from query_rebuild_harness import verify
 from worker_case_shard import select_cases
-from worker_harness import Worker
-from harness_control import commit_proxy
+from worker_harness import Worker, harness_arguments
+from harness_control import admin, commit_proxy
 
 
 def fault(output, binary, stage, mode):
     fixture, config = setup(output,binary)
     proxy = None
     try:
-        labels = [column['name'] for column in command(fixture,binary,'validate',config)['columns']]
-        old = command(fixture,binary,'status',config)
+        labels = [column['name'] for column in admin(fixture,binary,'validate',config)['columns']]
+        old = admin(fixture,binary,'status',config)
         old_slot = old['registration']['slot_name']
         source = [fixture.sql(f'SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM {fixture.name}.{table} t') for table in ('auction','bid')]
         markers = {'intent':'pgderive_generations VALUES',
@@ -53,7 +51,7 @@ def fault(output, binary, stage, mode):
         while fixture.sql(f"SELECT pg_try_advisory_lock(hashtextextended('pgderive-worker:{fixture.name}:grouped',0))").strip() != 't':
             assert time.monotonic() < deadline, 'faulted process still owns logical query'
             time.sleep(.05)
-        observed = command(fixture,binary,'status',config)
+        observed = admin(fixture,binary,'status',config)
         lifecycle = observed['lifecycle']
         pending = lifecycle['pending']['query'] if lifecycle and lifecycle['pending'] else None
         if stage == 'intent' and mode == 'before':
@@ -65,8 +63,8 @@ def fault(output, binary, stage, mode):
             assert lifecycle['phase'] == 'Active'
         # A fully committed retirement needs inspection/restart, not another rebuild.
         if not (stage == 'retirement' and mode != 'before'):
-            command(fixture,binary,'rebuild',config)
-        final = command(fixture,binary,'status',config)
+            admin(fixture,binary,'rebuild',config)
+        final = admin(fixture,binary,'status',config)
         assert final['lifecycle']['phase'] == 'Active'
         assert final['lifecycle']['retired'] == []
         if pending:
@@ -85,7 +83,7 @@ def fault(output, binary, stage, mode):
         worker.event('published',minimum_time=ready['time']+1)
         verify(fixture,labels)
         worker.finish(graceful=True)
-        command(fixture,binary,'drop',config)
+        admin(fixture,binary,'drop',config)
         (output/'qualification.json').write_text(json.dumps({'stage':stage,'mode':mode,
             'witness':str(evidence),'same_pending_generation':pending,
             'native_mv':True,'memory_oracle':True,'cold_restart':True})+'\n')
@@ -100,11 +98,8 @@ def fault(output, binary, stage, mode):
 
 
 if __name__ == '__main__':
-    output = pathlib.Path(sys.argv[1])
-    output.mkdir(parents=True,exist_ok=True)
-    binary = sys.argv[2:]
-    if binary and binary[0] == '--':
-        binary = binary[1:]
+    output, binary = harness_arguments()
+    output.mkdir(parents=True, exist_ok=True)
     cases = [(stage, mode) for stage in ('intent', 'activation', 'cutover', 'retirement')
              for mode in ('before', 'after', 'hold')]
     for stage, mode in select_cases(cases):

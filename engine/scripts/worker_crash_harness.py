@@ -3,6 +3,7 @@
 
 Every fixture is isolated. Failed fixtures and logs remain available for diagnosis.
 """
+from harness_cli import worker_command
 import argparse
 import json
 import os
@@ -218,7 +219,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=pathlib.Path)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    command = args.command[1:] if args.command and args.command[0] == '--' else args.command
+    command = worker_command(args.command)
     if not command:
         parser.error('provide worker command after --')
     cases = ('bootstrap-put', 'restore', 'publication', 'maintenance', 'gc-delete')

@@ -9,8 +9,8 @@ import pathlib
 import subprocess
 import time
 from container_runtime import ContainerWorker,cli
-from query_lifecycle_harness import configured,grouped
-from query_postgres_tls_harness import certificates
+from query_lifecycle_harness import grouped
+from harness_tls import certificates
 from query_storage_tls_harness import proxy
 from query_rebuild_harness import verify
 from native_mv_oracle import expected as native_expected
@@ -95,7 +95,7 @@ def qualify(output,image,image_manifest,duration,interval, *, transactions=None)
             fixture.sql(f"CREATE ROLE {role} LOGIN REPLICATION NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'owned-container-password'; GRANT CONNECT ON DATABASE pgderive_dev TO {role}; GRANT USAGE,CREATE ON SCHEMA {fixture.name} TO {role}; GRANT SELECT ON {fixture.name}.auction,{fixture.name}.bid TO {role}; GRANT EXECUTE ON FUNCTION pg_control_system(),pg_control_checkpoint() TO {role}")
             subprocess.run(['docker','exec',name,'sh','-c',f"sed -i '1i hostnossl all {role} 0.0.0.0/0 reject\\nhostnossl all {role} ::/0 reject' /var/lib/postgresql/data/pg_hba.conf"],check=True)
             fixture.sql('SELECT pg_reload_conf()')
-            config=configured(fixture)
+            config=fixture.config()
             fixture.sql(f'CREATE SCHEMA {fixture.name}_storage AUTHORIZATION {role}')
             text=config.read_text().replace('user="postgres"',f'user="{role}"').replace('host="127.0.0.1"','host="localhost"').replace('tls="disable"','tls="verify-full"\nca_file="/run/secrets/ca.pem"').replace('[execution]','[execution]\nspill_runs=512\nscratch_bytes=134217728')
             before,rest=text.split('[object_store]'); _,after=rest.split('[worker]',1)

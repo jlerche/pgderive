@@ -1,37 +1,20 @@
 #!/usr/bin/env python3
 """Independent databases, schemas, source data and query recipes in one worker process."""
+from harness_cli import worker_command
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 import json
 import os
 import pathlib
 import statistics
-import subprocess
 import time
 
+from harness_database import database
 from application_model import generated, query, state
 from application_portfolio_harness import ApplicationFixture
 from multi_query_memory_harness import configure, memory, progress, start, verify, wait_for_fence
 from portfolio_cadence_fixture import DemoFixture
 from sql_compiler_harness import SqlFixture
-
-
-@contextmanager
-def database(name, output):
-    command = ['psql', '-h', '127.0.0.1', '-p', os.environ.get('PGDERIVE_TEST_POSTGRES_PORT', '55434'),
-               '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc']
-    environment = os.environ.copy()
-    environment['PGPASSWORD'] = os.environ.get('PGPASSWORD', 'postgres')
-    def execute(sql):
-        result = subprocess.run(command+[sql], env=environment, capture_output=True, text=True)
-        with (output/'database-commands.log').open('a') as log:
-            log.write(sql+'\n'+result.stdout+result.stderr)
-        result.check_returncode()
-    execute(f'CREATE DATABASE {name}')
-    (output/'database.json').write_text(json.dumps({'database': name, 'owned': True}))
-    # On failure leave this owned database intact as failure evidence.
-    yield name
-    execute(f'DROP DATABASE {name}')
 
 
 def fixture_group(cleanup, directory, tenant, db, *, churn_rows=600, application_size=None):
@@ -148,8 +131,7 @@ def main():
     parser.add_argument('--seconds', type=int, default=300)
     parser.add_argument('--mode', choices=['shared', 'separate', 'both'], default='both')
     args, command = parser.parse_known_args()
-    if command[:1] == ['--']:
-        command = command[1:]
+    command = worker_command(command)
     counts = [int(value) for value in args.tenants.split(',')]
     assert command and args.seconds > 0 and counts and all(1 <= count <= 12 for count in counts)
     args.output.mkdir(exist_ok=True)

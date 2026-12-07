@@ -2,11 +2,10 @@
 """Prove retained-WAL replay rebuilds state without repeating sink DML."""
 import json
 import pathlib
-import sys
 import subprocess
 from harness_control import held_transaction, finish_transaction, wait_sql
 from worker_case_shard import select_cases
-from worker_harness import Fixture
+from worker_harness import Fixture, harness_arguments
 
 
 def qualify(output, command):
@@ -329,9 +328,7 @@ def concurrent_ddl(output, command):
 
 
 if __name__ == '__main__':
-    output = pathlib.Path(sys.argv[1])
-    command = sys.argv[2:]
-    command = command[1:] if command and command[0] == '--' else command
+    output, command = harness_arguments()
     from adaptive_epoch_harness import qualify as epochs
 
     cases = ((None, qualify), ('pressure', memory_pressure), ('guards', publication_guards),

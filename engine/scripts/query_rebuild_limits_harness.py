@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """An oversized replacement signature must fail rebuild before any durable generation intent."""
 import json
-import pathlib
-import sys
 
-from query_lifecycle_harness import grouped, configured, rejected
-from query_rebuild_harness import command, verify
-from worker_harness import Worker
+from harness_control import admin
+from query_lifecycle_harness import grouped, rejected
+from query_rebuild_harness import verify
+from worker_harness import Worker, harness_arguments
 
 
 def qualify(output,binary):
     fixture = grouped(output)
     try:
-        config = configured(fixture)
+        config = fixture.config()
         config.write_text(config.read_text().replace("record_bytes=16384","record_bytes=65536").replace("resident_bytes=65536","resident_bytes=262144"))
-        description = command(fixture,binary,'validate',config)
+        description = admin(fixture,binary,'validate',config)
         labels = [column['name'] for column in description['columns']]
         logs = output/'initial'
         logs.mkdir()
@@ -29,7 +28,7 @@ def qualify(output,binary):
         # independent source-binding limit; only the replacement intent is huge.
         additions = ','.join(f'ADD COLUMN extra_{index:04d} text' for index in range(1590))
         fixture.sql(f'ALTER TABLE {fixture.name}.bid {additions}')
-        description = command(fixture,binary,'validate',config)
+        description = admin(fixture,binary,'validate',config)
         description.pop('query_id')
         signature = json.dumps(description, separators=(',',':'), ensure_ascii=False)
         assert len(json.dumps(signature, ensure_ascii=False).encode()) > 196_608, 'signature does not exercise journal limit'
@@ -42,8 +41,8 @@ def qualify(output,binary):
         assert fixture.sql(f'SELECT count(*) FROM {fixture.name}.pgderive_queries').strip() == '1'
         assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name='{ready['slot']}'").strip() == '1'
         verify(fixture,labels)
-        assert command(fixture,binary,'status',config)['registration']['slot_name'] == ready['slot']
-        command(fixture,binary,'drop',config)
+        assert admin(fixture,binary,'status',config)['registration']['slot_name'] == ready['slot']
+        admin(fixture,binary,'drop',config)
         (output/'qualification.json').write_text(json.dumps({'native_columns':1593,
             'oversized_intent':'rejected before durable writes','original_query':'preserved'})+'\n')
         fixture.sql(f'DROP PUBLICATION {fixture.name}; DROP SCHEMA {fixture.name} CASCADE')
@@ -53,9 +52,6 @@ def qualify(output,binary):
 
 
 if __name__ == '__main__':
-    output = pathlib.Path(sys.argv[1])
-    output.mkdir(parents=True,exist_ok=True)
-    binary = sys.argv[2:]
-    if binary and binary[0] == '--':
-        binary = binary[1:]
+    output, binary = harness_arguments()
+    output.mkdir(parents=True, exist_ok=True)
     qualify(output,binary)

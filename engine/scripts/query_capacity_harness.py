@@ -1,7 +1,8 @@
-from gc_fixture import physical_prefix
-from harness_control import start_recorded
 #!/usr/bin/env python3
 """Deterministic sustained/skewed workload and supervised outage recovery."""
+from gc_fixture import physical_prefix
+from harness_control import admin, start_recorded
+
 import json
 import pathlib
 import signal
@@ -11,10 +12,10 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from query_lifecycle_harness import configured, grouped
+from query_lifecycle_harness import grouped
 from query_health_harness import health
-from query_rebuild_harness import command, verify
-from worker_harness import Worker
+from query_rebuild_harness import verify
+from worker_harness import Worker, harness_arguments
 
 
 class Samples:
@@ -83,7 +84,7 @@ def qualify(output,binary):
             INSERT INTO {fixture.name}.bid SELECT i,CASE WHEN i%20=0 THEN 1+i%64 ELSE 1 END,CASE WHEN i%5=0 THEN NULL ELSE i END FROM generate_series(33,10000) i;
             UPDATE {fixture.name}.bid SET auction=1 WHERE id%20<>0''')
         distribution = json.loads(fixture.sql(f"SELECT json_build_object('rows',count(*),'hot_rows',count(*) FILTER(WHERE auction=1),'null_prices',count(*) FILTER(WHERE price IS NULL)) FROM {fixture.name}.bid"))
-        config = configured(fixture)
+        config = fixture.config()
         text = config.read_text().replace('retry_attempts=8','retry_attempts=1').replace('[execution]','[execution]\nspill_runs=512')
         text = text.replace('[worker.query]','[worker.health]\nheartbeat_secs=1\nstale_secs=4\noperation_timeout_secs=5\n[worker.query]')
         config.write_text(text)
@@ -92,7 +93,7 @@ def qualify(output,binary):
                                        '--port', '0', '--scale', '0'], proxy_log)
         port = ready['port']
         fixture.environment['PGDERIVE__OBJECT_STORE__ENDPOINT']=f'http://127.0.0.1:{port}'
-        labels = [column['name'] for column in command(fixture,binary,'validate',config)['columns']]
+        labels = [column['name'] for column in admin(fixture,binary,'validate',config)['columns']]
         def start(action,label):
             logs = output/label; logs.mkdir()
             worker = Worker(binary+['query',action],config,logs,fixture.environment)
@@ -126,7 +127,7 @@ def qualify(output,binary):
         fixture.sql(f'UPDATE {fixture.name}.bid SET price=COALESCE(price,0)+1 WHERE id=1')
         worker.event('published', minimum_time=ready['time']+101)
         worker.event('maintenance')
-        before = command(fixture,binary,'status',config)['progress']
+        before = admin(fixture,binary,'status',config)['progress']
         sink_sql = f"SELECT COALESCE(jsonb_agg(jsonb_build_array(tuple,weight) ORDER BY tuple),'[]') FROM {fixture.bag_relation()}"
         before_sink = fixture.sql(sink_sql)
         outage = time.monotonic(); proxy.send_signal(signal.SIGSTOP)
@@ -134,7 +135,7 @@ def qualify(output,binary):
         worker.process.wait(timeout=30)
         assert worker.process.returncode != 0
         worker.abort(); peak=max(peak,sampler.finish())
-        after = command(fixture,binary,'status',config)['progress']
+        after = admin(fixture,binary,'status',config)['progress']
         assert after['logical_time'] in (before['logical_time'],before['logical_time']+1)
         assert after['checkpoint_lsn']==before['checkpoint_lsn']
         assert after['checkpoint_time']==before['checkpoint_time']
@@ -154,7 +155,7 @@ def qualify(output,binary):
         retry.abort(); peak=max(peak,sampler.finish())
         startup_error = (output / 'supervisor-unavailable/stderr.log').read_text()
         assert 'worker storage startup timed out' in startup_error, startup_error
-        retried = command(fixture,binary,'status',config)['progress']
+        retried = admin(fixture,binary,'status',config)['progress']
         assert {key:value for key,value in after.items() if key!='fence'} == {key:value for key,value in retried.items() if key!='fence'}
         assert fixture.sql(f"SELECT confirmed_flush_lsn > '{before['checkpoint_lsn']}'::pg_lsn FROM pg_replication_slots WHERE slot_name='{ready['slot']}'").strip()=='f'
         # Resume only after the failed restart and unchanged ACK have been
@@ -180,7 +181,7 @@ def qualify(output,binary):
             'request_counts':{method:sum(row.get('method')==method for row in requests) for method in ['GET','PUT','POST','DELETE','HEAD']},
             'native_and_memory_equality':True,'cold_restart':True,'external_restart_policy_unavailable_and_recovered':True,
             'scope':'owned local fixture; measured envelope only'},indent=2)+'\n')
-        command(fixture,binary,'drop',config)
+        admin(fixture,binary,'drop',config)
         fixture.sql(f'DROP PUBLICATION {fixture.name}; DROP SCHEMA {fixture.name} CASCADE')
     except BaseException:
         fixture.preserve(); raise
@@ -191,7 +192,6 @@ def qualify(output,binary):
 
 
 if __name__=='__main__':
-    output=pathlib.Path(sys.argv[1]); output.mkdir(parents=True,exist_ok=True)
-    binary=sys.argv[2:]
-    if binary and binary[0]=='--': binary=binary[1:]
+    output, binary = harness_arguments()
+    output.mkdir(parents=True, exist_ok=True)
     qualify(output,binary)

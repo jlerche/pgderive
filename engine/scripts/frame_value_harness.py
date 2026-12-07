@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 import json
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from ranking_compiler_harness import qualify
 from sql_compiler_harness import SqlFixture
 from worker_harness import run_modes
@@ -43,11 +44,7 @@ class FrameValueFixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0'
-        attributes = ("SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum) "
-                      "FROM pg_attribute WHERE attnum>0 AND NOT attisdropped AND attrelid=")
-        native, sink = (self.sql(attributes + f"'{self.name}.{table}'::regclass")
-                        for table in ('pgderive_native_oracle', 'groups'))
-        assert native == sink, (native, sink)
+        assert_column_layout(self)
         source = json.loads(self.sql(f"SELECT COALESCE(json_agg(b),'[]') FROM {self.name}.bid b"))
         groups = defaultdict(list)
         for row in source:

@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """Owned logical backup/restore, immutable-object copy and fresh-query cutover drill."""
-import collections
 import hashlib
 import json
 import os
 import pathlib
 import subprocess
-import sys
 import time
 import urllib.request
 
 from gc_fixture import authority, manifest_sql, physical_prefix
-from native_mv_oracle import expected as native_expected
+from query_result_oracle import assert_grouped_result
 from query_capacity_harness import inventory
-from query_lifecycle_harness import configured, grouped, rejected, verify_packed_root
-from query_rebuild_harness import command, pin_roots, verify
-from worker_harness import Worker
-from harness_control import Server
+from query_lifecycle_harness import grouped, rejected, verify_packed_root
+from query_rebuild_harness import pin_roots, verify
+from worker_harness import Worker, harness_arguments
+from harness_control import admin, Server
 
 
 def archive_objects(fixture, roots):
@@ -72,27 +70,6 @@ def source_state(fixture):
             for table in ('auction','bid')]
 
 
-def verify_fresh(fixture, result, labels):
-    native_expected(fixture,labels)
-    oracle=fixture.name+'.pgderive_native_oracle'
-    assert fixture.sql(f'SELECT count(*) FROM ((SELECT * FROM {oracle} EXCEPT ALL SELECT * FROM {result}) '
-                       f'UNION ALL (SELECT * FROM {result} EXCEPT ALL SELECT * FROM {oracle})) d').strip()=='0'
-    left=json.loads(fixture.sql(f'SELECT json_agg(a) FROM {fixture.name}.auction a'))
-    right=json.loads(fixture.sql(f'SELECT json_agg(b) FROM {fixture.name}.bid b'))
-    groups={}
-    for a in left:
-        for b in right:
-            if a['category'] is None or a['id']!=b['auction']:
-                continue
-            value=groups.setdefault(a['group_id'],[0,None])
-            value[0]+=1
-            if b['price'] is not None:
-                value[1]=(value[1] or 0)+b['price']
-    expected=collections.Counter((key,*value) for key,value in groups.items())
-    rows=json.loads(fixture.sql(f"SELECT coalesce(json_agg(r),'[]'::json) FROM {result} r"))
-    assert collections.Counter(tuple(row[label] for label in labels) for row in rows)==expected
-
-
 def qualify(output, binary):
     servers=[]
     completed=False
@@ -102,8 +79,8 @@ def qualify(output, binary):
         source=Server(output,'source', flags=['max_slot_wal_keep_size=64MB']);servers.append(source)
         os.environ['PGDERIVE_TEST_POSTGRES_PORT']=source.port
         fixture=grouped(output)
-        config=configured(fixture)
-        labels=[column['name'] for column in command(fixture,binary,'validate',config)['columns']]
+        config=fixture.config()
+        labels=[column['name'] for column in admin(fixture,binary,'validate',config)['columns']]
         logs=output/'initial';logs.mkdir()
         worker=Worker(binary+['query','create'],config,logs,fixture.environment)
         fixture.workers.append(worker);ready=worker.event('ready')
@@ -116,7 +93,7 @@ def qualify(output, binary):
         assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name='{ready['slot']}' AND active").strip()=='0'
         fixture.sql(f'CREATE VIEW {fixture.name}.consumer AS SELECT * FROM {fixture.name}.groups')
         roots=pin_roots(fixture)
-        before=command(fixture,binary,'status',config)
+        before=admin(fixture,binary,'status',config)
         sources=source_state(fixture)
         (output/'backup-boundary.json').write_text(json.dumps({'status':before,
             'sources':sources,'roots':roots},indent=2)+'\n')
@@ -136,12 +113,12 @@ def qualify(output, binary):
         fixture.port=target.port;fixture.pg[fixture.pg.index('-p')+1]=target.port
         config.write_text(config.read_text().replace('port='+source.port,'port='+target.port).replace('retry_attempts=8','retry_attempts=1'))
         assert source_state(fixture)==sources
-        assert command(fixture,binary,'status',config)['progress']==before['progress']
+        assert admin(fixture,binary,'status',config)['progress']==before['progress']
         assert fixture.sql('SELECT count(*) FROM pg_replication_slots').strip()=='0'
         mirror=restore_objects(fixture,objects)
         error=rejected(binary,fixture,'restart',config)
         assert any(reason in error for reason in ('worker registration source identity changed','object namespace has another catalog or descendant owner','object namespace ownership mismatch','logical catalog storage ownership mismatch')),error
-        assert command(fixture,binary,'status',config)['progress']==before['progress']
+        assert admin(fixture,binary,'status',config)['progress']==before['progress']
         new=fixture.name+'_fresh'
         fixture.sql(f'CREATE SCHEMA {new}')
         text=config.read_text().replace(f'catalog_schema="{fixture.name}"',f'catalog_schema="{new}"').replace(
@@ -157,22 +134,22 @@ def qualify(output, binary):
         fixture.workers.append(worker);active=worker.event('ready')
         bootstrap_seconds=time.monotonic()-began
         assert active['slot']!=ready['slot']
-        verify_fresh(fixture,new+'.groups',labels)
+        assert_grouped_result(fixture,new+'.groups',labels)
         consumer_oid=fixture.sql(f"SELECT '{fixture.name}.consumer'::regclass::oid").strip()
         assert fixture.sql(f"SELECT pg_get_viewdef('{fixture.name}.consumer'::regclass,true)").find(new+'.groups')<0
         fixture.sql(f'BEGIN; CREATE OR REPLACE VIEW {fixture.name}.consumer AS SELECT * FROM {new}.groups; COMMIT')
-        verify_fresh(fixture,fixture.name+'.consumer',labels)
+        assert_grouped_result(fixture,fixture.name+'.consumer',labels)
         assert fixture.sql(f"SELECT '{fixture.name}.consumer'::regclass::oid").strip()==consumer_oid
         fixture.sql(f'BEGIN; UPDATE {fixture.name}.auction SET group_id=20 WHERE id=1; '
                     f'UPDATE {fixture.name}.bid SET price=NULL WHERE id=100; '
                     f'DELETE FROM {fixture.name}.bid WHERE id=101; COMMIT')
         worker.event('published',minimum_time=active['time']+1)
-        verify_fresh(fixture,fixture.name+'.consumer',labels);worker.finish(graceful=True)
+        assert_grouped_result(fixture,fixture.name+'.consumer',labels);worker.finish(graceful=True)
         logs=output/'cold';logs.mkdir()
         worker=Worker(binary+['query','restart'],fresh,logs,fixture.environment)
         fixture.workers.append(worker);reopened=worker.event('ready')
         assert reopened['slot']==active['slot']
-        verify_fresh(fixture,fixture.name+'.consumer',labels);worker.finish(graceful=True)
+        assert_grouped_result(fixture,fixture.name+'.consumer',labels);worker.finish(graceful=True)
         (output/'qualification.json').write_text(json.dumps({'logical_dump_sha256':dump_hash,
             'restore_seconds':restore_seconds,'fresh_bootstrap_seconds':bootstrap_seconds,
             'copied_objects':len(objects),'verified_membership_and_reader_roots':len(roots),
@@ -191,7 +168,6 @@ def qualify(output, binary):
 
 
 if __name__=='__main__':
-    output=pathlib.Path(sys.argv[1]);output.mkdir(parents=True,exist_ok=True)
-    binary=sys.argv[2:]
-    if binary and binary[0]=='--':binary=binary[1:]
+    output, binary = harness_arguments()
+    output.mkdir(parents=True, exist_ok=True)
     qualify(output,binary)

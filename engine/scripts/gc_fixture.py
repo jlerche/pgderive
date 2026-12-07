@@ -41,7 +41,7 @@ def paged_garbage(fixture):
     return 1101
 
 
-def empty_inventory(fixture, prefix):
+def empty_inventory(fixture):
     prefix = physical_prefix(fixture)
     # Logical drop and physical reclamation have separate authorities. Drain
     # bounded physical turns after all logical roots/protections are gone.

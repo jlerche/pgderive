@@ -7,6 +7,7 @@ import os
 import pathlib
 import platform
 import subprocess
+from baseline_environment import release_environment
 
 
 def main(target, test, marker, dataset):
@@ -14,10 +15,7 @@ def main(target, test, marker, dataset):
     parser.add_argument('output',type=pathlib.Path)
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=False)
-    environment=os.environ.copy()
-    for key in list(environment):
-        if key in ('RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','LLVM_PROFILE_FILE','CARGO_BUILD_RUSTFLAGS') or key.startswith('CARGO_PROFILE_RELEASE_'):
-            del environment[key]
+    environment = release_environment()
     environment['CARGO_TARGET_DIR']=str(pathlib.Path(target).resolve())
     command=['cargo','test','--release','--locked','--lib',test,'--','--ignored','--nocapture']
     samples=[]

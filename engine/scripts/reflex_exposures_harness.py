@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from sql_compiler_harness import SqlFixture
 from worker_harness import History, harness_arguments
 
@@ -47,11 +48,7 @@ class Exposures(SqlFixture):
     def verify_native(self, labels):
         self.verify_sql(expected(self, labels))
         assert binary_difference(self) == '0', 'Reflex report send bytes differ'
-        attributes = """SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation)
-            ORDER BY attnum) FROM pg_attribute WHERE attrelid='%s'::regclass
-            AND attnum>0 AND NOT attisdropped"""
-        assert self.sql(attributes % (self.name + '.groups')) == self.sql(
-            attributes % (self.name + '.pgderive_native_oracle'))
+        assert_column_layout(self)
 
     def verify(self):
         self.verify_native(LABELS)

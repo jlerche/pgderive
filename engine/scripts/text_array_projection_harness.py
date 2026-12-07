@@ -5,7 +5,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from multi_tenant_memory_harness import database
+from harness_database import database
 from native_mv_oracle import binary_difference, expected
 from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases

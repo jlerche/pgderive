@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Sustained joined top-k qualification with exact native MV/raw-row oracles."""
+from harness_cli import worker_command
 import argparse
 import collections
 import json
@@ -89,6 +90,5 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=pathlib.Path);parser.add_argument('--duration',type=float,default=3600);parser.add_argument('--transactions',type=int,default=1000);parser.add_argument('--rows',type=int,default=10000);parser.add_argument('command',nargs=argparse.REMAINDER)
     args=parser.parse_args();assert args.duration>0 and args.transactions>=3 and args.rows>=32
-    command=args.command
-    if command and command[0]=='--':command=command[1:]
+    command = worker_command(args.command)
     qualify(args.output,command,args.duration,args.transactions,args.rows)

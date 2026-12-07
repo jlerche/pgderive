@@ -2,33 +2,14 @@
 """Actual Rust S3 client over owned private-network TLS; no cloud-provider claim."""
 import hashlib
 import json
-import pathlib
 import subprocess
 import sys
 
-from harness_control import start_recorded
-from query_lifecycle_harness import configured, grouped, rejected
-from query_rebuild_harness import command, verify
-from worker_harness import Worker
-
-
-def certificates(output, host):
-    def run(args):
-        with (output/'certificate-generation.log').open('a') as log:
-            subprocess.run(['openssl']+args,check=True,stdout=log,stderr=log)
-    run(['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=Pgderive test CA',
-         '-keyout',str(output/'ca.key'),'-out',str(output/'ca.pem')])
-    run(['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=Owned S3 fixture',
-         '-keyout',str(output/'server.key'),'-out',str(output/'server.csr')])
-    extensions = output/'extensions.txt'
-    extensions.write_text(f'subjectAltName=IP:{host}\nextendedKeyUsage=serverAuth\n')
-    run(['x509','-req','-in',str(output/'server.csr'),'-CA',str(output/'ca.pem'),
-         '-CAkey',str(output/'ca.key'),'-CAcreateserial','-days','1','-extfile',str(extensions),
-         '-out',str(output/'server.pem')])
-    run(['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=Untrusted test CA',
-         '-keyout',str(output/'wrong-ca.key'),'-out',str(output/'wrong-ca.pem')])
-    for key in output.glob('*.key'):
-        key.chmod(0o600)
+from harness_control import admin, start_recorded
+from harness_tls import certificates
+from query_lifecycle_harness import grouped, rejected
+from query_rebuild_harness import verify
+from worker_harness import Worker, harness_arguments
 
 
 def proxy(output, certificate, key, host):
@@ -39,7 +20,7 @@ def proxy(output, certificate, key, host):
 
 
 def tls_config(fixture, endpoint, ca_file, credentials):
-    config = configured(fixture)
+    config = fixture.config()
     original = config.read_text().replace('retry_attempts=8', 'retry_attempts=1')
     section = ('[object_store]\nendpoint=' + json.dumps(endpoint) +
                '\nbucket="pgderive-mvp-tests"\nregion="fixture-region"\nca_file=' +
@@ -71,7 +52,7 @@ def reject_certificate(directory, binary, endpoint, ca_file, credentials, diagno
 def qualify(output, binary):
     addresses = json.loads(subprocess.check_output(['ip','-4','-j','addr','show','docker0']))
     host = next(item['local'] for item in addresses[0]['addr_info'] if item['family']=='inet')
-    certificates(output,host)
+    certificates(output, host, ip_address=True)
     fixture = grouped(output)
     processes = []
     try:
@@ -95,7 +76,7 @@ def qualify(output, binary):
                            output/'ca.pem', credentials,
                            ('notvalidforname', 'not valid for name', 'hostname mismatch'))
         config = tls_config(fixture, endpoint, output/'ca.pem', credentials)
-        labels = [column['name'] for column in command(fixture,binary,'validate',config)['columns']]
+        labels = [column['name'] for column in admin(fixture,binary,'validate',config)['columns']]
         logs = output/'initial'
         logs.mkdir()
         worker = Worker(binary+['query','create'],config,logs,fixture.environment)
@@ -112,7 +93,7 @@ def qualify(output, binary):
         worker.event('ready')
         verify(fixture,labels)
         worker.finish(graceful=True)
-        command(fixture,binary,'drop',config)
+        admin(fixture,binary,'drop',config)
         requests = [json.loads(line) for line in remote_log.read_text().splitlines() if line.startswith('{')]
         puts = [row for row in requests if row.get('request_method')=='PUT']
         assert puts and all(row['create_condition']=='*' and row['signed'] and row['session_token_present'] for row in puts),puts
@@ -132,9 +113,6 @@ def qualify(output, binary):
 
 
 if __name__ == '__main__':
-    output = pathlib.Path(sys.argv[1])
-    output.mkdir(parents=True,exist_ok=True)
-    binary = sys.argv[2:]
-    if binary and binary[0]=='--':
-        binary=binary[1:]
+    output, binary = harness_arguments()
+    output.mkdir(parents=True, exist_ok=True)
     qualify(output,binary)

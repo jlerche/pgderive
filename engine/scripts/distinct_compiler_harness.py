@@ -5,6 +5,7 @@ from decimal import Decimal
 import json
 
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from numeric_compiler_harness import average
 from partition_compiler_harness import PartitionFixture, qualify
 from worker_harness import History, run_cases
@@ -62,9 +63,7 @@ class DistinctFixture(PartitionFixture):
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0'
-        attrs = ("SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum)"
-                 " FROM pg_attribute WHERE attrelid='%s'::regclass AND attnum>0 AND NOT attisdropped")
-        assert self.sql(attrs % (self.name+'.groups')) == self.sql(attrs % (self.name+'.pgderive_native_oracle'))
+        assert_column_layout(self)
         rows = json.loads(self.sql(f"SELECT COALESCE(json_agg(b),'[]') FROM {self.name}.bid b"))
         if self.mode == 'global':
             self.verify_memory({self.aggregate(rows): 1}, parse_float=Decimal)

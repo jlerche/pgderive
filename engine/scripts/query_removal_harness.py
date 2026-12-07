@@ -5,25 +5,22 @@ import subprocess
 import time
 from gc_fixture import paged_garbage, empty_inventory
 
-from query_lifecycle_harness import configured, grouped, inspect, rejected, verify_result
+from query_lifecycle_harness import grouped, rejected, verify_result
 from worker_case_shard import select_cases
 from worker_harness import Worker, harness_arguments
-from harness_control import commit_proxy, wait_records
+from harness_control import admin, commit_proxy, wait_records
 
 
-def setup(output, command, public=True):
+def setup(output, command):
     fixture = grouped(output)
-    config = configured(fixture) if public else fixture.config()
-    validated = inspect(command, fixture, 'validate', config)
+    config = fixture.config()
+    validated = admin(fixture, command, 'validate', config)
     logs = output/'worker'
     logs.mkdir()
     worker = Worker(command+['query', 'create'], config, logs, fixture.environment)
     fixture.workers.append(worker)
     worker.event('ready')
-    if public:
-        verify_result(fixture, [column['name'] for column in validated['columns']])
-    else:
-        fixture.verify()
+    verify_result(fixture, [column['name'] for column in validated['columns']])
     worker.finish(graceful=True)
     return fixture, config
 
@@ -70,13 +67,13 @@ def fault(output, command, stage, mode):
             rejected(command, fixture, 'drop', config)
             wait_records(evidence, lambda rows: any(row.get('fault') == ('before_commit' if mode == 'before' else 'lost_commit_response') for row in rows))
         fixture.environment.pop('PGDERIVE__POSTGRES__PORT')
-        state = inspect(command, fixture, 'status', config)['state']
+        state = admin(fixture, command, 'status', config)['state']
         expected_state = 'activated' if stage == 'intent' and mode == 'before' else 'dropping'
         assert state == expected_state, (stage, mode, state)
         if fixture.sql(f"SELECT to_regclass('{fixture.name}.groups') IS NOT NULL").strip() == 't':
             fixture.verify()
-        assert inspect(command, fixture, 'drop', config)['state'] == 'dropped'
-        assert inspect(command, fixture, 'drop', config)['state'] == 'dropped'
+        assert admin(fixture, command, 'drop', config)['state'] == 'dropped'
+        assert admin(fixture, command, 'drop', config)['state'] == 'dropped'
         assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name LIKE '{fixture.name}%'").strip() == '0'
         assert fixture.sql(f'SELECT count(*) FROM {fixture.name}.pgderive_queries').strip() == '0'
         assert [fixture.sql(f'SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM {fixture.name}.{table} t') for table in ('auction', 'bid')] == source_before, 'removal fault mutated sources'
@@ -93,17 +90,17 @@ def fault(output, command, stage, mode):
 
 
 def competing_sink(output, command):
-    fixture, config = setup(output, command, public=False)
+    fixture, config = setup(output, command)
     try:
         before = fixture.sql(f'SELECT * FROM {fixture.bag_relation()} ORDER BY tuple')
         other = output/'other.toml'
         other.write_text(config.read_text().replace('query_id="grouped"', 'query_id="other"').replace(
             f'slot="{fixture.name}"', f'slot="{fixture.name}_other"').replace('retry_attempts=8', 'retry_attempts=1'))
         assert 'destination belongs to another query' in rejected(command, fixture, 'create', other)
-        assert inspect(command, fixture, 'drop', other)['state'] == 'dropped'
+        assert admin(fixture, command, 'drop', other)['state'] == 'dropped'
         assert fixture.sql(f'SELECT * FROM {fixture.bag_relation()} ORDER BY tuple') == before
         fixture.verify()
-        inspect(command, fixture, 'drop', config)
+        admin(fixture, command, 'drop', config)
         (output/'qualification.json').write_text(json.dumps({'unactivated_competitor': 'removed', 'active_sink': 'preserved'})+'\n')
         cleanup(fixture)
     except BaseException:
@@ -120,7 +117,7 @@ def unowned_sink(output, command):
         config.write_text(config.read_text().replace('retry_attempts=8', 'retry_attempts=1'))
         rejected(command, fixture, 'create', config)
         assert fixture.sql(f'SELECT count(*) FROM {fixture.name}.pgderive_progress').strip() == '0'
-        inspect(command, fixture, 'drop', config)
+        admin(fixture, command, 'drop', config)
         assert fixture.sql(f"SELECT '{fixture.name}.groups'::regclass::oid") == oid
         (output/'qualification.json').write_text(json.dumps({'preexisting_empty_table': 'never adopted or removed', 'oid': oid.strip()})+'\n')
         cleanup(fixture)
@@ -130,32 +127,32 @@ def unowned_sink(output, command):
 
 
 def guarded_drop(output, command, kind):
-    fixture, config = setup(output, command, public=kind != 'replaced-sink')
+    fixture, config = setup(output, command)
     try:
         if kind == 'dependent-view':
             fixture.sql(f'CREATE VIEW {fixture.name}.consumer AS SELECT * FROM {fixture.name}.groups')
             assert 'depend' in rejected(command, fixture, 'drop', config)
-            assert inspect(command, fixture, 'status', config)['state'] == 'dropping'
+            assert admin(fixture, command, 'status', config)['state'] == 'dropping'
             fixture.sql(f'DROP VIEW {fixture.name}.consumer')
         elif kind == 'altered-table':
             column = fixture.sql(f"SELECT attname FROM pg_attribute WHERE attrelid='{fixture.name}.groups'::regclass AND attnum=1").strip()
             quote = '"'+column.replace('"', '""')+'"'
             fixture.sql(f'ALTER TABLE {fixture.name}.groups RENAME COLUMN {quote} TO tampered')
             assert 'registered result table layout changed' in rejected(command, fixture, 'drop', config)
-            assert inspect(command, fixture, 'status', config)['state'] == 'activated'
+            assert admin(fixture, command, 'status', config)['state'] == 'activated'
             fixture.sql(f'ALTER TABLE {fixture.name}.groups RENAME COLUMN tampered TO {quote}')
         else:
             fixture.sql(f'ALTER TABLE {fixture.name}.groups RENAME TO held_groups; CREATE TABLE {fixture.name}.groups (LIKE {fixture.name}.held_groups INCLUDING ALL)')
             assert 'owned destination was removed or replaced' in rejected(command, fixture, 'drop', config)
-            assert inspect(command, fixture, 'status', config)['state'] == 'activated'
+            assert admin(fixture, command, 'status', config)['state'] == 'activated'
             assert fixture.sql(f"SELECT count(*) FROM pg_replication_slots WHERE slot_name LIKE '{fixture.name}%'").strip() == '1'
             fixture.sql(f'DROP TABLE {fixture.name}.groups; ALTER TABLE {fixture.name}.held_groups RENAME TO groups')
         fixture.verify()
         seeded = paged_garbage(fixture) if kind == 'dependent-view' else 0
-        dropped = inspect(command, fixture, 'drop', config)
+        dropped = admin(fixture, command, 'drop', config)
         assert dropped['state'] == 'dropped'
         if seeded:
-            empty_inventory(fixture, fixture.name)
+            empty_inventory(fixture)
             assert dropped.get('collection_passes_complete') is True
         (output/'qualification.json').write_text(json.dumps({'guard': kind, 'rejected': True, 'repair_and_retry': 'dropped', 'seeded_orphans':seeded, 'paged_cleanup':bool(seeded)})+'\n')
         cleanup(fixture)

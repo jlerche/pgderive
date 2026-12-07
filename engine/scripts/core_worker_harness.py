@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Focused live boundaries; semantic matrices run in virtual-clock Rust replay."""
+from harness_cli import worker_command
 import pathlib
 import sys
 
@@ -21,7 +22,6 @@ def run(name, output, command):
 
 if __name__ == '__main__':
     name, directory, *command = sys.argv[1:]
-    if command[:1] == ['--']:
-        command = command[1:]
+    command = worker_command(command)
     assert command
     run(name,pathlib.Path(directory),command)

@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Sequential owned-fixture failures with no ACK and native/memory recovery checks."""
 import json
-import pathlib
 import sys
 import subprocess
 import signal
 import time
 
 from query_health_harness import health
-from harness_control import start_recorded
-from query_lifecycle_harness import configured, grouped
-from query_rebuild_harness import command, verify
+from harness_control import admin, start_recorded
+from query_lifecycle_harness import grouped
+from query_rebuild_harness import verify
 from worker_case_shard import select_cases
-from worker_harness import Worker
+from worker_harness import Worker, harness_arguments
 
 
 def qualify(output, binary, kind):
@@ -20,7 +19,7 @@ def qualify(output, binary, kind):
     proxy = None
     blocker = None
     try:
-        config = configured(fixture)
+        config = fixture.config()
         text = config.read_text().replace('retry_attempts=8', 'retry_attempts=1')
         text = text.replace('[worker.query]', '[worker.health]\nheartbeat_secs=1\nstale_secs=2\noperation_timeout_secs=2\n[worker.query]')
         if kind == 'transaction_limit':
@@ -41,7 +40,7 @@ def qualify(output, binary, kind):
                 '--port', '0', '--scale', '0'], log_path)
             fixture.environment['PGDERIVE__OBJECT_STORE__ENDPOINT'] = f"http://127.0.0.1:{address['port']}"
         config.write_text(text)
-        labels = [column['name'] for column in command(fixture, binary, 'validate', config)['columns']]
+        labels = [column['name'] for column in admin(fixture, binary, 'validate', config)['columns']]
         logs = output/'failing'
         logs.mkdir()
         worker = Worker(binary+['query', 'create'], config, logs, fixture.environment)
@@ -58,7 +57,7 @@ def qualify(output, binary, kind):
             fixture.sql(f'UPDATE {fixture.name}.bid SET price=111 WHERE id=1')
             worker.event('published', minimum_time=ready['time']+1)
             worker.event('maintenance')
-        before = command(fixture, binary, 'status', config)['progress']
+        before = admin(fixture, binary, 'status', config)['progress']
         if kind == 'storage_outage':
             proxy.send_signal(signal.SIGSTOP)
         if kind == 'scratch_directory':
@@ -91,7 +90,7 @@ def qualify(output, binary, kind):
             # Uploads run in the background; ready is valid until the bounded
             # checkpoint deadline. Witness pending durable work, not a phase
             # reserved for forced foreground drains.
-            pending = command(fixture, binary, 'status', config)['progress']
+            pending = admin(fixture, binary, 'status', config)['progress']
             assert pending['logical_time'] == before['logical_time']+1, pending
             for field in ('checkpoint_lsn', 'checkpoint_time', 'epoch'):
                 assert pending[field] == before[field], pending
@@ -109,7 +108,7 @@ def qualify(output, binary, kind):
         worker.abort()
         failed = health(fixture, binary, config)
         assert not failed['ready'], failed
-        after = command(fixture, binary, 'status', config)['progress']
+        after = admin(fixture, binary, 'status', config)['progress']
         if kind == 'storage_outage':
             assert after['logical_time'] == before['logical_time']+1
             assert after['checkpoint_lsn'] == before['checkpoint_lsn']
@@ -151,7 +150,7 @@ def qualify(output, binary, kind):
             recovered.event('published', minimum_time=before['logical_time']+1)
         verify(fixture, labels)
         recovered.finish(graceful=True)
-        command(fixture, binary, 'drop', config)
+        admin(fixture, binary, 'drop', config)
         (output/'qualification.json').write_text(json.dumps({'case':kind, 'before':before,
             'after_failure':after, 'health':failed, 'busy':busy, 'no_ack':True, 'native_and_memory_recovery':True}, indent=2)+'\n')
         fixture.sql(f'DROP PUBLICATION {fixture.name}; DROP SCHEMA {fixture.name} CASCADE')
@@ -170,10 +169,7 @@ def qualify(output, binary, kind):
 
 
 if __name__ == '__main__':
-    root = pathlib.Path(sys.argv[1])
-    binary = sys.argv[2:]
-    if binary and binary[0] == '--':
-        binary = binary[1:]
+    root, binary = harness_arguments()
     cases = ('transaction_limit', 'diagnostic_connection', 'diagnostic_lock',
              'engine_scratch', 'scratch_directory', 'storage_outage')
     for case in select_cases(cases):

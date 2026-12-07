@@ -1,48 +1,20 @@
 #!/usr/bin/env python3
 """Owned fresh-generation rebuild tests; preserve failed fixture and process evidence."""
-import collections
 import json
-import pathlib
-import sys
 import urllib.error
 
-from query_lifecycle_harness import configured, grouped, rejected, verify_packed_root
-from native_mv_oracle import expected as native_expected
-from worker_harness import Worker
+from query_lifecycle_harness import grouped, rejected, verify_packed_root
+from query_result_oracle import assert_grouped_result
+from worker_harness import Worker, harness_arguments
 from harness_control import admin
 from gc_fixture import logical_get
-
-
-def command(fixture, binary, action, config):
-    return admin(fixture, binary, action, config)
 
 
 def verify(fixture, labels):
     if getattr(fixture, 'native_oracle_ready', False) and fixture.native_oracle_sql != fixture.query:
         fixture.sql(f'DROP MATERIALIZED VIEW {fixture.name}.pgderive_native_oracle')
         fixture.native_oracle_ready = False
-    native_expected(fixture, labels)
-    oracle = fixture.name+'.pgderive_native_oracle'
-    result = fixture.name+'.groups'
-    assert fixture.sql(f'''SELECT count(*) FROM
-        ((SELECT * FROM {oracle} EXCEPT ALL SELECT * FROM {result}) UNION ALL
-         (SELECT * FROM {result} EXCEPT ALL SELECT * FROM {oracle})) d''').strip() == '0'
-    auctions = json.loads(fixture.sql(f'SELECT json_agg(a) FROM {fixture.name}.auction a'))
-    bids = json.loads(fixture.sql(f'SELECT json_agg(b) FROM {fixture.name}.bid b'))
-    groups = {}
-    for auction in auctions:
-        for bid in bids:
-            if (auction['category'] is None or auction['id'] != bid['auction']
-                    or (fixture.null_only and bid['price'] is not None)):
-                continue
-            counts = groups.setdefault(auction['group_id'], [0, None])
-            counts[0] += 1
-            if bid['price'] is not None:
-                counts[1] = (counts[1] or 0) + bid['price']
-    memory = collections.Counter((group, *counts) for group, counts in groups.items())
-    rows = json.loads(fixture.sql(f'SELECT coalesce(json_agg(r),\'[]\'::json) FROM {result} r'))
-    actual = collections.Counter(tuple(row[label] for label in labels) for row in rows)
-    assert actual == memory, 'rebuilt public bag differs from independent raw-source oracle'
+    assert_grouped_result(fixture, fixture.name+'.groups', labels, null_only=fixture.null_only)
 
 
 def pin_roots(fixture):
@@ -68,7 +40,7 @@ def verify_collected(fixture, roots):
 
 def reject_missing_sink_output(fixture, binary, config, labels):
     table = f'{fixture.name}.pgderive_worker_registration'
-    active = command(fixture,binary,'status',config)['lifecycle']['active']['query']
+    active = admin(fixture,binary,'status',config)['lifecycle']['active']['query']
     predicate = f"query_id='{active}'"
     sink = fixture.sql(f'SELECT sink FROM {table} WHERE {predicate}').strip()
     snapshot = ';'.join(f"SELECT to_jsonb(t) FROM {fixture.name}.{name} t ORDER BY to_jsonb(t)::text"
@@ -85,8 +57,8 @@ def reject_missing_sink_output(fixture, binary, config, labels):
 def qualify(output, binary):
     fixture = grouped(output)
     try:
-        config = configured(fixture)
-        labels = [column['name'] for column in command(fixture,binary,'validate',config)['columns']]
+        config = fixture.config()
+        labels = [column['name'] for column in admin(fixture,binary,'validate',config)['columns']]
         worker_dir = output/'initial'
         worker_dir.mkdir()
         worker = Worker(binary+['query','create'],config,worker_dir,fixture.environment)
@@ -100,7 +72,7 @@ def qualify(output, binary):
             UPDATE {fixture.name}.auction SET category='changed' WHERE id=1;
             DELETE FROM {fixture.name}.bid WHERE id=2; COMMIT''')
         roots = pin_roots(fixture)
-        rebuilt = command(fixture,binary,'rebuild',config)
+        rebuilt = admin(fixture,binary,'rebuild',config)
         assert rebuilt['state'] == 'activated'
         assert rebuilt['lifecycle']['phase'] == 'Active'
         assert rebuilt['lifecycle']['retired'] == []
@@ -124,17 +96,17 @@ def qualify(output, binary):
         fixture.null_only = True
         fixture.where += 'AND b.price IS NULL '
         fixture.query = fixture.query.replace('GROUP BY', 'AND b.price IS NULL GROUP BY')
-        config = configured(fixture)
+        config = fixture.config()
         rejected(binary,fixture,'restart',config)
-        command(fixture,binary,'rebuild',config)
+        admin(fixture,binary,'rebuild',config)
         verify(fixture,labels)
         # A changed public layout publishes a fresh typed table. Dependencies
         # retain the old OID and can block its retirement, never force CASCADE.
-        old_generation = command(fixture,binary,'status',config)['lifecycle']['active']
+        old_generation = admin(fixture,binary,'status',config)['lifecycle']['active']
         fixture.query = fixture.query.replace('"row count"', '"new count"')
-        config = configured(fixture)
+        config = fixture.config()
         rejected(binary,fixture,'rebuild',config)
-        pending = command(fixture,binary,'status',config)
+        pending = admin(fixture,binary,'status',config)
         assert pending['lifecycle']['phase'] == 'Active'
         assert pending['lifecycle']['active']['query'] != old_generation['query']
         assert pending['lifecycle']['retired'][0]['query'] == old_generation['query']
@@ -148,16 +120,16 @@ def qualify(output, binary):
         rejected(binary,fixture,'rebuild',config)
         config.write_text(original)
         fixture.sql(f'DROP VIEW {fixture.name}.consumer')
-        command(fixture,binary,'rebuild',config)
-        complete = command(fixture,binary,'status',config)
+        admin(fixture,binary,'rebuild',config)
+        complete = admin(fixture,binary,'status',config)
         assert complete['lifecycle']['active'] == pending['lifecycle']['active']
         assert complete['lifecycle']['retired'] == []
         verify(fixture,labels)
-        command(fixture,binary,'drop',config)
-        assert command(fixture,binary,'status',config)['state'] == 'dropped'
+        admin(fixture,binary,'drop',config)
+        assert admin(fixture,binary,'status',config)['state'] == 'dropped'
         verify_pins(fixture,roots)
         fixture.sql(f"UPDATE {fixture.name}.pgderive_protections SET active=false WHERE token='rebuild-reader'")
-        command(fixture,binary,'drop',config)
+        admin(fixture,binary,'drop',config)
         verify_collected(fixture,roots)
         # Explicit create after removal reserves an entirely new physical generation.
         recreated_dir = output/'recreated'
@@ -168,7 +140,7 @@ def qualify(output, binary):
         assert recreated['slot'] != ready['slot']
         verify(fixture,labels)
         worker.finish(graceful=True)
-        command(fixture,binary,'drop',config)
+        admin(fixture,binary,'drop',config)
         (output/'qualification.json').write_text(json.dumps({'rebuild':True,'missing_sink_output_rejected':True,'native_mv':True,
             'memory_oracle':True,'cold_restart':True,'dependent_view_oid_preserved':True,'typed_schema_replacement':True,'blocked_retirement_retry':True,'reader_pin_release_gc':True})+'\n')
         fixture.sql(f'DROP PUBLICATION {fixture.name}; DROP SCHEMA {fixture.name} CASCADE')
@@ -178,9 +150,6 @@ def qualify(output, binary):
 
 
 if __name__ == '__main__':
-    output = pathlib.Path(sys.argv[1])
-    output.mkdir(parents=True,exist_ok=True)
-    binary = sys.argv[2:]
-    if binary and binary[0] == '--':
-        binary = binary[1:]
+    output, binary = harness_arguments()
+    output.mkdir(parents=True, exist_ok=True)
     qualify(output,binary)

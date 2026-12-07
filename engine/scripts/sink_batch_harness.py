@@ -1,6 +1,7 @@
-from harness_control import commit_proxy
 #!/usr/bin/env python3
 """Batched physical occurrences, observer counts and atomic failure/recovery."""
+from harness_control import commit_proxy
+
 import collections
 import contextlib
 import json

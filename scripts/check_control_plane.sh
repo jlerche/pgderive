@@ -51,7 +51,7 @@ python3 - "$evidence" <<'PYTHON'
 import pathlib
 import sys
 sys.path.insert(0,"engine/scripts")
-from query_postgres_tls_harness import certificates
+from harness_tls import certificates
 root=pathlib.Path(sys.argv[1])
 for directory,host in [("tls","tls-source-db"),("untrusted","tls-untrusted-db")]:
     target=root/directory

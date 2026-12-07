@@ -4,6 +4,7 @@ import collections
 import json
 
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from sql_compiler_harness import SqlFixture
 from worker_harness import History, run_modes
 
@@ -42,9 +43,7 @@ class BooleanFixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self, self.labels))
         assert binary_difference(self) == '0'
-        attrs = ("SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation) ORDER BY attnum)"
-                 " FROM pg_attribute WHERE attrelid='%s'::regclass AND attnum>0 AND NOT attisdropped")
-        assert self.sql(attrs % (self.name+'.groups')) == self.sql(attrs % (self.name+'.pgderive_native_oracle'))
+        assert_column_layout(self)
         rows = json.loads(self.sql(f"SELECT COALESCE(json_agg(a ORDER BY id),'[]') FROM {self.name}.auction a"))
         if self.mode == 'global':
             self.verify_memory({boolean_values(rows): 1})

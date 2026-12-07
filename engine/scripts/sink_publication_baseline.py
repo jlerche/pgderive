@@ -8,6 +8,7 @@ import pathlib
 import platform
 import shutil
 import subprocess
+from baseline_environment import release_environment
 import sys
 import tarfile
 import tempfile
@@ -30,10 +31,7 @@ def main():
     parser.add_argument('--before-ref',default='6d52093')
     args=parser.parse_args()
     root=pathlib.Path.cwd(); output=args.output.resolve(); output.mkdir(parents=True,exist_ok=False)
-    environment=os.environ.copy()
-    for key in list(environment):
-        if key in ('RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','LLVM_PROFILE_FILE','CARGO_BUILD_RUSTFLAGS') or key.startswith('CARGO_PROFILE_RELEASE_'):
-            del environment[key]
+    environment = release_environment()
     build_root=root/'target/sink-publication-baseline'
     before=subprocess.check_output(['git','rev-parse',args.before_ref],text=True).strip()
     manifest={'before_ref':before,'head':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
@@ -53,7 +51,7 @@ def main():
             destination=output/label; destination.mkdir()
             environment['CARGO_TARGET_DIR']=str(build_root/label)
             manifest[label]=build(source,destination,environment)
-    sources=[root/'Cargo.toml',root/'Cargo.lock',root/'worker/Cargo.toml',root/'worker/src/main.rs',*sorted((root/'src').rglob('*.rs')),*sorted((root/'scripts').glob('*sink*.py'))]
+    sources=[root/'Cargo.toml',root/'Cargo.lock',root/'worker/Cargo.toml',root/'worker/src/main.rs',root/'scripts/baseline_environment.py',*sorted((root/'src').rglob('*.rs')),*sorted((root/'scripts').glob('*sink*.py'))]
     manifest['source_sha256']={str(path.relative_to(root)):hashlib.sha256(path.read_bytes()).hexdigest() for path in sources}
     (output/'build.json').write_text(json.dumps(manifest,indent=2)+'\n')
     live=output/'live'; live.mkdir()

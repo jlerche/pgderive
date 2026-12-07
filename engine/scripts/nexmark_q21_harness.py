@@ -5,6 +5,7 @@ import json
 import pathlib
 
 from native_mv_oracle import binary_difference, expected
+from query_result_oracle import assert_column_layout
 from sql_compiler_harness import SqlFixture
 from worker_case_shard import select_cases
 from worker_harness import History, run_modes
@@ -60,11 +61,7 @@ class Q21Fixture(SqlFixture):
     def verify(self):
         self.verify_sql(expected(self, LABELS))
         assert binary_difference(self) == '0'
-        attributes = """SELECT json_agg(json_build_array(attname,atttypid,atttypmod,attcollation)
-            ORDER BY attnum) FROM pg_attribute WHERE attrelid='%s'::regclass
-            AND attnum>0 AND NOT attisdropped"""
-        assert self.sql(attributes % (self.name + '.groups')) == self.sql(
-            attributes % (self.name + '.pgderive_native_oracle'))
+        assert_column_layout(self)
         rows = json.loads(self.sql(f"""SELECT json_agg(json_build_array(auction,bidder,price,channel,url))
             FROM {self.source}"""))
         oracle = Counter()

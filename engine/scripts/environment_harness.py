@@ -8,6 +8,7 @@ from pathlib import Path
 from query_binding_harness import BindingFixture
 from worker_harness import harness_arguments
 from harness_control import admin
+from harness_database import database
 
 
 class EnvironmentFixture(BindingFixture):
@@ -103,19 +104,9 @@ def qualify(output, worker_command, database):
 
 def main():
     output, worker_command = harness_arguments()
-    database = f'pgderive_environment_{os.getpid()}'
-    port = os.environ.get('PGDERIVE_TEST_POSTGRES_PORT', '55434')
-    pg = ['psql','-h','127.0.0.1','-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-Atc']
-    environment = {**os.environ, 'PGPASSWORD':os.environ.get('PGPASSWORD','postgres')}
-    subprocess.run(pg+[f'CREATE DATABASE {database} TEMPLATE template0'], env=environment, check=True)
-    (output/'database.json').write_text(json.dumps({'owned_database':database,'port':port})+'\n')
-    try:
-        qualify(output, worker_command, database)
-    except BaseException:
-        print('Preserving environment failure database:', database, flush=True)
-        raise
-    else:
-        subprocess.run(pg+[f'DROP DATABASE {database}'], env=environment, check=True)
+    name = f'pgderive_environment_{os.getpid()}'
+    with database(name, output, 'TEMPLATE template0'):
+        qualify(output, worker_command, name)
 
 
 if __name__ == '__main__':
