@@ -219,7 +219,7 @@ async fn maintenance_requests_leave_headroom_and_account_actual_consumption() ->
         let body = store.get(&key).await?;
         // A streamed maintenance request owns one of two slots. Foreground must
         // still enter, and dropping an unread stream must not count body bytes.
-        assert_eq!(store.service_stats().context("missing request stats")?.admission.active, 1);
+        assert_eq!(store.service_stats()?.context("missing request stats")?.admission.active, 1);
         let foreground = store.clone();
         let key = key.clone();
         let bytes =
@@ -237,7 +237,7 @@ async fn maintenance_requests_leave_headroom_and_account_actual_consumption() ->
     assert_eq!(report.read_bytes, 0);
     let bytes = store.get(&key).await?.bytes().await?;
     assert_eq!(bytes.len(), 1024);
-    let stats = store.service_stats().context("missing request stats")?;
+    let stats = store.service_stats()?.context("missing request stats")?;
     assert_eq!(stats.foreground.read_bytes, 2048);
     assert_eq!(stats.maintenance.written_bytes, 1024);
     assert_eq!(stats.admission.active, 0);
@@ -319,7 +319,7 @@ async fn continuous_requests_leave_foreground_headroom_and_clear_maintenance_que
     result?;
     assert_eq!(report.requests, 128);
     assert_eq!(report.written_bytes, 128 * 16);
-    let stats = store.service_stats().context("missing request stats")?;
+    let stats = store.service_stats()?.context("missing request stats")?;
     assert_eq!(stats.admission.active, 0);
     assert_eq!(stats.admission.background_active, 0);
     assert!(stats.admission.background_waits > 0);

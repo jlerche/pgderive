@@ -17,15 +17,7 @@ pub fn truncate(field: &str, text: &str, oid: u32) -> Result<String> {
     let days = value.div_euclid(DAY);
     let clock = value.rem_euclid(DAY);
     let (mut year, mut month, mut day) = calendar::fields(days);
-    let unit = match field {
-        "microseconds" => 1,
-        "milliseconds" => 1000,
-        "second" => 1_000_000,
-        "minute" => 60_000_000,
-        "hour" => 3_600_000_000,
-        _ => 0,
-    };
-    if unit > 0 {
+    if let Some(unit) = clock_unit(field) {
         return Timestamp::from_micros(days * DAY + clock / unit * unit)?.text(result_oid);
     }
     if field == "week" {
@@ -65,6 +57,16 @@ pub fn truncate(field: &str, text: &str, oid: u32) -> Result<String> {
     )?
     .text(result_oid)
 }
+fn clock_unit(field: &str) -> Option<i64> {
+    Some(match field {
+        "microseconds" => 1,
+        "milliseconds" => 1_000,
+        "second" => 1_000_000,
+        "minute" => 60_000_000,
+        "hour" => 3_600_000_000,
+        _ => return None,
+    })
+}
 const fn first_year(year: i64, width: i64) -> i64 {
     if year > 0 { (year - 1) / width * width + 1 } else { -((-year) / width) * width - (width - 1) }
 }
@@ -72,15 +74,7 @@ fn interval(field: &str, value: Interval) -> Result<Interval> {
     let Interval::Finite { mut months, mut days, mut micros } = value else {
         return Ok(value);
     };
-    let unit = match field {
-        "microseconds" => 1,
-        "milliseconds" => 1000,
-        "second" => 1_000_000,
-        "minute" => 60_000_000,
-        "hour" => 3_600_000_000,
-        _ => 0,
-    };
-    if unit > 0 {
+    if let Some(unit) = clock_unit(field) {
         micros = micros / unit * unit;
     } else {
         micros = 0;

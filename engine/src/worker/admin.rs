@@ -246,10 +246,6 @@ pub async fn status(config: &Config) -> Result<Value> {
         "registration":registration,"progress":progress,"lifecycle":lifecycle,"health":health,"worker_attempt":attempt,"publication_history":publication_history}))
 }
 
-pub(super) fn quote(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
 /// Begin or finish coordinated database-wide semantic maintenance.
 ///
 /// # Errors

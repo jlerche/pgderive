@@ -1,9 +1,6 @@
 //! Atomic typed destination cutover. Compatible layouts preserve the public OID.
 use super::Generation;
-use crate::{
-    catalog::Binding,
-    worker::{Settings, admin::quote},
-};
+use crate::{catalog::Binding, postgres::quote_identifier as quote, worker::Settings};
 use anyhow::{Context, Result};
 use tokio_postgres::Transaction;
 

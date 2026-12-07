@@ -1,5 +1,6 @@
 //! Same-key replacements preserve key identity and emit native UPDATEs.
-use super::{Sink, batching, key, layout, rows::quote};
+use super::{Sink, batching, key, layout};
+use crate::postgres::quote_identifier as quote;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

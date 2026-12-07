@@ -58,11 +58,11 @@ impl super::super::PageStore for Store {
     fn tenant_stats(&self) -> Option<serde_json::Value> {
         Some(self.group.stats())
     }
-    fn service_stats(&self) -> Option<super::super::scoped::ServiceStats> {
-        self.group.store.service_stats().map(|mut stats| {
+    fn service_stats(&self) -> anyhow::Result<Option<super::super::scoped::ServiceStats>> {
+        Ok(self.group.store.service_stats()?.map(|mut stats| {
             stats.shared_tenant = Some(self.catalog.tenant.clone());
             stats
-        })
+        }))
     }
     async fn page(
         &self,

@@ -1,8 +1,6 @@
 //! Native storage decoding and exact representation keys for destination DML.
-use super::{
-    Sink,
-    rows::{native, quote},
-};
+use super::{Sink, rows::native};
+use crate::postgres::quote_identifier as quote;
 use anyhow::Result;
 pub(super) struct Layout {
     pub decoded: String,

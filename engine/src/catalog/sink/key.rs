@@ -1,5 +1,6 @@
 //! Physical primary-key contract, independent of full-tuple weighted identity.
-use super::{Sink, SinkOutput, rows::quote};
+use super::{Sink, SinkOutput};
+use crate::postgres::quote_identifier as quote;
 use anyhow::{Context as _, Result, ensure};
 use std::collections::BTreeSet;
 

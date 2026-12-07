@@ -1,5 +1,6 @@
 //! Ordinary result rows; no coefficients or private occurrence columns live in PG.
 use super::Sink;
+use crate::postgres::quote_identifier as quote;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,10 +18,6 @@ pub struct ResultColumn {
     pub modifier: i32,
     /// Namespace and name of the resolved collation, if applicable.
     pub collation: Option<(String, String)>,
-}
-
-pub(super) fn quote(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 pub(super) fn validate(columns: &[ResultColumn]) -> Result<()> {
@@ -71,15 +68,8 @@ impl ResultColumn {
                 format!("{},{}", Precision::INTERVAL_FULL_RANGE, precision.encoded())
             }
             1700 => {
-                ensure!(modifier >= 4, "invalid numeric result modifier");
-                let encoded = modifier - 4;
-                let precision = (encoded >> 16) & 65_535;
-                let scale = ((encoded & 2047) ^ 1024) - 1024;
-                ensure!(
-                    (1..=1000).contains(&precision) && (-1000..=1000).contains(&scale),
-                    "invalid numeric precision/scale"
-                );
-                format!("{precision},{scale}")
+                let modifier = crate::numeric::Typmod::from_encoded(modifier)?;
+                format!("{},{}", modifier.precision, modifier.scale)
             }
             _ => anyhow::bail!("unsupported result type modifier"),
         };

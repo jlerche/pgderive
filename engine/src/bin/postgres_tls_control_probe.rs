@@ -1,6 +1,6 @@
 //! Read-only replication-control TLS qualification probe.
 use anyhow::{Context, Result};
-use pgderive::{Config, source::Identity};
+use pgderive::{Config, Identity};
 
 #[tokio::main]
 async fn main() -> Result<()> {

@@ -181,11 +181,6 @@ impl Protection {
     pub fn stored(&self) -> Result<&crate::catalog::Stored> {
         self.stored.as_ref().context("upload reservation has no pinned checkpoint")
     }
-    /// Exact coarse root membership pinned by a reader/recovery protection.
-    #[must_use]
-    pub fn roots(&self) -> &[ObjectRef] {
-        &self.roots
-    }
     /// Release an upload only after exact candidate publication is confirmed.
     /// Every PUT in this reservation namespace must already have finished, and
     /// the namespace must never be used for another write. This caller precondition

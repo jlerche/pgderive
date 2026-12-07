@@ -116,7 +116,7 @@ async fn shared_upload_budget_exhaustion_survives_restart_without_more_requests(
         assert_eq!(saved["remaining"], 0);
         assert_eq!(saved["puts"], 1);
         assert_eq!(saved["listing_pages"], 0);
-        let service = store.service_stats().context("missing request instrumentation")?;
+        let service = store.service_stats()?.context("missing request instrumentation")?;
         if attempt == 0 {
             assert!(service.foreground.write_requested_bytes > 0);
         } else {

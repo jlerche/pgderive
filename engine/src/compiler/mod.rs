@@ -90,7 +90,7 @@ impl Compiled {
 ///
 /// # Errors
 /// Rejects invalid/unsupported SQL, unresolved/ambiguous names and incompatible types.
-pub fn compile(sql: &str, contract: &Contract) -> Result<Compiled> {
+pub(crate) fn compile(sql: &str, contract: &Contract) -> Result<Compiled> {
     contract.validate()?;
     let mut compiled = bind::bind(parser::parse(sql, contract)?, contract)?;
     plan::rewrite(&mut compiled.relational, contract)?;

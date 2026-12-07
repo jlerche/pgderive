@@ -1,7 +1,7 @@
 //! `PostgreSQL` incremental view maintenance, built one verified slice at a time.
 
 mod acknowledged;
-pub mod catalog;
+pub(crate) mod catalog;
 pub mod compiler;
 mod configuration;
 mod connection;
@@ -14,7 +14,7 @@ mod outcome;
 mod postgres;
 mod replication;
 mod semantics;
-pub mod source;
+pub(crate) mod source;
 mod storage;
 mod temporal;
 mod timing;
@@ -26,3 +26,4 @@ pub use configuration::{Config, Postgres};
 pub use connection::SqlConnection;
 pub use harness::{RecoveryReport, ReplicationScenario, run_harness, run_recovery};
 pub use listener::listen;
+pub use source::Identity;

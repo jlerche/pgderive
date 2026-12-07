@@ -12,18 +12,7 @@ pub(super) fn parse(value: &str, bc: bool) -> Result<i64> {
         "invalid timestamp year/month"
     );
     let year = if bc { 1 - year } else { *year };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let month_length = match month {
-        2 => {
-            if leap {
-                29
-            } else {
-                28
-            }
-        }
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
+    let month_length = month_days(year, *month);
     ensure!((1..=month_length).contains(day), "invalid timestamp day");
     Ok(days(year, *month, *day))
 }

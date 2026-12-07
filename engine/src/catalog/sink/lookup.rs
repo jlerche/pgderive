@@ -1,5 +1,6 @@
 //! Initialize ordinary fixed-width candidate lookup; exact comparisons stay in DML.
-use super::{Catalog, Sink, layout, rows::quote};
+use super::{Catalog, Sink, layout};
+use crate::postgres::quote_identifier as quote;
 use anyhow::{Result, ensure};
 use tokio_postgres::Transaction;
 pub(super) async fn ensure(

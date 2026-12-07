@@ -60,3 +60,7 @@ impl Drop for Session {
         self.task.abort();
     }
 }
+
+pub fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}

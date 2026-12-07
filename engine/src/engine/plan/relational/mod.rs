@@ -298,7 +298,7 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     ///
     /// # Errors
     /// Returns reservation, input, tick, operator or storage errors.
-    pub async fn prepare_protected<I: Into<Sealed<K, V>>>(
+    pub(crate) async fn prepare_protected<I: Into<Sealed<K, V>>>(
         &self,
         input: TimedBatch<Vec<I>>,
         protection: &Protection,

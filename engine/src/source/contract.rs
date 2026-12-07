@@ -1,4 +1,5 @@
 use super::Identity;
+use crate::postgres::quote_identifier as quote;
 use anyhow::{Context, Result, ensure};
 use postgres_replication::protocol::{RelationBody, ReplicaIdentity};
 use serde::{Deserialize, Serialize};
@@ -60,30 +61,8 @@ impl Contract {
     /// Rejects malformed identity, empty/duplicate layouts or unsupported source types.
     pub fn validate(&self) -> Result<()> {
         self.environment.validate()?;
-        ensure!(
-            self.identity.system.parse::<u64>()? > 0
-                && self.identity.timeline > 0
-                && !self.identity.database.is_empty(),
-            "invalid source identity"
-        );
-        ensure!(
-            crate::configuration::identifier(&self.publication)
-                && crate::configuration::identifier(&self.slot),
-            "invalid source identifiers"
-        );
-        ensure!(!self.relations.is_empty(), "empty source contract");
-        let mut previous = 0;
-        for relation in &self.relations {
-            ensure!(
-                relation.oid > previous
-                    && !relation.schema.is_empty()
-                    && !relation.table.is_empty(),
-                "invalid source relation ordering/name"
-            );
-            previous = relation.oid;
-            validate_columns(&relation.columns)?;
-        }
-        Ok(())
+        validate_binding(&self.identity, &self.publication, &self.slot)?;
+        validate_relations(&self.relations)
     }
     /// Slot ownership identity independent of schema or timeline changes.
     ///
@@ -125,22 +104,22 @@ impl Contract {
         publication: &str,
         slot: &str,
     ) -> Result<Self> {
+        validate_binding(&identity, publication, slot)?;
         super::Environment::configure(sql).await?;
-        let relations = inspect_layout(sql, &identity, publication, slot).await?;
+        let relations = super::layout::inspect(sql, &identity, publication).await?;
+        validate_relations(&relations)?;
         let collations = relations
             .iter()
             .flat_map(|relation| relation.columns.iter().map(|column| column.collation))
             .collect::<Vec<_>>();
         let environment = super::Environment::inspect(sql, &collations).await?;
-        let contract = Self {
+        Ok(Self {
             environment,
             identity,
             publication: publication.into(),
             slot: slot.into(),
             relations,
-        };
-        contract.validate()?;
-        Ok(contract)
+        })
     }
     /// Validate each pgoutput relation announcement against the frozen row codec.
     ///
@@ -203,27 +182,39 @@ async fn inspect_locked_layout(
     let ((), current) = tokio::try_join!(
         biased;
         async { sql.batch_execute(lock).await.map_err(anyhow::Error::from) },
-        inspect_layout(sql, &contract.identity, &contract.publication, &contract.slot),
+        super::layout::inspect(sql, &contract.identity, &contract.publication),
     )?;
     Ok(current)
 }
 
-async fn inspect_layout(
-    sql: &(impl GenericClient + Sync),
-    identity: &Identity,
-    publication: &str,
-    slot: &str,
-) -> Result<Vec<Relation>> {
+fn validate_binding(identity: &Identity, publication: &str, slot: &str) -> Result<()> {
+    ensure!(
+        identity.system.parse::<u64>()? > 0
+            && identity.timeline > 0
+            && !identity.database.is_empty(),
+        "invalid source identity"
+    );
     ensure!(
         crate::configuration::identifier(publication) && crate::configuration::identifier(slot),
-        "invalid source publication/slot"
+        "invalid source identifiers"
     );
-    super::layout::inspect(sql, identity, publication).await
+    Ok(())
 }
 
-pub(super) fn quote(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\"\""))
+fn validate_relations(relations: &[Relation]) -> Result<()> {
+    ensure!(!relations.is_empty(), "empty source contract");
+    let mut previous = 0;
+    for relation in relations {
+        ensure!(
+            relation.oid > previous && !relation.schema.is_empty() && !relation.table.is_empty(),
+            "invalid source relation ordering/name"
+        );
+        previous = relation.oid;
+        validate_columns(&relation.columns)?;
+    }
+    Ok(())
 }
+
 const SOURCE_TYPE_OIDS: &[u32] =
     &[16, 17, 20, 21, 23, 25, 701, 1009, 1043, 1082, 2950, 1114, 1184, 1186, 1700, 3802];
 

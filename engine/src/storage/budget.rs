@@ -75,8 +75,11 @@ impl Budget {
         budget.update(None, now)?;
         Ok(budget)
     }
-    pub(super) fn stats(&self) -> Option<Stats> {
-        self.observed.lock().ok().map(|stats| stats.clone())
+    pub(super) fn stats(&self) -> Result<Stats> {
+        self.observed
+            .lock()
+            .map(|stats| stats.clone())
+            .map_err(|_| anyhow::anyhow!("poisoned budget statistics"))
     }
     pub(super) async fn reserve(
         self: &Arc<Self>,

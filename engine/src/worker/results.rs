@@ -1,6 +1,7 @@
 //! Native result metadata resolved at initialization; no `PostgreSQL` presentation view.
-use super::{admin::quote, spec::QueryDefinition};
+use super::spec::QueryDefinition;
 use crate::catalog::ResultColumn;
+use crate::postgres::quote_identifier as quote;
 use anyhow::{Context, Result, ensure};
 use tokio_postgres::{Column, GenericClient};
 

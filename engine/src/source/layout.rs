@@ -31,7 +31,6 @@ pub(super) async fn inspect(
         .into_iter()
         .map(|item| {
             ensure!(item.supported, "unsupported source table/column or replica identity");
-            super::contract::validate_columns(&item.layout.columns)?;
             Ok(item.layout)
         })
         .collect()

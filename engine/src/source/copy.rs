@@ -1,6 +1,7 @@
 use super::{Contract, Relation};
 use crate::{
     engine::execution::{CapacityExceeded, Limits},
+    postgres::quote_identifier as quote,
     transaction::Row,
     weighted::{Batch, Tuple, Update},
 };
@@ -160,7 +161,7 @@ async fn open(
     let expressions = columns
         .iter()
         .map(|column| {
-            let name = super::contract::quote(&column.name);
+            let name = quote(&column.name);
             if column.oid == 16 {
                 format!("CASE WHEN {name} IS NULL THEN NULL WHEN {name} THEN 't' ELSE 'f' END")
             } else {
@@ -189,8 +190,8 @@ async fn open(
     // from repeating every cast and the full size sum once per output column.
     let query = format!(
         "SELECT valid,{values} FROM (SELECT projected.*,({size})<={limit} AS valid FROM (SELECT {fields} FROM {}.{} OFFSET 0) projected OFFSET 0) guarded",
-        super::contract::quote(&relation.schema),
-        super::contract::quote(&relation.table)
+        quote(&relation.schema),
+        quote(&relation.table)
     );
     sql.query_raw(&query, std::iter::empty::<&str>()).await.map_err(Into::into)
 }

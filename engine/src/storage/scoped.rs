@@ -23,8 +23,8 @@ pub trait PageStore: ObjectStore {
         None
     }
     /// Runtime API service counters; raw harness adapters have no admission wrapper.
-    fn service_stats(&self) -> Option<ServiceStats> {
-        None
+    fn service_stats(&self) -> anyhow::Result<Option<ServiceStats>> {
+        Ok(None)
     }
     /// List one page in this store's relative namespace.
     async fn page(
@@ -86,10 +86,10 @@ impl std::fmt::Display for Scoped {
 }
 #[async_trait]
 impl PageStore for Scoped {
-    fn service_stats(&self) -> Option<ServiceStats> {
+    fn service_stats(&self) -> anyhow::Result<Option<ServiceStats>> {
         let mut stats = self.accounting.stats(&self.requests);
-        stats.operation_budget = self.budget.as_ref().and_then(|budget| budget.stats());
-        Some(stats)
+        stats.operation_budget = self.budget.as_ref().map(|budget| budget.stats()).transpose()?;
+        Ok(Some(stats))
     }
     async fn page(
         &self,

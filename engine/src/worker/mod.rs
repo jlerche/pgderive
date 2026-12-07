@@ -26,6 +26,7 @@ mod spec;
 mod sql;
 mod tenant;
 use crate::Config;
+pub use crate::catalog::SinkOutput;
 pub use admin::{environment, is_active, start, status, validate, validate_draft};
 use anyhow::Result;
 pub use lifecycle::{drop_query, rebuild};

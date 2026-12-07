@@ -54,7 +54,7 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     ///
     /// # Errors
     /// Rejects foreign work, invalid codecs, fencing or publication failures.
-    pub async fn publish_prepared(
+    pub(crate) async fn publish_prepared(
         &mut self,
         sql: &mut crate::catalog::Connection,
         writer: &mut Writer,
@@ -101,7 +101,7 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     ///
     /// # Errors
     /// Returns reservation, storage, resource or equivalence errors.
-    pub async fn prepare_compaction_protected(
+    pub(crate) async fn prepare_compaction_protected(
         &self,
         protection: &Protection,
     ) -> Result<Compaction<K, V>> {
@@ -149,7 +149,7 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     ///
     /// # Errors
     /// Returns stale/foreign, fencing or PG errors; uncertain COMMIT requires recovery.
-    pub async fn publish_compaction(
+    pub(crate) async fn publish_compaction(
         &mut self,
         sql: &mut crate::catalog::Connection,
         writer: &mut Writer,
