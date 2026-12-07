@@ -110,7 +110,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let origin = std::env::var("PGDERIVE_ORIGIN")?;
     let database = Arc::new(connections::initialize(&dsn).await?);
-    database.batch_execute(queries::SCHEMA).await?;
+    queries::initialize(&database).await?;
     start_monitors(database.clone(), dsn.clone())?;
     let app = Router::new()
         .route(

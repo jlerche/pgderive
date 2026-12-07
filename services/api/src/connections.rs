@@ -1,4 +1,5 @@
 use crate::connection_diagnostics;
+use anyhow::Context as _;
 use axum::{
     Json,
     extract::{Path, State},
@@ -18,14 +19,14 @@ const SCHEMA: &str = "
         organization_id text NOT NULL,
         name text NOT NULL,
         credential bytea NOT NULL,
-        endpoint jsonb NOT NULL
+        endpoint jsonb NOT NULL,
+        status text NOT NULL DEFAULT 'checking',
+        diagnostics jsonb,
+        checked_at timestamptz,
+        diagnostics_at timestamptz,
+        revision bigint NOT NULL DEFAULT 1 CHECK(revision>0),
+        credentials_updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
     );
-    ALTER TABLE connections ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'checking';
-    ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics jsonb;
-    ALTER TABLE connections ADD COLUMN IF NOT EXISTS checked_at timestamptz;
-    ALTER TABLE connections ADD COLUMN IF NOT EXISTS diagnostics_at timestamptz;
-    ALTER TABLE connections ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1 CHECK(revision>0);
-    ALTER TABLE connections ADD COLUMN IF NOT EXISTS credentials_updated_at timestamptz NOT NULL DEFAULT clock_timestamp();
     CREATE INDEX IF NOT EXISTS connections_organization ON connections(organization_id, id);";
 
 pub async fn initialize(dsn: &str) -> anyhow::Result<Client> {
@@ -36,6 +37,8 @@ pub async fn initialize(dsn: &str) -> anyhow::Result<Client> {
         "Plaintext connection schema detected. Stop the API and workers and seal existing credentials before starting this version; see README."
     );
     client.batch_execute(SCHEMA).await?;
+    client.query("SELECT status,diagnostics,checked_at,diagnostics_at,revision,credentials_updated_at FROM connections LIMIT 0", &[])
+        .await.context("incompatible connections schema; recreate the development control database")?;
     for row in client.query("SELECT credential,organization_id AS credential_org,id AS credential_id FROM connections", &[]).await? {
         crate::credentials::source(&row)?;
     }
@@ -80,10 +83,6 @@ pub fn connection(row: &Row) -> Connection {
     }
 }
 
-pub fn endpoint(dsn: &str) -> Value {
-    crate::execution::settings(dsn).map_or(Value::Null, |pg| pg.endpoint())
-}
-
 pub async fn list(
     State(state): State<AppState>,
     Path(org): Path<String>,
@@ -119,8 +118,9 @@ pub fn check_origin(state: &AppState, headers: &HeaderMap) -> Result<(), StatusC
     }
 }
 
-pub fn valid_dsn(dsn: &str) -> bool {
-    dsn.len() <= 2048 && crate::execution::settings(dsn).is_ok()
+pub fn parse_dsn(dsn: &str) -> anyhow::Result<pgderive::Postgres> {
+    anyhow::ensure!(dsn.len() <= 2048, "PostgreSQL URL exceeds the form limit");
+    crate::execution::settings(dsn)
 }
 
 pub async fn create(
@@ -129,18 +129,19 @@ pub async fn create(
     headers: HeaderMap,
     Json(input): Json<NewConnection>,
 ) -> Result<(StatusCode, Json<Connection>), crate::queries::ApiError> {
-    organization_user(&org, &headers)
-        .map_err(|s| crate::queries::error(s, "Organization access denied."))?;
-    check_origin(&state, &headers)
-        .map_err(|s| crate::queries::error(s, "Request origin denied."))?;
+    crate::connection_edit::authorize(&state, &org, &headers)?;
     let name = input.name.trim();
-    if name.is_empty() || name.chars().count() > 100 || !valid_dsn(&input.dsn) {
-        return Err(crate::queries::error(
+    let invalid = || {
+        crate::queries::error(
             StatusCode::BAD_REQUEST,
             "Enter a connection name and PostgreSQL URL. SSL mode must be verify-full or disable.",
-        ));
+        )
+    };
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(invalid());
     }
-    let probe = connection_diagnostics::probe(&input.dsn).await;
+    let postgres = parse_dsn(&input.dsn).map_err(|_| invalid())?;
+    let probe = connection_diagnostics::probe(&postgres).await;
     if !probe.reachable {
         return Err(crate::queries::error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -169,7 +170,7 @@ pub async fn create(
                 "Could not encrypt credentials.",
             )
         })?;
-    let endpoint = endpoint(&input.dsn);
+    let endpoint = postgres.endpoint();
     let row = state
         .database
         .query_one(
@@ -194,7 +195,7 @@ pub async fn monitor(database: std::sync::Arc<Client>, interval: Duration) {
                     continue;
                 };
                 let revision: i64 = row.get(2);
-                let probe = connection_diagnostics::probe(&dsn).await;
+                let probe = connection_diagnostics::probe_saved(&dsn).await;
                 let status = if probe.reachable {
                     "ready"
                 } else {
@@ -232,17 +233,19 @@ pub async fn detail(
 
 #[cfg(test)]
 mod tests {
-    use super::endpoint;
+    use super::parse_dsn;
     #[test]
-    fn endpoint_never_exposes_passwords_or_extra_url_options() {
-        let safe = endpoint(
+    fn endpoint_never_exposes_passwords_or_extra_url_options() -> anyhow::Result<()> {
+        let safe = parse_dsn(
             "postgresql://reader:private-secret@db:5433/data?application_name=another-secret",
-        );
+        )?
+        .endpoint();
         assert_eq!(safe["host"], "db");
         assert_eq!(safe["port"], 5433);
         assert_eq!(safe["database"], "data");
         assert_eq!(safe["user"], "reader");
         assert!(!safe.to_string().contains("secret"));
-        assert!(endpoint("invalid").is_null());
+        assert!(parse_dsn("invalid").is_err());
+        Ok(())
     }
 }

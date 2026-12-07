@@ -55,7 +55,7 @@ pub async fn rotate(
                 "Stored credentials are unavailable.",
             )
         })?;
-    let probe = crate::connection_diagnostics::probe(&dsn).await;
+    let probe = crate::connection_diagnostics::probe_saved(&dsn).await;
     if !probe.reachable {
         return Err(error(
             StatusCode::UNPROCESSABLE_ENTITY,

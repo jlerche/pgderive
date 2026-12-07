@@ -7,7 +7,7 @@ import { useDetailName, useMounted, useResource } from "./resources.js";
 
 const SqlEditor = lazy(() => import("./sql-editor.jsx"));
 
-export function QueryEdit({ deleting = false }) {
+export function QueryEdit() {
   const { organizationId, base } = useOutletContext();
   const { queryId } = useParams();
   const path = `/api/v1/organizations/${organizationId}/queries/${queryId}`;
@@ -16,7 +16,7 @@ export function QueryEdit({ deleting = false }) {
   return <>
     {error && <p role="alert">{error}</p>}
     {!query && !error && <p role="status">Loading query…</p>}
-    {query && <EditForm key={path + deleting} query={query} path={path} base={base} deleting={deleting} />}
+    {query && <EditForm key={path} query={query} path={path} base={base} />}
   </>;
 }
 

@@ -38,10 +38,14 @@ pub async fn supervise(dsn: &str) -> Result<()> {
     anyhow::ensure!(locked, "Another query supervisor is already running");
     for attempt in 0..30 {
         let ready: bool = database
-            .query_one("SELECT count(*)=8 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='maintained_queries' AND column_name IN ('operational','observed_at','created_by','desired_state','generation','operation','pending_definition','error_diagnostic')", &[])
+            .query_one(
+                "SELECT pg_catalog.to_regclass(pg_catalog.quote_ident(current_schema()) || '.maintained_queries') IS NOT NULL",
+                &[],
+            )
             .await?
             .get(0);
         if ready {
+            crate::queries::validate_schema(&database).await?;
             break;
         }
         anyhow::ensure!(attempt < 29, "API schema did not become ready");
@@ -244,12 +248,11 @@ async fn confirm_pause(
         if status["health"]["observation"]["slot"]["active"] == true {
             return Ok(None);
         }
-        let snapshot = Some(crate::observations::summary(&status));
-        Ok(Some(snapshot))
+        Ok(Some(crate::observations::summary(&status)))
     })
     .await;
     if let Ok(Ok(Some(snapshot))) = observed {
-        database.execute("UPDATE maintained_queries SET state='paused',error=NULL,error_diagnostic=NULL,operational=COALESCE($3,operational),observed_at=CASE WHEN $3::jsonb IS NULL THEN observed_at ELSE clock_timestamp() END WHERE id=$1 AND generation=$2 AND desired_state='paused'",&[&id,&generation,&snapshot]).await?;
+        database.execute("UPDATE maintained_queries SET state='paused',error=NULL,error_diagnostic=NULL,operational=$3,observed_at=clock_timestamp() WHERE id=$1 AND generation=$2 AND desired_state='paused'",&[&id,&generation,&snapshot]).await?;
     }
     Ok(())
 }

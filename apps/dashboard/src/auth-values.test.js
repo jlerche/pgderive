@@ -13,7 +13,6 @@ test("account errors are actionable and never echo unexpected backend details", 
   assert.equal(requestError("/api/v1/organizations/a/queries", 400, null).includes("PostgreSQL URL"), false);
   assert.match(requestError("/api/auth/sign-in/email", 0, null), /connection/);
   assert.match(requestError("/api/auth/reset-password", 429, null), /Too many/);
-  assert.equal(requestError("/api/v1/organizations/a/queries", 404, null, {404:"Query removed"}), "Query removed");
 });
 
 test("local aliases canonicalize before auth and return paths cannot leave the app", () => {

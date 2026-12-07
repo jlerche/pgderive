@@ -1,4 +1,5 @@
-use crate::{AppState, connections::check_origin, organization_user};
+use crate::{AppState, connection_edit, organization_user};
+use anyhow::Context as _;
 use axum::{
     Json,
     extract::{Path, State},
@@ -8,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio_postgres::Row;
 
-pub const SCHEMA: &str = "
+const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS maintained_queries (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         organization_id text NOT NULL,
@@ -16,23 +17,32 @@ pub const SCHEMA: &str = "
         name text NOT NULL,
         sql_text text NOT NULL,
         publication text NOT NULL,
-        state text NOT NULL CHECK(state IN ('provisioning','running','failed')),
+        state text NOT NULL CHECK(state IN ('provisioning','running','failed','pausing','paused','rebuilding','deleting','restarting')),
         error text,
         heartbeat timestamptz,
-        created_at timestamptz NOT NULL DEFAULT now()
+        created_at timestamptz NOT NULL DEFAULT now(),
+        operational jsonb,
+        error_diagnostic jsonb,
+        output_count jsonb,
+        observed_at timestamptz,
+        created_by text,
+        desired_state text NOT NULL DEFAULT 'running' CHECK(desired_state IN ('running','paused')),
+        generation bigint NOT NULL DEFAULT 1 CHECK(generation>0),
+        operation text NOT NULL DEFAULT 'run' CHECK(operation IN ('run','rebuild','delete')),
+        pending_definition jsonb
     );
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operational jsonb;
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS error_diagnostic jsonb;
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS output_count jsonb;
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS observed_at timestamptz;
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS created_by text;
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS desired_state text NOT NULL DEFAULT 'running' CHECK(desired_state IN ('running','paused'));
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 1 CHECK(generation>0);
-    ALTER TABLE maintained_queries DROP CONSTRAINT IF EXISTS maintained_queries_state_check;
-    ALTER TABLE maintained_queries ADD CONSTRAINT maintained_queries_state_check CHECK(state IN ('provisioning','running','failed','pausing','paused','rebuilding','deleting','restarting'));
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS operation text NOT NULL DEFAULT 'run' CHECK(operation IN ('run','rebuild','delete'));
-    ALTER TABLE maintained_queries ADD COLUMN IF NOT EXISTS pending_definition jsonb;
     CREATE INDEX IF NOT EXISTS maintained_queries_organization ON maintained_queries(organization_id, id);";
+
+pub async fn initialize(database: &pgderive::SqlConnection) -> anyhow::Result<()> {
+    database.batch_execute(SCHEMA).await?;
+    validate_schema(database).await
+}
+
+pub async fn validate_schema(database: &pgderive::SqlConnection) -> anyhow::Result<()> {
+    database.query("SELECT operational,error_diagnostic,output_count,observed_at,created_by,desired_state,generation,operation,pending_definition FROM maintained_queries LIMIT 0", &[])
+        .await.context("incompatible maintained query schema; recreate the development control database")?;
+    Ok(())
+}
 
 #[derive(Deserialize)]
 pub struct NewQuery {
@@ -144,9 +154,7 @@ pub async fn create(
     headers: HeaderMap,
     Json(input): Json<NewQuery>,
 ) -> Result<(StatusCode, Json<Query>), ApiError> {
-    let user =
-        organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
-    check_origin(&state, &headers).map_err(|s| error(s, "Request origin denied."))?;
+    let user = connection_edit::authorize(&state, &org, &headers)?;
     let name = input.name.trim();
     if name.is_empty()
         || name.chars().count() > 100
@@ -160,14 +168,7 @@ pub async fn create(
             "Enter a query name, publication, and SQL within the form limits.",
         ));
     }
-    let mut database = crate::execution::connect(&state.database_url)
-        .await
-        .map_err(|_| {
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not open metadata connection.",
-            )
-        })?;
+    let mut database = connection_edit::database(&state).await?;
     let transaction = database.transaction().await.map_err(|_| {
         error(
             StatusCode::INTERNAL_SERVER_ERROR,

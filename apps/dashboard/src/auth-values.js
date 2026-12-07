@@ -23,8 +23,7 @@ const statusErrors = {
   404: "This item was not found or is no longer available.",
   429: "Too many attempts. Wait a moment and try again.",
 };
-export function requestError(path, status, result, messages = {}) {
-  if (messages[status]) return messages[status];
+export function requestError(path, status, result) {
   if (status >= 500) return "Pgderive is temporarily unavailable. Try again shortly.";
   const account = /^\/api\/auth\/(sign-in|sign-up|request-password-reset|reset-password|send-verification-email|get-session)(?:\/|$)/.test(path);
   if (account && accountErrors[result?.code]) return accountErrors[result.code];

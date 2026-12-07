@@ -25,9 +25,15 @@ pub struct Delete {
     revision: i64,
 }
 
-pub fn authorize(state: &AppState, org: &str, headers: &HeaderMap) -> Result<(), ApiError> {
-    organization_user(org, headers).map_err(|s| error(s, "Organization access denied."))?;
-    connections::check_origin(state, headers).map_err(|s| error(s, "Request origin denied."))
+pub fn authorize<'a>(
+    state: &AppState,
+    org: &str,
+    headers: &'a HeaderMap,
+) -> Result<&'a str, ApiError> {
+    let user =
+        organization_user(org, headers).map_err(|s| error(s, "Organization access denied."))?;
+    connections::check_origin(state, headers).map_err(|s| error(s, "Request origin denied."))?;
+    Ok(user)
 }
 pub async fn database(state: &AppState) -> Result<Client, ApiError> {
     execution::connect(&state.database_url).await.map_err(|_| {
@@ -91,24 +97,26 @@ pub async fn update(
 ) -> Result<Json<connections::Connection>, ApiError> {
     authorize(&state, &org, &headers)?;
     let name = input.name.trim();
-    if name.is_empty()
-        || name.chars().count() > 100
-        || input
-            .dsn
-            .as_ref()
-            .is_some_and(|dsn| !connections::valid_dsn(dsn))
-    {
-        return Err(error(
+    let invalid = || {
+        error(
             StatusCode::BAD_REQUEST,
             "Enter a connection name and a valid replacement PostgreSQL URL.",
-        ));
+        )
+    };
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(invalid());
     }
+    let replacement = input
+        .dsn
+        .map(|dsn| connections::parse_dsn(&dsn).map(|pg| (dsn, pg)))
+        .transpose()
+        .map_err(|_| invalid())?;
     let mut db = database(&state).await?;
     let tx = db.transaction().await.map_err(failure)?;
     locked(&tx, &org, id, input.revision).await?;
-    if let Some(dsn) = input.dsn {
+    if let Some((dsn, postgres)) = replacement {
         require_unused(&tx, &org, id).await?;
-        let probe = crate::connection_diagnostics::probe(&dsn).await;
+        let probe = crate::connection_diagnostics::probe(&postgres).await;
         if !probe.reachable {
             return Err(error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -123,7 +131,7 @@ pub async fn update(
                     "Could not encrypt credentials.",
                 )
             })?;
-        let endpoint = connections::endpoint(&dsn);
+        let endpoint = postgres.endpoint();
         tx.execute("UPDATE connections SET name=$3,credential=$4,endpoint=$6,revision=revision+1,status='ready',checked_at=clock_timestamp(),credentials_updated_at=clock_timestamp(),diagnostics=$5,diagnostics_at=CASE WHEN $5::jsonb IS NULL THEN NULL ELSE clock_timestamp() END WHERE organization_id=$1 AND id=$2",&[&org,&id,&name,&credential,&probe.diagnostics,&endpoint]).await.map_err(failure)?;
     } else {
         tx.execute(

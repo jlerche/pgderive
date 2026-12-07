@@ -144,7 +144,6 @@ tr.changed > * { background: var(--success-soft); }
 /* Guarantees: open columns, no boxes */
 .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(28px, 5vw, 64px); }
 .feature { display: grid; gap: 10px; align-content: start; }
-.feature .ico { color: var(--foreground); }
 .feature p { color: var(--muted-foreground); font-size: 15px; line-height: 1.6; }
 
 /* Requirements: plain two-column */

@@ -1,8 +1,7 @@
 //! Validate replacement SQL before recording a durable engine rebuild request.
 use crate::{
     AppState,
-    connections::check_origin,
-    organization_user,
+    connection_edit::authorize,
     queries::{ApiError, error},
 };
 use axum::{
@@ -28,8 +27,7 @@ pub async fn rebuild(
     headers: HeaderMap,
     Json(input): Json<Replacement>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
-    check_origin(&state, &headers).map_err(|s| error(s, "Request origin denied."))?;
+    authorize(&state, &org, &headers)?;
     let name = input.name.trim();
     if name.is_empty()
         || name.chars().count() > 100

@@ -118,7 +118,6 @@ function App() {
           <Route path="queries" element={<Queries />} />
           <Route path="queries/new" element={<NewQuery />} />
           <Route path="queries/:queryId/edit" element={<QueryEdit />} />
-          <Route path="queries/:queryId/delete" element={<QueryEdit deleting />} />
           <Route path="queries/:queryId" element={<QueryDetail />} />
         </Route>
         <Route path="/" element={organizations ? <Navigate to={home} replace /> : <Loading error={error} />} />

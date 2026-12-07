@@ -53,7 +53,7 @@ pub(super) async fn durable(
     let Some(stored) = boundary(tx, catalog, plan).await? else {
         return Ok(None);
     };
-    let row = tx.query_opt(&format!("SELECT binding,sink_table,fence,commit_lsn::text,end_lsn::text,xid,checkpoint_lsn::text,published_time,to_jsonb(p)->>'idle_end' FROM {}.pgderive_progress p WHERE query_id=$1{suffix}", catalog.schema), &[&catalog.query]).await?.context("query has no durable publication contract")?;
+    let row = tx.query_opt(&format!("SELECT binding,sink_table,fence,commit_lsn::text,end_lsn::text,xid,checkpoint_lsn::text,published_time,idle_end::text FROM {}.pgderive_progress WHERE query_id=$1{suffix}", catalog.schema), &[&catalog.query]).await?.context("query has no durable publication contract")?;
     let binding: Binding = serde_json::from_value(row.try_get(0)?)?;
     binding.validate()?;
     binding.verify_ownership(tx, catalog).await?;

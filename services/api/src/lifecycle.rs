@@ -1,8 +1,7 @@
 //! Tenant-scoped desired-state transitions. Workers confirm actual pause completion.
 use crate::{
     AppState,
-    connections::check_origin,
-    organization_user,
+    connection_edit::authorize,
     queries::{ApiError, error},
 };
 use axum::{
@@ -36,8 +35,7 @@ pub async fn change(
     headers: HeaderMap,
     Json(input): Json<Request>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    organization_user(&org, &headers).map_err(|s| error(s, "Organization access denied."))?;
-    check_origin(&state, &headers).map_err(|s| error(s, "Request origin denied."))?;
+    authorize(&state, &org, &headers)?;
     let (desired, observed, allowed, advance) = match input.action {
         Action::Pause => (
             "paused",

@@ -8,11 +8,21 @@ pub struct Probe {
     pub diagnostics: Option<Value>,
 }
 
-pub async fn probe(dsn: &str) -> Probe {
+pub async fn probe_saved(dsn: &str) -> Probe {
+    match crate::execution::settings(dsn) {
+        Ok(postgres) => probe(&postgres).await,
+        Err(_) => Probe {
+            reachable: false,
+            diagnostics: None,
+        },
+    }
+}
+
+pub async fn probe(postgres: &pgderive::Postgres) -> Probe {
     // A later metadata failure or cancellation must not undo a successful SELECT 1.
     let mut reachable = false;
     let diagnostics = tokio::time::timeout(Duration::from_secs(6), async {
-        let client = crate::execution::connect(dsn).await?;
+        let client = postgres.connect().await?;
         let operation = async {
             client.simple_query("SELECT 1").await?;
             reachable = true;
