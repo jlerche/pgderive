@@ -2,9 +2,8 @@
 use super::{Consolidator, Limits, Sealed};
 use crate::engine::{dataflow::TimedBatch, reader::BatchData};
 use anyhow::{Context, Result, ensure};
-/// Complete source edges at one logical boundary.
-pub type SealedInput<K, V> = TimedBatch<Vec<Sealed<K, V>>>;
 
+type SealedEdges<K, V> = Vec<Sealed<K, V>>;
 /// Unpublished bounded input. Dropping it never creates a logical tick or progress.
 pub struct OpenInput<K: BatchData, V: BatchData> {
     sources: Vec<Consolidator<(K, V)>>,
@@ -34,7 +33,7 @@ impl<K: BatchData, V: BatchData> OpenInput<K, V> {
     ///
     /// # Errors
     /// Returns resource, I/O, integrity or finalized coefficient errors.
-    pub fn seal(self, time: u64) -> Result<SealedInput<K, V>> {
+    pub fn seal(self, time: u64) -> Result<TimedBatch<SealedEdges<K, V>>> {
         ensure!(time > 0, "logical input requires positive time");
         Ok(TimedBatch {
             time,

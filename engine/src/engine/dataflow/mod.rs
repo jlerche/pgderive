@@ -3,8 +3,6 @@
 //! Preparation uploads immutable objects; only local commit changes graph visibility.
 //! This is not a `PostgreSQL` durable publication or a recursive DBSP scheduler.
 mod arrangement;
-mod compaction;
-pub use compaction::{CompactionJob, CompactionResult};
 mod expand;
 mod group;
 mod join;

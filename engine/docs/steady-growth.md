@@ -1533,10 +1533,10 @@ serialized `file` field replaces `path`; this is a storage-codec hard cutover,
 with no old-state adapter. Existing nonempty persisted state must be rebuilt
 before deploying this version. Index-pack offsets remain local to the owning
 root, so index-subtree sharing is not implemented here. GC follows retained
-packs across upload namespaces. Detached result adoption additionally verifies
-that each dependency belongs to its fresh upload namespace or the exact pinned
-input dependencies, preventing publication of an already collectible foreign
-pack. Publication ordering remains PUT, atomic PG publication, then source ACK.
+packs across upload namespaces. In-process compaction shares packs from its
+input roots and holds an upload reservation through the publication of new
+membership. Publication remains ordered as PUT, atomic PostgreSQL publication,
+then source ACK.
 
 The focused 8,192-row comparison retains 255 of 256 data blocks. Read bytes drop
 from 38,213 to 147 and uploaded bytes from 54,492 to 16,381, with 3 PUTs in both

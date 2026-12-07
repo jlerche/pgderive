@@ -7,7 +7,7 @@ insufficient. Logical source LSNs cannot be transplanted to another cluster or
 timeline, and engine logical time is not a replacement for them.
 
 For a preservation backup, stop all query workers gracefully and verify no live
-owners remain. Suspend external compaction/GC and prevent new workers starting.
+owners remain. Suspend garbage collection and prevent new workers starting.
 Take a consistent PostgreSQL backup of sources, engine metadata and results plus
 required WAL using your PostgreSQL backup tooling. Record the engine executable
 revision, configuration without secrets, native source layouts, source cluster

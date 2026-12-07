@@ -105,6 +105,7 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
             time: 0,
         }
     }
+    #[cfg(test)]
     pub(crate) async fn replace_runs(&self, runs: Vec<Run<K, V>>) -> Result<Self> {
         let generation = self.generation.checked_add(1).context("trace generation overflow")?;
         let mut next = Self::from_runs(runs, generation, self.time)?;
@@ -112,6 +113,7 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
         next.logical_cache.clone_from(&self.logical_cache);
         Ok(next)
     }
+    #[cfg(test)]
     async fn equivalent(&self, other: &Self) -> Result<bool> {
         let mut left = self.cursor().await?;
         let mut right = other.cursor().await?;
@@ -148,6 +150,7 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
             time,
         })
     }
+    #[cfg(test)]
     pub(crate) fn into_runs(self) -> Vec<Run<K, V>> {
         self.runs
     }

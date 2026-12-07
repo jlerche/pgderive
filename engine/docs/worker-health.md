@@ -122,8 +122,8 @@ drill and retains the actual timings under query-health-slot/qualification.json.
 phases through one pool owned by the query execution. CDC/replay input conversion,
 foreground operator evaluation, arrangement staging, snapshot chunk/final
 processing, output materialization and sink-delta encoding use this pool.
-Recovery/adoption, detached compaction, captured checkpoint arrangement uploads
-and the background collector share it too. The snapshot execution clone retains
+Recovery, compaction, captured checkpoint arrangement uploads and the
+background collector share it too. The snapshot execution clone retains
 the original pool even when its per-operator limits are reduced.
 
 Checkpoint writers and GC additionally share a maintenance quota of

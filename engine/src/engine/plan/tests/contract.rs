@@ -189,7 +189,7 @@ impl Writers {
 async fn three_sources_chained_joins_projection_count_sum_match_recomputation() -> Result<()> {
     let writers = Arc::new(Writers::new()?);
     let initial = writers.empty();
-    let mut engine = Engine::registered(Plan::new(definition())?, initial, move |prior, input| {
+    let mut engine = Engine::restore(Plan::new(definition())?, initial, 0, move |prior, input| {
         let writers = writers.clone();
         async move { writers.step(prior, input).await }
     })?;
@@ -260,9 +260,10 @@ async fn incomplete_or_mismatched_node_state_never_publishes() -> Result<()> {
             .map(|a| Binding { id: a.id.clone(), schema: a.schema.clone(), time: 0 })
             .collect(),
     );
-    let mut engine = Engine::registered(
+    let mut engine = Engine::restore(
         plan,
         initial,
+        0,
         |prior: Arc<Report>, input: TimedBatch<u8>| async move {
             let mut next = (*prior).clone();
             for binding in &mut next.0 {

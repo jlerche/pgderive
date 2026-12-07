@@ -6,17 +6,6 @@ use std::{future::Future, sync::Arc};
 /// Registered execution uses the same ownership runtime with a sealed plan policy.
 pub type Engine<S, I, O> = Graph<S, I, O, Plan>;
 impl<S: State, I: 'static, O: 'static> Graph<S, I, O, Plan> {
-    /// Bind a registered initial state and evaluator.
-    ///
-    /// # Errors
-    /// Rejects invalid initial state membership, schemas or clocks.
-    pub fn registered<F: Future<Output = Result<(S, O)>> + Send + 'static>(
-        plan: Plan,
-        initial: S,
-        evaluate: impl Fn(Arc<S>, TimedBatch<I>) -> F + Send + Sync + 'static,
-    ) -> Result<Self> {
-        Self::restore(plan, initial, 0, evaluate)
-    }
     /// Bind a cold-validated state at its authoritative logical tick.
     ///
     /// # Errors

@@ -28,7 +28,7 @@ to become idle. Existing block/index codec limits bound indivisible operations.
 These are cooperative work and admission guarantees, not reserved CPU percentages,
 hard elapsed-time limits or a foreground freshness SLO.
 
-Scopes cover frozen checkpoint upload, detached compaction and the existing
+Scopes cover frozen checkpoint upload, in-process compaction and the existing
 collector. They are installed inside spawned maintenance work; task-local state
 is not assumed to propagate through `tokio::spawn`. They exclude result publication
 and ACK transactions. GC retains its existing transaction coordination inside its

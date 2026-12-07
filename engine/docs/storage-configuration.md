@@ -103,21 +103,7 @@ object storage. Recovery always bypasses both cache tiers and verifies durable
 objects before attaching shared caches. Cache contents are disposable and confer
 no authority to publish or acknowledge WAL. Omit this section to disable Foyer.
 
-Compaction already streams consolidated weighted rows and advances only physical
-membership generation. `Arrangement::compaction_job` now exports a serializable
-`CompactionJob`; a separate process can deserialize it and call
-`execute::<K, V>(store)` with the same codec and object-store prefix. The result is
-an unpublished `CompactionResult`. `Arrangement::adopt_compaction` rejects stale
-input membership, foreign job/output namespaces, clock changes and any change to
-weighted tuple contents, cold-reading replacement objects before returning a new
-snapshot. The ordinary inline compactor and detached executor share the same
-streaming implementation.
-
-The coordinator must hold a durable checkpoint reader pin and upload reservation
-until the executor has stopped, then retain the upload reservation through fenced
-PG publication. A process failure or uncertain publication must preserve these
-protections for authoritative recovery; timeouts alone do not prove quiescence.
-Only the writer publishes with the existing PG transaction/fence; the executor
-has no PG publication or slot-ACK capability. GC remains a separate operation.
-This is a portable library boundary, not a job queue or automatic worker subprocess
-scheduler; the existing continuous worker continues to compact inline.
+Compaction streams consolidated weighted rows in-process and advances the
+physical membership generation independently of logical time. The worker holds
+an upload reservation through the fenced PostgreSQL publication of the new
+membership. Physical garbage collection runs separately.

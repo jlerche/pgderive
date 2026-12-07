@@ -40,6 +40,7 @@ pub struct PreparedGraph<S, O> {
     output: TimedBatch<O>,
 }
 impl<S, O> PreparedGraph<S, O> {
+    #[cfg(test)]
     /// Logical boundary from which this delta tick was evaluated.
     #[must_use]
     pub fn base_time(&self) -> u64 {

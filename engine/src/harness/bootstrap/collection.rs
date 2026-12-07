@@ -83,7 +83,7 @@ async fn rewrite(
     protection: &crate::catalog::Protection,
     recovery: &Recovery,
 ) -> Result<crate::engine::plan::Checkpoint> {
-    // Selective runtime compaction may reuse every singleton. A detached rewrite
+    // Selective runtime compaction may reuse every singleton. Rewriting one arrangement
     // gives this fixture distinct live, pinned and abandoned physical objects.
     let member = &mut checkpoint.arrangements[0];
     let arrangement = crate::engine::dataflow::Arrangement::<String, crate::transaction::Row>::new(

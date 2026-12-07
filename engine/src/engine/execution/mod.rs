@@ -8,7 +8,7 @@ pub(crate) use output::Ordered;
 mod levels;
 mod merge;
 pub(crate) mod service;
-pub use input::{OpenInput, SealedInput};
+pub use input::OpenInput;
 mod sealed;
 pub use capacity::{CapacityExceeded, EvaluationFailed, PlanFault};
 pub(crate) use sealed::group;

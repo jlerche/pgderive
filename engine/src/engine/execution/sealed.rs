@@ -60,9 +60,10 @@ impl<K: BatchData, V: BatchData> Sealed<K, V> {
     }
     /// Number of canonical nonzero full identities.
     #[must_use]
-    pub const fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.entries
     }
+    #[cfg(test)]
     /// Whether the sealed edge contains no identities.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
