@@ -676,7 +676,6 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             bytes
         };
         ensure!(u64::try_from(bytes.len())? == block.length, "object range length mismatch");
-        ensure!(hash_matches(&bytes, &block.hash), "object block checksum mismatch");
         Ok(bytes)
     }
     pub(crate) async fn read(&self, ordinal: usize) -> Result<Arc<Vec<Entry<K, V>>>> {

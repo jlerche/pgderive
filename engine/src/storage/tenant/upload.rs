@@ -5,7 +5,9 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
+
+type Namespace<'a> = (&'a str, &'a str, String);
 
 pub(super) struct Chunk {
     pub(super) catalog: Catalog,
@@ -124,54 +126,54 @@ async fn install_chunks(
     pack: &Pack,
     chunks: &[Chunk],
 ) -> Result<Vec<Installed>> {
-    lock_namespaces(tx, schema, chunks).await?;
+    let spaces = lock_namespaces(tx, schema, chunks).await?;
     let mut result = Vec::with_capacity(chunks.len());
     let mut offset = 0_i64;
     for chunk in chunks {
         let length = i64::try_from(chunk.bytes.len())?;
-        result.push(install_chunk(tx, schema, pack, chunk, (offset, length)).await?);
+        let key = chunk_namespace(chunk)?;
+        let sealed = spaces.get(&key).context("missing locked upload namespace")?;
+        let installed = if *sealed {
+            Installed::Sealed
+        } else {
+            install_chunk(tx, schema, pack, chunk, (&key.2, offset, length)).await?
+        };
+        result.push(installed);
         offset = offset.checked_add(length).context("pack offset overflow")?;
     }
     ensure!(u64::try_from(offset)? == pack.length, "pack length and logical extents disagree");
     Ok(result)
 }
-async fn lock_namespaces(
+fn chunk_namespace(chunk: &Chunk) -> Result<Namespace<'_>> {
+    Ok((&chunk.catalog.tenant, &chunk.catalog.catalog, namespace(&chunk.name)?))
+}
+async fn lock_namespaces<'a>(
     tx: &tokio_postgres::Transaction<'_>,
     schema: &str,
-    chunks: &[Chunk],
-) -> Result<()> {
-    let spaces = chunks
+    chunks: &'a [Chunk],
+) -> Result<BTreeMap<Namespace<'a>, bool>> {
+    let mut spaces = chunks
         .iter()
-        .map(|chunk| {
-            Ok((
-                chunk.catalog.tenant.clone(),
-                chunk.catalog.catalog.clone(),
-                namespace(&chunk.name)?,
-            ))
-        })
-        .collect::<Result<std::collections::BTreeSet<_>>>()?;
+        .map(|chunk| Ok((chunk_namespace(chunk)?, false)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
     // Concurrent process batches may arrive in opposite catalog order. Acquire
     // namespace locks consistently before installing any chunk mappings.
-    for (tenant, catalog, space) in spaces {
-        tx.execute(&format!("INSERT INTO {schema}.namespaces(tenant,catalog,namespace) VALUES($1,$2::text::uuid,$3) ON CONFLICT DO NOTHING"),&[&tenant,&catalog,&space]).await?;
-        tx.query_one(&format!("SELECT sealed FROM {schema}.namespaces WHERE tenant=$1 AND catalog=$2::text::uuid AND namespace=$3 FOR UPDATE"),&[&tenant,&catalog,&space]).await?;
+    for ((tenant, catalog, space), sealed) in &mut spaces {
+        tx.execute(&format!("INSERT INTO {schema}.namespaces(tenant,catalog,namespace) VALUES($1,$2::text::uuid,$3) ON CONFLICT DO NOTHING"),&[tenant,catalog,space]).await?;
+        *sealed = tx.query_one(&format!("SELECT sealed FROM {schema}.namespaces WHERE tenant=$1 AND catalog=$2::text::uuid AND namespace=$3 FOR UPDATE"),&[tenant,catalog,space]).await?.try_get(0)?;
     }
-    Ok(())
+    Ok(spaces)
 }
 async fn install_chunk(
     tx: &tokio_postgres::Transaction<'_>,
     schema: &str,
     pack: &Pack,
     chunk: &Chunk,
-    extent: (i64, i64),
+    placement: (&str, i64, i64),
 ) -> Result<Installed> {
     let catalog = &chunk.catalog;
-    let space = namespace(&chunk.name)?;
-    let sealed:bool=tx.query_one(&format!("SELECT sealed FROM {schema}.namespaces WHERE tenant=$1 AND catalog=$2::text::uuid AND namespace=$3 FOR UPDATE"),&[&catalog.tenant,&catalog.catalog,&space]).await?.try_get(0)?;
-    if sealed {
-        return Ok(Installed::Sealed);
-    }
-    let count=tx.execute(&format!("INSERT INTO {schema}.chunks(tenant,catalog,name,namespace,pack,offset_bytes,length,checksum) VALUES($1,$2::text::uuid,$3,$4,$5::text::uuid,$6,$7,$8) ON CONFLICT DO NOTHING"),&[&catalog.tenant,&catalog.catalog,&chunk.name,&space,&pack.id,&extent.0,&extent.1,&chunk.checksum]).await?;
+    let (space, offset, length) = placement;
+    let count=tx.execute(&format!("INSERT INTO {schema}.chunks(tenant,catalog,name,namespace,pack,offset_bytes,length,checksum) VALUES($1,$2::text::uuid,$3,$4,$5::text::uuid,$6,$7,$8) ON CONFLICT DO NOTHING"),&[&catalog.tenant,&catalog.catalog,&chunk.name,&space,&pack.id,&offset,&length,&chunk.checksum]).await?;
     Ok(if count == 1 { Installed::Created } else { Installed::Exists })
 }
 pub(super) fn lock(owner: &str) -> String {

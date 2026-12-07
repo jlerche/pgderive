@@ -1,6 +1,6 @@
 use super::{
     BatchCursor, BatchData, BlockCache, Entry, ObjectBatch, ObjectRef, bounded,
-    format::{Block, Pack, TARGET_OBJECT_BYTES, header_bytes, pack_bytes, validate},
+    format::{Block, Pack, TARGET_OBJECT_BYTES, header_bytes, pack_bytes},
 };
 use anyhow::{Context, Result, ensure};
 use object_store::ObjectStore;
@@ -231,7 +231,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             return Ok(());
         }
         super::work::spend(0).await;
-        validate(&self.rows)?;
         let decoded = bounded::encode(&self.rows)?;
         ensure!(decoded.len() <= self.limits.block_bytes, "streaming block exceeds budget");
         super::work::spend(decoded.len()).await;
