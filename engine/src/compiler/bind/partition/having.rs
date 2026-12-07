@@ -1,5 +1,6 @@
 //! Aggregate -> HAVING -> scalar/window projection, using the ordinary scope binder.
 use super::{Body, Stage};
+use crate::compiler::bind::unknown_literal;
 use crate::compiler::{
     ColumnRef, Compiled, Predicate,
     parser::{
@@ -387,7 +388,8 @@ impl<'a, F: Fn(&Name) -> Result<ColumnRef>> Rewrite<'a, F> {
         ensure!((1..=31).contains(&args.len()), "GROUPING requires 1 to 31 arguments");
         let mut positions = Vec::new();
         for arg in args {
-            ensure!(!bare_unknown(arg), "GROUPING arguments must match GROUP BY expressions");
+            // A GROUPING argument has no implicit text context for a bare unknown literal.
+            ensure!(!unknown_literal(arg), "GROUPING arguments must match GROUP BY expressions");
             let key =
                 crate::compiler::typed::computed(arg, self.resolve, &mut Vec::new(), self.scope)?;
             positions.push(
@@ -592,18 +594,6 @@ impl<'a, F: Fn(&Name) -> Result<ColumnRef>> Rewrite<'a, F> {
     }
 }
 
-// Unlike a SELECT target that becomes a grouping key, a GROUPING argument
-// has no context that coerces a bare unknown literal to text.
-fn bare_unknown(value: &Node) -> bool {
-    let mut value = value;
-    while let Some(NodeEnum::CollateClause(clause)) = &value.node {
-        let Some(input) = clause.arg.as_deref() else { return false };
-        value = input;
-    }
-    matches!(&value.node, Some(NodeEnum::AConst(c))
-        if c.isnull || matches!(c.val, Some(pg::a_const::Val::Sval(_))))
-}
-
 // PostgreSQL associates a constant grouping expression with a single target
 // entry. Equal constant expressions in other targets or HAVING stay constant.
 fn constant_slots(
@@ -624,12 +614,12 @@ fn constant_slots(
             if let Key::Target(_, index) = key {
                 return GroupingSlot::ConstantTarget(*index);
             }
-            let unknown = bare_unknown(&key_node(key));
+            let unknown = unknown_literal(&key_node(key));
             body.targets
                 .iter()
                 .position(|target| {
                     let Value::Typed(node) = &target.value else { return false };
-                    bare_unknown(node) == unknown
+                    unknown_literal(node) == unknown
                         && crate::compiler::typed::computed(node, resolve, &mut Vec::new(), scope)
                             .is_ok_and(|candidate| candidate == *column)
                 })

@@ -1,4 +1,5 @@
 //! Retained full-tuple DISTINCT and existence partition transformations.
+use super::left_join::SIDE;
 use super::relational::Key;
 use crate::{
     compiler::ColumnRef,
@@ -10,7 +11,6 @@ use crate::{
     transaction::Row,
 };
 use anyhow::{Context, Result, ensure};
-const SIDE: &str = "\0left_join_side";
 pub(super) fn distinct(columns: &[ColumnRef]) -> Partition<Key, Row> {
     let columns = columns.to_vec();
     Partition::new_zero_preserving(move |_: &Key, rows: &Batch<(), Row>, work| {

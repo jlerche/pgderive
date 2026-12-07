@@ -32,7 +32,7 @@ pub(super) fn parse(select: &pg::SelectStmt, visible: usize) -> Result<Option<Pa
     Ok(Some(Parsed::Membership { parsed, distinct }))
 }
 fn existence_source(select: &pg::SelectStmt, query: &pg::SelectStmt, anti: bool) -> Result<Tree> {
-    existence_value(query)?;
+    let query = prepare_existence(query)?.query;
     let [source] = select.from_clause.as_slice() else {
         anyhow::bail!("membership requires one native source")
     };
@@ -50,10 +50,19 @@ fn existence_source(select: &pg::SelectStmt, query: &pg::SelectStmt, anti: bool)
     })
 }
 
-pub(super) fn existence_value(query: &pg::SelectStmt) -> Result<Node> {
-    let mut shape = query.clone();
-    let _ = clear_exists_clauses(&mut shape)?;
-    super::validate_query(&shape)?;
+pub(super) struct Existence {
+    pub(super) query: pg::SelectStmt,
+    pub(super) skip: usize,
+    pub(super) keys: Vec<Node>,
+    pub(super) empty: bool,
+}
+
+pub(super) fn prepare_existence(query: &pg::SelectStmt) -> Result<Existence> {
+    let total = requires_total_discarded_expressions(query);
+    let empty = query.limit_count.as_deref().is_some_and(zero_limit);
+    let mut query = query.clone();
+    let (skip, keys) = clear_exists_clauses(&mut query, total)?;
+    super::validate_query(&query)?;
     ensure!(
         query.group_clause.iter().all(|key| super::expressions::column(key).is_ok())
             && query.having_clause.is_none()
@@ -63,14 +72,15 @@ pub(super) fn existence_value(query: &pg::SelectStmt) -> Result<Node> {
     for target in &query.target_list {
         let value = super::target(target)?;
         ensure!(
-            discardable(value, requires_total_discarded_expressions(query))?,
+            discardable(value, total)?,
             "EXISTS projection requires a supported row-preserving expression"
         );
     }
-    Ok(presence_value())
+    query.group_clause.clear();
+    Ok(Existence { query, skip, keys, empty })
 }
 
-fn presence_value() -> Node {
+pub(super) fn presence_value() -> Node {
     Node {
         node: Some(NodeEnum::AConst(pg::AConst {
             val: Some(pg::a_const::Val::Ival(pg::Integer { ival: 1 })),
@@ -96,9 +106,8 @@ fn discardable(value: &Node, total: bool) -> Result<bool> {
 
 // Native prepare validates the original clauses. A literal zero limit
 // becomes an empty RHS before the existence mark runs.
-pub(super) fn clear_exists_clauses(query: &mut pg::SelectStmt) -> Result<(usize, Vec<Node>)> {
+fn clear_exists_clauses(query: &mut pg::SelectStmt, total: bool) -> Result<(usize, Vec<Node>)> {
     let mut skip = 0;
-    let total = requires_total_discarded_expressions(query);
     if let Some(offset) = query.limit_offset.as_deref() {
         skip = super::ordering::count(offset)?.unwrap_or(0);
         query.limit_offset = None;
@@ -137,7 +146,6 @@ pub(super) fn clear_exists_clauses(query: &mut pg::SelectStmt) -> Result<(usize,
     }
     let keys = if skip == 0 { Vec::new() } else { offset_keys(query)? };
     query.distinct_clause.clear();
-    query.group_clause.clear();
     query.sort_clause.clear();
     Ok((skip, keys))
 }

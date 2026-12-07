@@ -281,7 +281,7 @@ impl Rewrite<'_> {
             && let Ok(flattened) = nested_exists::flatten(self.select, query)
         {
             ensure!(link.testexpr.is_none() && link.oper_name.is_empty(), "invalid EXISTS sublink");
-            return self.existence(&flattened);
+            return self.existence(flattened);
         }
         if nested {
             validate_nested_rhs(link, query)?;
@@ -310,7 +310,7 @@ impl Rewrite<'_> {
                     link.testexpr.is_none() && link.oper_name.is_empty(),
                     "invalid EXISTS sublink"
                 );
-                self.existence(query)
+                self.existence(membership::prepare_existence(query)?)
             }
             pg::SubLinkType::ExprSublink => {
                 ensure!(
@@ -361,11 +361,9 @@ impl Rewrite<'_> {
         let mark = self.membership(query.clone(), probe, Some(comparison))?;
         Ok(if all { ast::not(mark) } else { mark })
     }
-    fn existence(&mut self, query: &pg::SelectStmt) -> Result<Node> {
-        let probe = membership::existence_value(query)?;
-        let mut query = query.clone();
-        let empty = query.limit_count.as_deref().is_some_and(membership::zero_limit);
-        let (skip, keys) = membership::clear_exists_clauses(&mut query)?;
+    fn existence(&mut self, input: membership::Existence) -> Result<Node> {
+        let membership::Existence { mut query, skip, keys, empty } = input;
+        let probe = membership::presence_value();
         query.target_list = vec![ast::target(probe.clone(), "")];
         let mut labels = Vec::with_capacity(keys.len());
         for (index, key) in keys.into_iter().enumerate() {

@@ -15,7 +15,7 @@ use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
 use std::{collections::BTreeMap, sync::Arc};
 mod scalar;
-use scalar::Scalar;
+pub(super) use scalar::Scalar;
 pub(super) fn operator(spec: &Partition, budget: Arc<NativeBudget>) -> Statistics<Key, Row> {
     let width = width(spec.aggregates.len());
     let codec = super::native::Vector::new("sql-additive-statistics-v2", width, budget.clone());
@@ -29,7 +29,7 @@ pub(super) fn operator(spec: &Partition, budget: Arc<NativeBudget>) -> Statistic
         move |key, values| encode(&encoded, key, values, (&encoded_codec, &budget)),
     )
 }
-fn measure(spec: &Partition, row: &Row) -> Result<Vec<Scalar>> {
+pub(super) fn measure(spec: &Partition, row: &Row) -> Result<Vec<Scalar>> {
     if let Some(values) = super::distinct_statistics::measure(spec, row)? {
         return Ok(values.into_iter().map(Scalar::Integer).collect());
     }
@@ -57,31 +57,20 @@ fn measure(spec: &Partition, row: &Row) -> Result<Vec<Scalar>> {
     }
     Ok(values)
 }
-pub(super) fn measure_integers(spec: &Partition, row: &Row) -> Result<Vec<BigInt>> {
-    measure(spec, row)?
-        .into_iter()
-        .map(|value| match value {
-            Scalar::Integer(value) => Ok(value),
-            Scalar::Numeric(_) => anyhow::bail!("expected integer statistic"),
-        })
-        .collect()
-}
 fn decode(row: &Row, width: usize, codec: &super::native::Vector) -> Result<Decoded<Vec<Scalar>>> {
     codec.decode(row, |row| scalar::decode_fields(row, width))
 }
-pub(super) fn decode_fields(row: &Row, width: usize, missing: &'static str) -> Result<Vec<BigInt>> {
-    (0..width)
-        .map(|index| {
-            row.get(&field(index))
-                .and_then(Option::as_deref)
-                .context(missing)?
-                .parse()
-                .map_err(Into::into)
-        })
-        .collect()
+pub(super) fn validate_count(rows: &BigInt, count: &BigInt) -> Result<()> {
+    ensure!(count >= &BigInt::default() && count <= rows, "invalid statistics non-NULL count");
+    Ok(())
 }
-pub(super) fn encode_fields(values: &[BigInt]) -> impl Iterator<Item = (String, Option<String>)> {
-    values.iter().enumerate().map(|(index, value)| (field(index), Some(value.to_string())))
+
+pub(super) fn validate_integer_sum(count: &BigInt, sum: &BigInt) -> Result<()> {
+    ensure!(
+        count != &BigInt::default() || sum == &BigInt::default(),
+        "statistics sum without contributions"
+    );
+    Ok(())
 }
 
 fn encode(

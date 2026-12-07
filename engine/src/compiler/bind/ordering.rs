@@ -90,7 +90,7 @@ pub(super) fn apply(
     ir.output.columns.truncate(parsed.visible);
     let keys = selection_keys(ir, parsed, &order, &facts)?;
     let sorted = order.iter().map(|value| value.column.clone()).collect();
-    let empty = crate::compiler::properties::occurrence(ir, contract)?.maximum_rows() == Some(0);
+    let empty = facts.maximum_rows() == Some(0);
     if parsed.bounds.limit == Some(0) || empty {
         sort_marker(ir, sorted)?;
         read_nothing(ir)?;

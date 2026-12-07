@@ -126,8 +126,8 @@ pub(super) fn cast(
     }
     let valid = match oid {
         701 => matches!(input.oid, 20 | 21 | 23),
-        16 | 2950 => input.oid == oid,
-        25 => matches!(input.oid, 0 | 16 | 20 | 21 | 23 | 25 | 705 | 1043 | 2950),
+        16 | 2950 => false,
+        25 => matches!(input.oid, 16 | 20 | 21 | 23 | 1043 | 2950),
         1043 => matches!(input.oid, 0 | 25 | 1043 | 705),
         _ => matches!(input.oid, 0 | 20 | 21 | 23 | 1700),
     };
@@ -170,7 +170,7 @@ fn temporal_cast(input: Typed, oid: u32, typmod: Option<Modifier>) -> Result<Typ
     Ok(value)
 }
 
-pub(super) fn numeric_common(types: &[u32]) -> u32 {
+pub(in crate::compiler) fn numeric_common(types: &[u32]) -> u32 {
     [1700, 20, 23, 21].into_iter().find(|oid| types.contains(oid)).unwrap_or(23)
 }
 

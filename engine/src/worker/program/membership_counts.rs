@@ -1,4 +1,5 @@
 //! Exact persisted right-key occurrence counts and zero/positive membership.
+use super::left_join::SIDE;
 use super::relational::Key;
 use crate::{
     engine::dataflow::{Project, Statistics},
@@ -6,7 +7,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
-const SIDE: &str = "\0left_join_side";
 // Sort before the side tag, so presence can be found without scanning left rows.
 const PRESENCE: &str = "\0exists_membership";
 const COUNT: &str = "\0exists_occurrence_count";

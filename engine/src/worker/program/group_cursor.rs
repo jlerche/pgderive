@@ -2,7 +2,7 @@
 mod residual_join;
 mod scalar;
 use super::{
-    left_join::{pair, stripped},
+    left_join::{is_left, pair, stripped},
     relational::Key,
 };
 use crate::{
@@ -17,14 +17,6 @@ use crate::{
 use anyhow::{Context, Result};
 use num_bigint::BigInt;
 use std::sync::Arc;
-const SIDE: &str = "\0left_join_side";
-fn is_left(row: &Row) -> Result<bool> {
-    match row.get(SIDE).and_then(Option::as_deref) {
-        Some("left") => Ok(true),
-        Some("right") => Ok(false),
-        _ => anyhow::bail!("invalid group input side"),
-    }
-}
 pub(super) fn project(columns: &[ColumnRef], row: &Row) -> Result<Row> {
     columns
         .iter()

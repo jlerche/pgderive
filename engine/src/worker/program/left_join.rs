@@ -14,10 +14,18 @@ use crate::{
     engine::dataflow::Project,
     transaction::Row,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 #[cfg(test)]
 use num_bigint::BigInt;
-const SIDE: &str = "\0left_join_side";
+pub(super) const SIDE: &str = "\0left_join_side";
+
+pub(super) fn is_left(row: &Row) -> Result<bool> {
+    match row.get(SIDE).and_then(Option::as_deref) {
+        Some("left") => Ok(true),
+        Some("right") => Ok(false),
+        _ => anyhow::bail!("invalid join input side"),
+    }
+}
 pub(super) fn input(spec: &Input) -> Project<Key, Row, Key, Row> {
     let spec = spec.clone();
     Project::new(move |_: &Key, row: &Row| {
@@ -27,17 +35,17 @@ pub(super) fn input(spec: &Input) -> Project<Key, Row, Key, Row> {
             .iter()
             .map(|column| crate::compiler::native_key(column, row))
             .collect::<Result<Vec<_>>>()?;
-        let key = if components.iter().any(Option::is_none) {
-            vec!["null".into(), if spec.left { "left".into() } else { "right".into() }]
-        } else {
-            let mut key = vec!["match".into()];
-            key.extend(
-                components.into_iter().collect::<Option<Vec<_>>>().context("missing join key")?,
-            );
-            key
-        };
+        let side = if spec.left { "left" } else { "right" };
+        let key = components.into_iter().collect::<Option<Vec<_>>>().map_or_else(
+            || vec!["null".into(), side.into()],
+            |values| {
+                let mut key = vec!["match".into()];
+                key.extend(values);
+                key
+            },
+        );
         let mut tagged = row.clone();
-        tagged.insert(SIDE.into(), Some(if spec.left { "left".into() } else { "right".into() }));
+        tagged.insert(SIDE.into(), Some(side.into()));
         Ok(Some((key.into(), tagged)))
     })
 }
@@ -50,10 +58,10 @@ pub(super) fn operator(spec: &Spec, limits: Limits) -> Partition<Key, Row> {
         for (((), row), weight) in rows.iter() {
             work.charge(1)?;
             ensure!(*weight > 0, "negative left join input membership");
-            match row.get(SIDE).and_then(Option::as_deref) {
-                Some("left") => left.push((row, *weight)),
-                Some("right") => right.push((row, *weight)),
-                _ => anyhow::bail!("invalid left join input tag"),
+            if is_left(row)? {
+                left.push((row, *weight));
+            } else {
+                right.push((row, *weight));
             }
         }
         let mut output = Consolidator::new(limits)?;

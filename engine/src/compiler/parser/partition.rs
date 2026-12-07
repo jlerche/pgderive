@@ -351,12 +351,7 @@ fn aggregate_sort_expression(value: &Node) -> Result<(&Node, bool, bool)> {
         Some(">") => true,
         _ => anyhow::bail!("unsupported aggregate sort operator"),
     };
-    let nulls_first = match pg::SortByNulls::try_from(sort.sortby_nulls)? {
-        pg::SortByNulls::SortbyNullsDefault => descending,
-        pg::SortByNulls::SortbyNullsFirst => true,
-        pg::SortByNulls::SortbyNullsLast => false,
-        pg::SortByNulls::Undefined => anyhow::bail!("unsupported NULL ordering"),
-    };
+    let nulls_first = sort_nulls(sort.sortby_nulls, descending)?;
     Ok((optional(sort.node.as_deref())?, descending, nulls_first))
 }
 fn integer_window_argument<'a>(
@@ -468,13 +463,16 @@ pub(super) fn sort_expression(value: &Node) -> Result<(&Node, bool, bool)> {
         pg::SortByDir::SortbyDesc => true,
         _ => anyhow::bail!("unsupported ordering"),
     };
-    let nulls_first = match pg::SortByNulls::try_from(sort.sortby_nulls)? {
+    let nulls_first = sort_nulls(sort.sortby_nulls, descending)?;
+    Ok((optional(sort.node.as_deref())?, descending, nulls_first))
+}
+fn sort_nulls(value: i32, descending: bool) -> Result<bool> {
+    Ok(match pg::SortByNulls::try_from(value)? {
         pg::SortByNulls::SortbyNullsDefault => descending,
         pg::SortByNulls::SortbyNullsFirst => true,
         pg::SortByNulls::SortbyNullsLast => false,
         pg::SortByNulls::Undefined => anyhow::bail!("unsupported NULL ordering"),
-    };
-    Ok((optional(sort.node.as_deref())?, descending, nulls_first))
+    })
 }
 fn bound(flags: i32, offset: Option<&Node>, start: bool) -> Result<Option<i64>> {
     if flags & if start { 32 } else { 256 } != 0 {

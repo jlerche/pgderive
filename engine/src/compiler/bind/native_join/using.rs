@@ -7,7 +7,7 @@ use crate::compiler::{
     relational::Node,
     typed,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use pg_query::Node as Ast;
 use std::collections::BTreeSet;
 pub(super) struct Pair {
@@ -192,16 +192,8 @@ fn common(left: u32, right: u32) -> Result<u32> {
         !matches!((left, right), (1082, 1114 | 1184) | (1114 | 1184, 1082)),
         "mixed DATE/timestamp USING requires explicit casts or an ON predicate"
     );
-    let oid = match (left, right) {
-        (a, b) if a == b => a,
-        (20 | 21 | 23 | 1700, 20 | 21 | 23 | 1700) => [1700, 20, 23, 21]
-            .into_iter()
-            .find(|oid| *oid == left || *oid == right)
-            .ok_or_else(|| anyhow::anyhow!("missing USING numeric type"))?,
-        (25 | 1043, 25 | 1043) => left,
-        (1114 | 1184, 1114 | 1184) => 1184,
-        _ => anyhow::bail!("USING columns have incompatible native types"),
-    };
+    let oid = super::super::common_native_type(left, right)
+        .context("USING columns have incompatible native types")?;
     ensure!(
         matches!(oid, 16 | 20 | 21 | 23 | 25 | 1043 | 1082 | 1700 | 2950 | 1114 | 1184),
         "unsupported USING native type"

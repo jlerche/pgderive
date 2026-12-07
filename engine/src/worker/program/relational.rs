@@ -118,24 +118,6 @@ fn bind(
         Node::Existence { anti, .. } => Operator::Group(super::group_cursor::existence(*anti)),
         Node::LeftJoinInput { spec, .. } => Operator::Project(super::left_join::input(spec)),
         Node::LeftJoin { spec, .. } => Operator::Group(super::group_cursor::left_join(spec)?),
-        Node::DistinctInput { .. }
-        | Node::DistinctCounts { .. }
-        | Node::DistinctMembership { .. }
-        | Node::Statistics { .. }
-        | Node::Finalize { .. } => return bind_statistics(node, native),
-        Node::TopKInput { .. }
-        | Node::TopK { .. }
-        | Node::OrderedInput { .. }
-        | Node::OrderedFirst { .. }
-        | Node::OrderedGroup { .. }
-        | Node::OrderedFinalize { .. } => return bind_ordered(node),
-    }))
-}
-fn bind_statistics(
-    node: &Node,
-    native: &std::sync::Arc<crate::engine::value::NativeBudget>,
-) -> Result<Option<Operator<Key, Row>>> {
-    Ok(Some(match node {
         Node::DistinctInput { spec, .. } => {
             Operator::Expand(super::distinct_statistics::input(spec))
         }
@@ -151,18 +133,12 @@ fn bind_statistics(
         Node::Finalize { spec, .. } => {
             Operator::Project(super::statistics::finalize(spec, native.clone()))
         }
-        _ => return Ok(None),
-    }))
-}
-fn bind_ordered(node: &Node) -> Result<Option<Operator<Key, Row>>> {
-    Ok(Some(match node {
         Node::TopKInput { spec, .. } => Operator::Project(super::topk::input(spec)),
         Node::TopK { spec, .. } => Operator::Ordered(super::topk::operator(spec)),
         Node::OrderedInput { spec, .. } => Operator::Expand(super::ordered::input(spec)),
         Node::OrderedFirst { spec, .. } => Operator::Ordered(super::ordered::first(spec)),
         Node::OrderedGroup { .. } => Operator::Project(super::ordered::group()),
         Node::OrderedFinalize { spec, .. } => Operator::Partition(super::ordered::finalize(spec)),
-        _ => return Ok(None),
     }))
 }
 fn partition_operator(

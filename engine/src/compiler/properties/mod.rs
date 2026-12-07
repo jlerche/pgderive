@@ -156,7 +156,7 @@ impl Analysis {
             selected.push(field.column.name.clone());
         }
         ensure!(
-            facts.covers(&selected),
+            facts.proves_key(&selected),
             "sink key uniqueness is not proven by relational properties"
         );
         Ok(())

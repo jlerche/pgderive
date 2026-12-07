@@ -1,27 +1,50 @@
-use super::Key;
+use super::{
+    super::statistics::{self, Scalar},
+    Key,
+};
 use crate::{
-    compiler::partition::{Partition, statistics},
+    compiler::partition::{Partition, statistics::field},
     transaction::Row,
 };
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
 pub(super) const fn width(spec: &Partition) -> usize {
-    statistics::width(spec.aggregates.len())
+    crate::compiler::partition::statistics::width(spec.aggregates.len())
 }
-pub(super) use super::super::statistics::measure_integers as measure;
+pub(super) fn measure(spec: &Partition, row: &Row) -> Result<Vec<BigInt>> {
+    statistics::measure(spec, row)?
+        .into_iter()
+        .map(|value| match value {
+            Scalar::Integer(value) => Ok(value),
+            Scalar::Numeric(_) => anyhow::bail!("expected integer statistic"),
+        })
+        .collect()
+}
 pub(super) fn encode(values: &[BigInt]) -> Row {
-    super::super::statistics::encode_fields(values).collect()
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| (field(index), Some(value.to_string())))
+        .collect()
 }
 pub(super) fn decode(row: &Row, size: usize) -> Result<Vec<BigInt>> {
     ensure!(row.len() == size, "prefix statistic width mismatch");
-    super::super::statistics::decode_fields(row, size, "missing prefix statistic")
+    (0..size)
+        .map(|index| {
+            row.get(&field(index))
+                .and_then(Option::as_deref)
+                .context("missing prefix statistic")?
+                .parse()
+                .map_err(Into::into)
+        })
+        .collect()
 }
 pub(super) fn validate(values: &[BigInt]) -> Result<()> {
     let rows = values.first().context("missing prefix rows")?;
-    ensure!(rows >= &0.into(), "negative prefix rows");
+    ensure!(rows >= &BigInt::default(), "negative prefix rows");
     for pair in values[1..].chunks_exact(2) {
-        ensure!(pair[0] >= 0.into() && &pair[0] <= rows, "invalid prefix non-NULL count");
-        ensure!(pair[0] != 0.into() || pair[1] == 0.into(), "prefix sum without contributions");
+        statistics::validate_count(rows, &pair[0])?;
+        statistics::validate_integer_sum(&pair[0], &pair[1])?;
     }
     Ok(())
 }

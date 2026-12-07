@@ -50,16 +50,12 @@ fn measure(
             Some(date.text()),
         ));
     }
-    let temporal = matches!(argument.oid, 1114 | 1184);
-    let value = if temporal {
-        crate::temporal::Timestamp::parse(text, argument.oid)?.sort_value()
+    let (value, text) = if matches!(argument.oid, 1114 | 1184) {
+        let timestamp = crate::temporal::Timestamp::parse(text, argument.oid)?;
+        (timestamp.sort_value(), timestamp.text(argument.oid)?)
     } else {
-        text.parse::<i64>()?
-    };
-    let text = if temporal {
-        crate::temporal::Timestamp::parse(text, argument.oid)?.text(argument.oid)?
-    } else {
-        value.to_string()
+        let value = super::order::value(text, argument.oid)?;
+        (value, value.to_string())
     };
     Ok((token(value, matches!(aggregate.function, Function::Max)), Some(text)))
 }

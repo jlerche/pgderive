@@ -3,6 +3,7 @@ use crate::engine::{
     dataflow::{Arrangement, TimedBatch},
     execution::Limits,
 };
+use crate::worker::program::left_join::SIDE;
 use object_store::memory::InMemory;
 use std::sync::Arc;
 fn tagged(left: bool, id: i64) -> Row {

@@ -73,7 +73,7 @@ impl Properties {
     pub(in crate::compiler) fn collation(&self, column: &ColumnRef) -> Option<u32> {
         self.columns.get(&column.name).map(|field| field.collation)
     }
-    pub(super) fn covers(&self, names: &[String]) -> bool {
+    pub(in crate::compiler) fn proves_key(&self, names: &[String]) -> bool {
         let identities = names
             .iter()
             .filter_map(|n| self.columns.get(n))
@@ -82,10 +82,7 @@ impl Properties {
         self.keys.iter().any(|key| key.is_subset(&identities))
     }
     pub(super) fn per_navigation(&self) -> Option<u64> {
-        if self.covers(&self.navigation) { Some(1) } else { self.maximum }
-    }
-    pub(in crate::compiler) fn proves_key(&self, names: &[String]) -> bool {
-        self.covers(names)
+        if self.proves_key(&self.navigation) { Some(1) } else { self.maximum }
     }
     pub(in crate::compiler) fn same_identity(&self, field: &str, names: &[String]) -> bool {
         self.columns.get(field).is_some_and(|column| {

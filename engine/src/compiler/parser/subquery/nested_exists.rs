@@ -20,29 +20,30 @@ struct ScopeBinding {
     alias: Option<String>,
 }
 
-pub(super) fn flatten(outer: &pg::SelectStmt, first: &pg::SelectStmt) -> Result<pg::SelectStmt> {
+pub(super) fn flatten(
+    outer: &pg::SelectStmt,
+    first: &pg::SelectStmt,
+) -> Result<membership::Existence> {
     let mut witnesses = Witnesses::default();
     for source in &outer.from_clause {
         witnesses.active.push(ScopeBinding { original: table(source)?, alias: None });
     }
-    witnesses.select(first)?;
+    let mut flattened = witnesses.select(first)?;
     let (from, filters) = join_witnesses(witnesses.sources, witnesses.filters)?;
-    let mut query = first.clone();
-    membership::clear_exists_clauses(&mut query)?;
-    query.from_clause = vec![from];
-    query.where_clause = ast::logical(filters, true);
-    Ok(query)
+    flattened.query.from_clause = vec![from];
+    flattened.query.where_clause = ast::logical(filters, true);
+    Ok(flattened)
 }
 
 impl Witnesses {
-    fn select(&mut self, query: &pg::SelectStmt) -> Result<()> {
+    fn select(&mut self, query: &pg::SelectStmt) -> Result<membership::Existence> {
         ensure!(self.sources.len() < 8, "nested EXISTS source count exceeded");
         ensure!(
             query.limit_offset.is_none()
                 && !query.limit_count.as_deref().is_some_and(membership::zero_limit),
             "nested EXISTS requires row-preserving bounds"
         );
-        membership::existence_value(query)?;
+        let prepared = membership::prepare_existence(query)?;
         let [source] = query.from_clause.as_slice() else {
             anyhow::bail!("nested EXISTS requires one native table per level");
         };
@@ -51,7 +52,7 @@ impl Witnesses {
             self.conjunct(filter, 0)?;
         }
         self.active.pop();
-        Ok(())
+        Ok(prepared)
     }
 
     fn push_witness(&mut self, source: &Node) -> Result<()> {

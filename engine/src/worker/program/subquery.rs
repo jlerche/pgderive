@@ -1,6 +1,6 @@
 //! SQL subquery comparisons preserve outer multiplicity and produce three-valued marks.
 use super::{
-    left_join::{pair, stripped},
+    left_join::{is_left, pair, stripped},
     relational::Key,
 };
 use crate::{
@@ -14,15 +14,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
 use std::{collections::BTreeSet, sync::Arc};
-const SIDE: &str = "\0left_join_side";
 const VALUE_OVERHEAD: u64 = 64;
-fn left(row: &Row) -> Result<bool> {
-    match row.get(SIDE).and_then(Option::as_deref) {
-        Some("left") => Ok(true),
-        Some("right") => Ok(false),
-        _ => anyhow::bail!("invalid IN marker input side"),
-    }
-}
 struct RightValues {
     seen: bool,
     null_value: bool,
@@ -61,7 +53,7 @@ async fn right_values(
     let mut set = RightValues { seen: false, null_value: false, values: BTreeSet::new() };
     let mut bytes = 0_u64;
     while let Some((row, _)) = cursor.next(work).await? {
-        if left(&row)? {
+        if is_left(&row)? {
             continue;
         }
         set.seen = true;
@@ -121,7 +113,7 @@ async fn emit(
     let (mut cursor, sign, limits) = state;
     let start = cursor.clone();
     while let Some((row, weight)) = cursor.next(work).await? {
-        if !left(&row)? {
+        if !is_left(&row)? {
             continue;
         }
         let value = match set {
@@ -156,7 +148,7 @@ async fn membership(
     while !cutoff.as_ref().is_some_and(CandidateCutoff::finished)
         && let Some((row, weight)) = right.next(work).await?
     {
-        if left(&row)? {
+        if is_left(&row)? {
             continue;
         }
         if let Some(cutoff) = &cutoff

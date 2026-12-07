@@ -12,7 +12,7 @@ use anyhow::{Context, Result, ensure};
 use num_bigint::{BigInt, Sign};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) enum Scalar {
+pub(in crate::worker::program) enum Scalar {
     Integer(BigInt),
     Numeric(Sum),
 }
@@ -125,12 +125,9 @@ pub(super) fn validate(values: &[Scalar]) -> Result<bool> {
     ensure!(rows >= &BigInt::default(), "negative statistics group multiplicity");
     for pair in values[1..].chunks_exact(2) {
         let count = pair[0].integer()?;
-        ensure!(count >= &BigInt::default() && count <= rows, "invalid statistics non-NULL count");
+        super::validate_count(rows, count)?;
         match &pair[1] {
-            Scalar::Integer(sum) => ensure!(
-                count != &BigInt::default() || sum == &BigInt::default(),
-                "statistics sum without contributions"
-            ),
+            Scalar::Integer(sum) => super::validate_integer_sum(count, sum)?,
             Scalar::Numeric(sum) => {
                 sum.canonical(count)?;
             }

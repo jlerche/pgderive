@@ -1,5 +1,5 @@
 //! Positional native reconciliation and weighted SQL set multiplicities.
-use super::derived;
+use super::{common_native_type, derived, unknown_literal};
 use crate::{
     compiler::{
         ColumnRef, Compiled,
@@ -15,7 +15,7 @@ use crate::{
     source::Contract,
 };
 use anyhow::{Context, Result, ensure};
-use pg_query::{Node as Ast, NodeEnum, protobuf as pg};
+use pg_query::{Node as Ast, NodeEnum};
 
 fn unknown(parsed: &Parsed) -> Vec<Option<Ast>> {
     match parsed {
@@ -43,34 +43,19 @@ fn unknown(parsed: &Parsed) -> Vec<Option<Ast>> {
         _ => Vec::new(),
     }
 }
-fn unknown_literal(value: &Ast) -> bool {
-    match &value.node {
-        Some(NodeEnum::AConst(value)) => {
-            value.isnull || matches!(value.val, Some(pg::a_const::Val::Sval(_)))
-        }
-        Some(NodeEnum::CollateClause(value)) => value.arg.as_deref().is_some_and(unknown_literal),
-        _ => false,
-    }
-}
-
 fn common(left: &ColumnRef, right: &ColumnRef, unknown: (bool, bool)) -> Result<u32> {
     let (a, b) = (if unknown.0 { 0 } else { left.oid }, if unknown.1 { 0 } else { right.oid });
     common_type(a, b).map(|oid| if oid == 0 { 25 } else { oid })
 }
 
 pub(super) fn common_type(a: u32, b: u32) -> Result<u32> {
-    Ok(match (a, b) {
-        (0, value) | (value, 0) => value,
-        (a, b) if a == b => a,
-        (20 | 21 | 23 | 1700, 20 | 21 | 23 | 1700) => [1700, 20, 23, 21]
-            .into_iter()
-            .find(|oid| *oid == a || *oid == b)
-            .context("missing numeric set operation type")?,
-        (25 | 1043, 25 | 1043) => a,
-        _ => crate::compiler::typed::control::temporal_common(a, b)
-            .context("set operation operands have incompatible native types")?,
-    })
+    match (a, b) {
+        (0, value) | (value, 0) => Ok(value),
+        _ => common_native_type(a, b)
+            .context("set operation operands have incompatible native types"),
+    }
 }
+
 pub(super) fn bind(parsed: SetOperation, contract: &Contract) -> Result<Compiled> {
     let left_unknown = unknown(&parsed.left);
     let right_unknown = unknown(&parsed.right);
