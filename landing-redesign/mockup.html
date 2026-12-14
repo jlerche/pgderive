@@ -1,0 +1,445 @@
+<title>Pgderive Open Layout</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: open sections on one surface; only product visuals (hero, diagram, SQL session) are framed. */
+:root {
+  --background: #ffffff;
+  --foreground: #09090b;
+  --muted: #f4f4f5;
+  --muted-foreground: #6b6b74;
+  --border: #e4e4e7;
+  --frame: #fafafa;
+  --primary: #18181b;
+  --primary-foreground: #ffffff;
+  --primary-hover: #3f3f46;
+  --ring: #2563eb;
+  --success: #16a34a;
+  --success-text: #15803d;
+  --success-soft: color-mix(in srgb, #16a34a 10%, #ffffff);
+  --keyword: #6d28d9;
+  --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius: 6px;
+  --radius-frame: 12px;
+  --shadow-frame: 0 1px 2px rgb(0 0 0 / .04), 0 8px 24px rgb(0 0 0 / .06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --background: #09090b; --foreground: #fafafa; --muted: #27272a; --muted-foreground: #a1a1aa;
+    --border: #27272a; --frame: #111113; --primary: #fafafa; --primary-foreground: #09090b;
+    --primary-hover: #e4e4e7; --ring: #60a5fa; --success: #22c55e; --success-text: #4ade80;
+    --success-soft: color-mix(in srgb, #22c55e 12%, #111113); --keyword: #c4b5fd;
+    --shadow-frame: 0 1px 2px rgb(0 0 0 / .4), 0 12px 32px rgb(0 0 0 / .35);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --background: #09090b; --foreground: #fafafa; --muted: #27272a; --muted-foreground: #a1a1aa;
+  --border: #27272a; --frame: #111113; --primary: #fafafa; --primary-foreground: #09090b;
+  --primary-hover: #e4e4e7; --ring: #60a5fa; --success: #22c55e; --success-text: #4ade80;
+  --success-soft: color-mix(in srgb, #22c55e 12%, #111113); --keyword: #c4b5fd;
+  --shadow-frame: 0 1px 2px rgb(0 0 0 / .4), 0 12px 32px rgb(0 0 0 / .35);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font: 16px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 1px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+.wrap {
+  width: 100%;
+  max-width: calc(1120px + 2 * 32px);
+  margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 700px) { .wrap { padding-left: max(32px, env(safe-area-inset-left, 0px)); padding-right: max(32px, env(safe-area-inset-right, 0px)); } }
+
+/* Header */
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--background); }
+header {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+}
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; }
+.wordmark { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; letter-spacing: -.01em; }
+.mark { display: inline-grid; gap: 3px; width: 20px; transform: skewY(-13deg); }
+.mark i { height: 3.5px; background: var(--foreground); border-radius: 2px; }
+.mark i:nth-child(2) { width: 75%; } .mark i:nth-child(3) { width: 50%; }
+nav { display: flex; align-items: center; gap: 22px; font-size: 14px; }
+nav .link { color: var(--muted-foreground); }
+nav .link:hover { color: var(--foreground); }
+@media (max-width: 620px) { nav .link { display: none; } }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; padding: 0 16px; border-radius: var(--radius);
+  font: 500 14px/1 var(--sans); border: 1px solid transparent; cursor: pointer; white-space: nowrap;
+}
+.btn-primary { background: var(--primary); color: var(--primary-foreground); }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-ghost { border-color: var(--border); color: var(--foreground); background: transparent; }
+.btn-ghost:hover { background: var(--muted); }
+.btn-lg { height: 40px; padding: 0 20px; }
+
+/* Sections: separated by space and full-bleed hairlines, never boxed */
+section { padding-block: clamp(64px, 10vw, 120px); }
+section + section { border-top: 1px solid var(--border); }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.04; letter-spacing: -.04em; font-weight: 600; }
+h2 { font-size: clamp(30px, 4vw, 44px); line-height: 1.1; letter-spacing: -.035em; font-weight: 600; max-width: 18ch; }
+h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.lead { color: var(--muted-foreground); font-size: clamp(17px, 1.6vw, 19px); line-height: 1.6; max-width: 46ch; margin: 20px 0 0; }
+p { margin: 0; }
+.muted { color: var(--muted-foreground); }
+code { font-family: var(--mono); font-size: .88em; background: var(--muted); border-radius: 4px; padding: .1em .35em; }
+
+/* Hero */
+.hero { padding-block: clamp(56px, 9vw, 112px); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(40px, 6vw, 88px); align-items: center; }
+.split > * { min-width: 0; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground); margin-bottom: 20px; }
+.eyebrow .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 28px; font-size: 13px; color: var(--muted-foreground); }
+.meta span { display: inline-flex; align-items: center; gap: 6px; }
+.meta svg { color: var(--success-text); }
+
+/* Framed product visuals: the only boxes on the page */
+.frame {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-frame);
+  background: var(--frame);
+  box-shadow: var(--shadow-frame);
+  overflow: hidden;
+}
+.frame-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted-foreground); }
+.frame-bar .file { display: inline-flex; align-items: center; gap: 8px; color: var(--foreground); }
+.dots { display: inline-flex; gap: 6px; }
+.dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--border); }
+pre { margin: 0; padding: 18px 16px; overflow-x: auto; font: 13px/1.75 var(--mono); }
+pre b { color: var(--keyword); font-weight: 500; }
+pre .c { color: var(--muted-foreground); }
+.event { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted-foreground); }
+.tag { font: 500 11px/1 var(--mono); letter-spacing: .04em; color: var(--success-text); background: var(--success-soft); border: 1px solid color-mix(in srgb, var(--success) 30%, transparent); border-radius: 999px; padding: 4px 8px; }
+.result-head { padding: 12px 16px 6px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted-foreground); }
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 16px; border-top: 1px solid var(--border); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { color: var(--muted-foreground); font-weight: 500; border-top: 0; }
+td.id { font-family: var(--mono); font-size: 12.5px; }
+.delta { color: var(--success-text); margin-left: 6px; }
+tr.changed td { background: var(--success-soft); }
+@media (prefers-reduced-motion: no-preference) {
+  tr.changed td { animation: settle 5s ease-out infinite; }
+  .tag { animation: blink 5s ease-out infinite; }
+}
+@keyframes settle { 0%, 6% { background: color-mix(in srgb, var(--success) 28%, var(--frame)); } 30%, 100% { background: var(--success-soft); } }
+@keyframes blink { 0%, 6% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 20%, transparent); } 30%, 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* Section intro */
+.intro { display: grid; gap: 16px; margin-bottom: clamp(40px, 6vw, 64px); }
+.intro .lead { margin: 0; }
+
+/* How it works: one framed diagram */
+.diagram { padding: clamp(20px, 4vw, 40px); }
+.flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: stretch; gap: 0; }
+.stage { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.node {
+  display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--background); font-size: 13px;
+}
+.node strong { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.node .sub { font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.node.engine { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+.node.engine .sub { color: color-mix(in srgb, var(--primary-foreground) 65%, transparent); }
+.stage p { font-size: 14px; color: var(--muted-foreground); line-height: 1.55; padding-inline: 2px; }
+.stage .step { font: 500 12px/1 var(--mono); color: var(--muted-foreground); }
+.wire { position: relative; width: clamp(24px, 4vw, 56px); }
+.wire::before { content: ""; position: absolute; left: 0; right: 0; top: 50px; border-top: 1px dashed var(--muted-foreground); opacity: .6; }
+.wire::after { content: ""; position: absolute; right: -1px; top: 46px; border: 4px solid transparent; border-left: 6px solid var(--muted-foreground); opacity: .8; }
+@media (prefers-reduced-motion: no-preference) {
+  .wire span { position: absolute; top: 47px; left: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--success); animation: travel 2.4s linear infinite; }
+  .wire + .stage + .wire span { animation-delay: 1.2s; }
+}
+@keyframes travel { from { left: 0; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } to { left: calc(100% - 7px); opacity: 0; } }
+.diagram-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted-foreground); }
+@media (max-width: 760px) {
+  .flow { grid-template-columns: 1fr; gap: 0; }
+  .wire { width: auto; height: 32px; }
+  .wire::before { top: 0; bottom: 0; left: 24px; right: auto; border-top: 0; border-left: 1px dashed var(--muted-foreground); }
+  .wire::after { top: auto; bottom: -1px; left: 20px; right: auto; border: 4px solid transparent; border-top: 6px solid var(--muted-foreground); }
+  .wire span { display: none; }
+}
+
+/* Guarantees: open columns, no boxes */
+.columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(28px, 5vw, 64px); }
+.feature { display: grid; gap: 10px; align-content: start; }
+.feature .ico { color: var(--foreground); }
+.feature p { color: var(--muted-foreground); font-size: 15px; line-height: 1.6; }
+
+/* Requirements: plain two-column */
+.reqs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 6vw, 88px); align-items: start; }
+.checklist { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 0; }
+.checklist li { display: flex; gap: 12px; align-items: baseline; padding: 14px 0; border-top: 1px solid var(--border); font-size: 15px; }
+.checklist li:last-child { border-bottom: 1px solid var(--border); }
+.checklist svg { color: var(--success-text); position: relative; top: 3px; }
+.notes { display: grid; gap: 28px; }
+.notes p { color: var(--muted-foreground); font-size: 15px; margin-top: 6px; }
+.notes a { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border); }
+.notes a:hover { text-decoration-color: var(--foreground); }
+
+/* CTA: open, centered */
+.cta { text-align: center; }
+.cta h2 { margin-inline: auto; }
+.cta .lead { margin-inline: auto; }
+form { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 32px auto 0; max-width: 440px; }
+.field { position: relative; flex: 1 1 220px; min-width: 0; }
+.field svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted-foreground); pointer-events: none; }
+input[type="email"] {
+  width: 100%; height: 40px; padding: 0 12px 0 34px; border-radius: var(--radius);
+  border: 1px solid var(--border); background: transparent; color: inherit; font: inherit; font-size: 14px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .05);
+}
+input[type="email"]:focus { outline: 1px solid var(--ring); border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); }
+.fine { font-size: 13px; color: var(--muted-foreground); margin-top: 12px; min-height: 1.6em; }
+
+footer { border-top: 1px solid var(--border); padding-block: 28px; font-size: 13px; color: var(--muted-foreground); }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; }
+.foot nav { gap: 20px; font-size: 13px; }
+.foot nav a:hover { color: var(--foreground); }
+.foot .wordmark { font-size: 15px; color: var(--foreground); }
+
+@media (max-width: 860px) {
+  .split, .reqs { grid-template-columns: 1fr; }
+  .columns { grid-template-columns: 1fr; }
+}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 13l-2 2 2 2M14 13l2 2-2 2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M12 17h7"/></symbol>
+</svg>
+
+<header>
+  <div class="wrap bar">
+    <a href="#top" class="wordmark" aria-label="Pgderive home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Pgderive</a>
+    <nav aria-label="Main">
+      <a class="link" href="#how">How it works</a>
+      <a class="link" href="#requirements">Requirements</a>
+      <a class="btn btn-ghost" href="https://demo.pgderive.com/">Live demo <svg class="icon"><use href="#i-out"/></svg></a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap split">
+      <div>
+        <div class="eyebrow"><span class="dot"></span>Early access is open</div>
+        <h1>Keep your query results current.</h1>
+        <p class="lead">Pgderive applies each committed change to your query results, so they stay up to date without <code>REFRESH MATERIALIZED VIEW</code>. Read them with ordinary SQL.</p>
+        <div class="actions">
+          <a class="btn btn-primary btn-lg" href="#early-access">Get early access <svg class="icon"><use href="#i-right"/></svg></a>
+          <a class="btn btn-ghost btn-lg" href="https://demo.pgderive.com/">Live demo <svg class="icon"><use href="#i-out"/></svg></a>
+        </div>
+        <div class="meta">
+          <span><svg class="icon"><use href="#i-check"/></svg>Standard logical replication</span>
+          <span><svg class="icon"><use href="#i-check"/></svg>Results in your database</span>
+          <span><svg class="icon"><use href="#i-check"/></svg>Read with ordinary SQL</span>
+        </div>
+      </div>
+
+      <figure class="frame" aria-label="Example: a new order updates one row of a revenue result">
+        <div class="frame-bar">
+          <span class="file"><svg class="icon"><use href="#i-file"/></svg>revenue_by_customer.sql</span>
+          <span>PostgreSQL</span>
+        </div>
+<pre><code><b>SELECT</b> customer_id,
+       <b>SUM</b>(amount_cents) <b>AS</b> revenue_cents
+<b>FROM</b>   orders
+<b>GROUP BY</b> customer_id;</code></pre>
+        <div class="event"><span class="tag">INSERT</span>orders · customer 1042 · $25.00 · committed</div>
+        <div class="result-head">Result table</div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">customer_id</th><th scope="col">before</th><th scope="col">revenue_cents</th></tr></thead>
+            <tbody>
+              <tr class="changed"><td class="id">1042</td><td>18,400</td><td>20,900<span class="delta">+2,500</span></td></tr>
+              <tr><td class="id">1089</td><td>9,600</td><td>9,600</td></tr>
+              <tr><td class="id">1107</td><td>7,250</td><td>7,250</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="intro">
+        <h2>Only the results a commit affects are updated.</h2>
+        <p class="lead">Pgderive follows each committed transaction from the WAL to your result table and updates the affected results, nothing more.</p>
+      </div>
+
+      <figure class="frame diagram" aria-label="Pipeline from PostgreSQL WAL through the Pgderive engine to a PostgreSQL result table">
+        <div class="flow">
+          <div class="stage">
+            <div class="node"><strong><svg class="icon"><use href="#i-db"/></svg>Source tables</strong><span class="sub">orders, customers</span></div>
+            <span class="step">1 · Read</span>
+            <p>Capture committed changes through logical replication, one complete transaction at a time.</p>
+          </div>
+          <div class="wire" aria-hidden="true"><span></span></div>
+          <div class="stage">
+            <div class="node engine"><strong><svg class="icon"><use href="#i-cpu"/></svg>Pgderive engine</strong><span class="sub">retained query state</span></div>
+            <span class="step">2 · Compute</span>
+            <p>Apply the transaction to retained state and work out exactly which result rows change.</p>
+          </div>
+          <div class="wire" aria-hidden="true"><span></span></div>
+          <div class="stage">
+            <div class="node"><strong><svg class="icon"><use href="#i-table"/></svg>Result table</strong><span class="sub">pgderive_query_8.results</span></div>
+            <span class="step">3 · Publish</span>
+            <p>Write the changed rows and the source position in one PostgreSQL transaction.</p>
+          </div>
+        </div>
+        <div class="diagram-foot">
+          <span>Joins and aggregates supported</span>
+          <span>Query state kept in S3-compatible storage</span>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="intro">
+        <h2>Consistent with every committed transaction.</h2>
+        <p class="lead">Results move from one committed state to the next. Nothing partial, nothing skipped after a restart.</p>
+      </div>
+      <div class="columns">
+        <div class="feature">
+          <svg class="icon ico"><use href="#i-layers"/></svg>
+          <h3>Transaction boundaries</h3>
+          <p>Results reflect complete source transactions in commit order. A reader sees the old result or the new one, never half of a change.</p>
+        </div>
+        <div class="feature">
+          <svg class="icon ico"><use href="#i-save"/></svg>
+          <h3>Durable progress</h3>
+          <p>Result updates and their source position commit together before progress is acknowledged to PostgreSQL.</p>
+        </div>
+        <div class="feature">
+          <svg class="icon ico"><use href="#i-restart"/></svg>
+          <h3>Restart recovery</h3>
+          <p>After a restart the worker resumes from its durable checkpoint and replays the changes needed to catch up.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap split">
+      <div>
+        <h2>Read results like any other table.</h2>
+        <p class="lead">Results land in an ordinary PostgreSQL table. Query it from your app, join it, index it, or point a BI tool at it. No new client or protocol.</p>
+      </div>
+      <figure class="frame" aria-label="A psql session reading the result table">
+        <div class="frame-bar"><span class="file"><svg class="icon"><use href="#i-term"/></svg>psql</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>
+<pre><code><span class="c">app=&gt;</span> <b>SELECT</b> customer_id, revenue_cents
+<span class="c">  -&gt;</span> <b>FROM</b> pgderive_query_8.results
+<span class="c">  -&gt;</span> <b>ORDER BY</b> revenue_cents <b>DESC LIMIT</b> 3;
+
+ customer_id | revenue_cents
+-------------+---------------
+        1042 |         20900
+        1089 |          9600
+        1107 |          7250
+(3 rows)</code></pre>
+      </figure>
+    </div>
+  </section>
+
+  <section id="requirements">
+    <div class="wrap reqs">
+      <div>
+        <h2>Runs beside your PostgreSQL.</h2>
+        <ul class="checklist">
+          <li><svg class="icon"><use href="#i-check"/></svg><span><code>wal_level=logical</code></span></li>
+          <li><svg class="icon"><use href="#i-check"/></svg><span>A role with replication privileges</span></li>
+          <li><svg class="icon"><use href="#i-check"/></svg><span>A publication with <code>REPLICA IDENTITY FULL</code> on its source tables</span></li>
+        </ul>
+      </div>
+      <div class="notes">
+        <div>
+          <h3>Supported SQL</h3>
+          <p>Supported SELECT queries, including joins and aggregates.</p>
+        </div>
+        <div>
+          <h3>Compared with materialized views</h3>
+          <p><code>REFRESH MATERIALIZED VIEW</code> reruns the whole query. Pgderive reads committed changes and updates only the affected rows.</p>
+        </div>
+        <div>
+          <h3>Compared with triggers</h3>
+          <p>Triggers run inside your write transaction and add to its latency. Pgderive works asynchronously from the WAL, outside your write path.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta" id="early-access">
+    <div class="wrap">
+      <h2>Get early access.</h2>
+      <p class="lead">Join the list for launch updates and early access invitations.</p>
+      <form id="signup" novalidate>
+        <label class="field" for="signup-email">
+          <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Email address</span>
+          <svg class="icon"><use href="#i-mail"/></svg>
+          <input id="signup-email" name="email" type="email" placeholder="you@company.com" autocomplete="email">
+        </label>
+        <button class="btn btn-primary btn-lg" type="submit">Join the waitlist</button>
+      </form>
+      <p class="fine" id="signup-status" role="status">Only launch updates and invitations. No spam.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span class="wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Pgderive</span>
+    <nav aria-label="Footer">
+      <a href="https://demo.pgderive.com/">Live demo</a>
+    </nav>
+    <span>© 2026 Pgderive · layout mockup</span>
+  </div>
+</footer>
+
+<script>
+document.getElementById('signup').addEventListener('submit', function (event) {
+  event.preventDefault();
+  document.getElementById('signup-status').textContent = 'Mockup only: nothing was submitted.';
+});
+</script>
