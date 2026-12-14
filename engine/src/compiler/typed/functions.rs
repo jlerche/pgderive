@@ -80,10 +80,10 @@ fn bind_timestamp_format(
     let timestamp = super::bind(timestamp, resolve, depth + 1)?;
     ensure!(timestamp.oid == 1114, "to_char requires timestamp without time zone");
     let format = super::bind(format, resolve, depth + 1)?;
-    ensure!(
-        matches!(&format.value, Value::Text(pattern) if matches!(pattern.as_str(), "YYYY-MM-DD" | "HH24:MI")),
-        "to_char supports only literal YYYY-MM-DD and HH24:MI"
-    );
+    let Value::Text(pattern) = &format.value else {
+        anyhow::bail!("to_char requires a literal timestamp format");
+    };
+    crate::temporal::Timestamp::validate_format(pattern)?;
     Ok(Typed {
         oid: 25,
         value: Value::Call(Call {

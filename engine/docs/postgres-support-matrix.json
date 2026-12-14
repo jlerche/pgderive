@@ -1216,7 +1216,7 @@
       ]
     },
     {
-      "id": "q22-delimited-field",
+      "id": "delimited-field",
       "status": "bounded",
       "domain": "Direct subscript of two-argument string_to_array over explicit C-collated text with a nonempty literal delimiter and positive integer literal index. Missing fields and empty input return SQL NULL. Fields that are present but empty return empty text. Standalone string_to_array, slices and other overloads remain deferred.",
       "implementation": [
@@ -1229,7 +1229,7 @@
     {
       "id": "timestamp-formatting",
       "status": "bounded",
-      "domain": "to_char(timestamp, text) supports only literal YYYY-MM-DD or HH24:MI. The input is a timestamp without time zone. NULL and infinities return SQL NULL.",
+      "domain": "to_char(timestamp, text) accepts literal patterns up to 128 bytes using YYYY, MM, DD, HH24, MI and SS separated by a space, dash, slash, colon or dot. The input is a timestamp without time zone. NULL and infinities return SQL NULL.",
       "implementation": [
         "src/compiler/typed/functions.rs",
         "src/temporal.rs"

@@ -90,7 +90,7 @@ each complete output against a PostgreSQL materialized view and an independent
 source model through duplicate retractions, timestamp and NULL updates, and
 cold restart. The PostgreSQL comparison checks output metadata and send bytes.
 
-The literal YYYY-MM-DD and HH24:MI patterns of to_char on timestamp without
+Literal to_char patterns on timestamp without
 time zone use numeric calendar fields. Nullable and infinite inputs produce
 SQL NULL. This supports both the event labels in Nexmark q10 and the labels
 computed from the latest event in q16.

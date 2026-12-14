@@ -875,11 +875,20 @@ fn timestamp_format_literals_keep_postgresql_null_and_calendar_semantics() -> Re
         ("to_char(TIMESTAMP '1999-12-31 23:59:59.999999','HH24:MI')", Some("23:59")),
         ("to_char(TIMESTAMP '294276-12-31 00:00:00','YYYY-MM-DD')", Some("294276-12-31")),
         ("to_char(TIMESTAMP 'infinity','HH24:MI')", None),
+        (
+            "to_char(TIMESTAMP '1998-02-03 04:05:06','DD/MM/YYYY HH24:MI:SS')",
+            Some("03/02/1998 04:05:06"),
+        ),
+        ("to_char(TIMESTAMP '2000-01-01','SS.MM')", Some("00.01")),
         ("to_char(NULL::timestamp,'YYYY-MM-DD')", None),
     ] {
         assert_eq!(expression(sql)?.evaluate(&row)?.as_deref(), expected, "{sql}");
     }
-    assert!(expression("to_char(TIMESTAMP '2000-01-01','Month')").is_err());
+    let longest = "SS:".repeat(42) + "SS";
+    expression(&format!("to_char(TIMESTAMP '2000-01-01','{longest}')"))?;
+    for pattern in ["Month", "", "SS.", "MM--DD", "YYYYMM", &format!("SS:{longest}")] {
+        assert!(expression(&format!("to_char(TIMESTAMP '2000-01-01','{pattern}')")).is_err());
+    }
     Ok(())
 }
 
@@ -889,7 +898,7 @@ fn rejects_regexp_subscripts() {
 }
 
 #[test]
-fn q22_field_selection_distinguishes_empty_fields_from_absent_fields() -> Result<()> {
+fn delimited_field_selection_distinguishes_empty_fields_from_absent_fields() -> Result<()> {
     let row = crate::transaction::Row::new();
     for (input, delimiter, position, expected) in [
         ("", "/", 1, None),

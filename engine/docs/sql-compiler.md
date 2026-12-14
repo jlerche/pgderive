@@ -243,8 +243,9 @@ rows; it performs native type decoding and ordinary result-table DML, not query
 expression evaluation. There is no connected PostgreSQL computation fallback.
 Unimplemented operations reject validation with the function/feature reason.
 General formatting, locale-sensitive functions and regex remain outside the
-qualified scalar subset. Literal to_char patterns YYYY-MM-DD and HH24:MI
-are supported on timestamp without time zone. The typed runtime supports integral `abs`/`to_hex` and
+qualified scalar subset. For timestamp without time zone, `to_char` accepts literal
+patterns up to 128 bytes using `YYYY`, `MM`, `DD`, `HH24`, `MI` and `SS`
+separated by one space, dash, slash, colon or dot. The typed runtime supports integral `abs`/`to_hex` and
 UTF8 text/varchar lengths, code points, reverse, trim, slicing, replacement,
 translation, position/prefix checks, repetition and split fields. The
 `text || text` operator accepts text operands and resolves string and NULL
@@ -552,7 +553,7 @@ grouped MIN/MAX-only queries use the ordered state described below.
 ## Explicit bounded hopping expansion
 
 A single-source CROSS JOIN with `generate_series(start, stop [, step])`
-lowers to a pure Expand node. Arguments must be constant integral literals or
+lowers to an Expand node executed by the projection operator. Arguments must be constant integral literals or
 NULLs, optionally cast directly to `smallint`, `integer`, or `bigint`.
 A bigint argument selects the bigint overload. Otherwise an integer argument
 must establish the integer overload. Calls with only smallint and untyped NULL

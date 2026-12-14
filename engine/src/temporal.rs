@@ -211,17 +211,34 @@ impl Timestamp {
         Ok(Self(result))
     }
     pub(crate) fn format_literal(self, format: &str) -> Result<Option<String>> {
+        use std::fmt::Write as _;
         if matches!(self.0, i64::MIN | i64::MAX) {
             return Ok(None);
         }
-        Ok(Some(match format {
-            "YYYY-MM-DD" => calendar::format(self.0.div_euclid(DAY)).0,
-            "HH24:MI" => {
-                let minutes = self.0.rem_euclid(DAY) / 60_000_000;
-                format!("{:02}:{:02}", minutes / 60, minutes % 60)
+        ensure!(!format.is_empty() && format.len() <= 128, "invalid timestamp format length");
+        let (year, month, day) = calendar::fields(self.0.div_euclid(DAY));
+        let seconds = self.0.rem_euclid(DAY) / 1_000_000;
+        let mut output = String::new();
+        let separators = ['-', '/', ':', '.', ' '];
+        ensure!(!format.ends_with(separators), "missing final timestamp field");
+        for part in format.split_inclusive(separators) {
+            let field = part.trim_end_matches(separators);
+            match field {
+                "YYYY" => write!(output, "{:04}", if year <= 0 { 1 - year } else { year })?,
+                "MM" => write!(output, "{month:02}")?,
+                "DD" => write!(output, "{day:02}")?,
+                "HH24" => write!(output, "{:02}", seconds / 3600)?,
+                "MI" => write!(output, "{:02}", seconds / 60 % 60)?,
+                "SS" => write!(output, "{:02}", seconds % 60)?,
+                _ => anyhow::bail!("unsupported timestamp format field {field}"),
             }
-            _ => anyhow::bail!("unsupported literal timestamp format"),
-        }))
+            output.push_str(&part[field.len()..]);
+        }
+        Ok(Some(output))
+    }
+
+    pub(crate) fn validate_format(pattern: &str) -> Result<()> {
+        Self(0).format_literal(pattern).map(drop)
     }
 
     pub(crate) fn text(self, oid: u32) -> Result<String> {

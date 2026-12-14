@@ -35,8 +35,8 @@ PostgreSQL computation fallback, or placement report.
 | Integer AVG | Local arbitrary-precision sum/count finalization with PostgreSQL scale selection and rounding; no SQL numeric_div call |
 | Fixed timestamp bins/offsets and integral MOD | Local qualified bounded implementations |
 | Literal UTC conversion | Literal UTC AT TIME ZONE converts between native timestamp and timestamptz in both directions. The live calendar reports check exact results through cold restart. |
-| Nexmark q22 splitting | Direct literal subscript of two-argument string_to_array under explicit C collation. Missing fields yield SQL NULL and present empty fields yield empty strings. |
-| Literal timestamp formatting | to_char supports YYYY-MM-DD and HH24:MI on timestamp without time zone, including instants explicitly converted to UTC. Qualified by Nexmark q10 and q16. |
+| Delimited field selection | Direct literal subscript of two-argument string_to_array under explicit C collation. Missing fields yield SQL NULL and present empty fields yield empty strings. |
+| Literal timestamp formatting | to_char supports separated numeric date and clock fields on timestamp without time zone, including instants explicitly converted to UTC. Nexmark q10 and q16 cover YYYY-MM-DD and HH24:MI. Rust tests cover other combinations and the length bound. |
 | Calendar arithmetic, EXTRACT and date_trunc | [Native date/interval values, exact numeric fields and UTC calendar operations](temporal-arithmetic.md); type/coercion and relational restrictions remain explicit |
 | Pure integer/text functions | Checked integral ABS/to_hex; UTF8 length, trim, slice, replace, translate, reverse, split, repeat, lpad/rpad, code points and prefix checks; exact signatures in `src/compiler/capabilities.rs`; expansion budgets and right/MIN boundary in the roadmap |
 | lower, upper, regexp, broader array expressions, other calendar formats and named zones | Not available in-engine; compile-time errors, no fallback |
