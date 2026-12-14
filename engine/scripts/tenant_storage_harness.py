@@ -7,6 +7,7 @@ import json
 import pathlib
 import signal
 import subprocess
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -16,15 +17,18 @@ from harness_database import database
 from multi_tenant_memory_harness import check, fixture_group
 
 
-def verify_packs(rows, catalogs):
+def relocation_candidates(rows, offline_ids):
     packs = {}
-    uploaders = {}
     for row in rows:
         packs.setdefault(row['pack'], []).append(row)
-        uploaders.setdefault(row['owner'], set()).add(catalogs[row['catalog']])
-    assert all(len({row['tenant'] for row in members}) == 1 for members in packs.values())
-    return any(len({catalogs[row['catalog']] for row in members}) > 1
-               for members in packs.values()) and any(len(sources) > 1 for sources in uploaders.values())
+    eligible = set()
+    for pack, members in packs.items():
+        assert len({r['tenant'] for r in members}) == 1
+        pinned = sum(r['length'] for r in members if r['catalog'] in offline_ids)
+        # Must cross the collection threshold solely by retiring healthy chunks.
+        if 0 < 2*pinned < members[0]['pack_length'] <= 2*members[0]['live_bytes']:
+            eligible.add(pack)
+    return eligible
 
 
 def qualify(output, command):
@@ -40,8 +44,8 @@ def qualify(output, command):
             # Give the healthy Alice database most of the shared pack bytes.
             # Its updates must free enough space to relocate the offline members.
             queries, sources = fixture_group(cleanup, directory, index, db,
-                                             churn_rows=64 if index == 1 else 16,
-                                             application_size=(80, 16))
+                                             churn_rows=256 if index == 1 else 16,
+                                             application_size=(256, 16))
             for fixture in queries:
                 fixture.tenant_id = 'alice' if index < 2 else 'bob'
             fixtures.extend(queries)
@@ -55,7 +59,8 @@ def qualify(output, command):
 
         def manifest():
             return json.loads(sql(f'''SELECT coalesce(json_agg(t),'[]') FROM (
-              SELECT c.tenant,c.catalog::text,c.name,c.pack::text,c.length,p.path,p.owner::text
+              SELECT c.tenant,c.catalog::text,c.name,c.pack::text,c.length,p.length AS pack_length,
+                     sum(c.length) OVER (PARTITION BY c.pack) AS live_bytes,p.path,p.owner::text
               FROM {schema}.chunks c JOIN {schema}.packs p ON p.id=c.pack
               ORDER BY c.tenant,c.catalog,c.name) t'''))
 
@@ -88,16 +93,15 @@ def qualify(output, command):
         unavailable = False
         try:
             catalogs = json.loads(sql(f"SELECT json_object_agg(catalog::text,source->>'database') FROM {schema}.catalogs"))
+            offline_ids = {f.sql(f'SELECT catalog_id::text FROM {f.name}.pgderive_tenant_owner').strip() for f in fixtures[:2]}
             for tick in range(8):
                 advance(streams, 100+tick)
                 initial = manifest()
-                if verify_packs(initial, catalogs):
+                if relocation_candidates(initial, offline_ids):
                     break
             else:
                 raise AssertionError('no pack shared by catalogs in independent source databases')
             check(fixtures)
-            (output/'manifest-before.json').write_text(json.dumps(initial, indent=2))
-            offline_ids = {f.sql(f'SELECT catalog_id::text FROM {f.name}.pgderive_tenant_owner').strip() for f in fixtures[:2]}
             for fixture in fixtures[:2]:
                 fixture.close_sql_session()
             sql(f'ALTER DATABASE {databases[0]} ALLOW_CONNECTIONS false')
@@ -108,14 +112,33 @@ def qualify(output, command):
                 for row in rows), timeout=60)
             # Capture the stable retained objects after DB0's query tasks drain;
             # logical cleanup already in flight may legitimately finish first.
-            before = {(r['catalog'], r['name']): r for r in manifest() if r['catalog'] in offline_ids}
+            stable = manifest()
+            (output/'manifest-before.json').write_text(json.dumps(stable, indent=2))
+            eligible = relocation_candidates(stable, offline_ids)
+            assert eligible, 'shared pack no longer eligible after DB0 drain'
+            for pack in eligible:
+                members = [r for r in stable if r['pack'] == pack]
+                assert len({catalogs[r['catalog']] for r in members}) > 1
+                assert len({r['owner'] for r in members}) == 1
+            before = {(r['catalog'], r['name']): r for r in stable if r['catalog'] in offline_ids}
             assert before, 'offline source has no durable objects'
+            # An acknowledged commit need not have checkpointed or reclaimed any
+            # bytes. Observe the physical precondition under the collection lock.
+            deadline = time.monotonic() + 120
+            turn = 0
+            while True:
+                advance(streams[1:], 200+turn)
+                turn += 1
+                rows = manifest()
+                fragmented = {r['pack'] for r in rows if r['pack'] in eligible
+                              and 2*r['live_bytes'] < r['pack_length']}
+                if fragmented:
+                    break
+                assert time.monotonic() < deadline, 'no fragmented shared pack after healthy updates'
+            (output/'manifest-fragmented.json').write_text(json.dumps(rows, indent=2))
             finish_transaction(barrier, 'COMMIT')
-            # Keep the healthy sources progressing while collecting. Stop as
-            # soon as relocation is witnessed in the central manifest.
+            advance(streams[1:], 200+turn)
             for turn in range(24):
-                if turn < 8:
-                    advance(streams[1:], 200+turn)
                 # The unavailable source config must still collect through
                 # its independently configured manifest endpoint.
                 result = subprocess.run([str(pathlib.Path(command[0]).with_name('pgderive')),
@@ -125,6 +148,7 @@ def qualify(output, command):
                 result.check_returncode()
                 after = manifest()
                 moved = [r for r in after if (r['catalog'], r['name']) in before
+                         and before[r['catalog'], r['name']]['pack'] in fragmented
                          and r['path'] != before[r['catalog'], r['name']]['path']]
                 if moved:
                     break
