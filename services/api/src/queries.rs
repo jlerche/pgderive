@@ -23,7 +23,6 @@ const SCHEMA: &str = "
         created_at timestamptz NOT NULL DEFAULT now(),
         operational jsonb,
         error_diagnostic jsonb,
-        output_count jsonb,
         observed_at timestamptz,
         created_by text,
         desired_state text NOT NULL DEFAULT 'running' CHECK(desired_state IN ('running','paused')),
@@ -39,7 +38,7 @@ pub async fn initialize(database: &pgderive::SqlConnection) -> anyhow::Result<()
 }
 
 pub async fn validate_schema(database: &pgderive::SqlConnection) -> anyhow::Result<()> {
-    database.query("SELECT operational,error_diagnostic,output_count,observed_at,created_by,desired_state,generation,operation,pending_definition FROM maintained_queries LIMIT 0", &[])
+    database.query("SELECT operational,error_diagnostic,observed_at,created_by,desired_state,generation,operation,pending_definition FROM maintained_queries LIMIT 0", &[])
         .await.context("incompatible maintained query schema; recreate the development control database")?;
     Ok(())
 }
@@ -71,7 +70,6 @@ pub struct Query {
     created_by: Option<String>,
     destination_table: String,
     operational: Option<serde_json::Value>,
-    output_count: serde_json::Value,
     observation_age_seconds: Option<f64>,
 }
 
@@ -86,7 +84,6 @@ fn query(row: &Row) -> Query {
         created_by: row.get("created_by"),
         destination_table: format!("{}.results", crate::execution::catalog(row.get("id"))),
         operational: row.get("operational"),
-        output_count: crate::output_counts::summary(row),
         observation_age_seconds: row.get("observation_age_seconds"),
         connection_name: row.get("connection_name"),
         connection_endpoint: row.get("connection_endpoint"),
@@ -103,7 +100,7 @@ fn query(row: &Row) -> Query {
     }
 }
 const SELECT: &str = "SELECT id,created_by,connection_id,name,sql_text,publication,generation,operation,
-    pending_definition,error,error_diagnostic,output_count,{OPERATIONAL} AS operational,{COUNT_AGE}, (to_jsonb(created_at)#>>'{}') AS created_at_text,
+    pending_definition,error,error_diagnostic,{OPERATIONAL} AS operational, (to_jsonb(created_at)#>>'{}') AS created_at_text,
     EXTRACT(epoch FROM clock_timestamp()-observed_at)::double precision AS observation_age_seconds, (SELECT c.name FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_name, (SELECT c.endpoint FROM connections c WHERE c.id=maintained_queries.connection_id AND c.organization_id=maintained_queries.organization_id) AS connection_endpoint, CASE WHEN state IN ('running','provisioning') AND
     COALESCE(heartbeat,created_at) < now()-interval '10 seconds' THEN 'recovering' ELSE state END AS observed_state
     FROM maintained_queries WHERE organization_id=$1";
@@ -114,9 +111,7 @@ fn select(include_history: bool) -> String {
     } else {
         "operational - 'publication_history'"
     };
-    SELECT
-        .replace("{COUNT_AGE}", crate::output_counts::AGE)
-        .replace("{OPERATIONAL}", operational)
+    SELECT.replace("{OPERATIONAL}", operational)
 }
 
 pub async fn list(

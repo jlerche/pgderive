@@ -1,8 +1,7 @@
-import { Activity, ChevronDown, HardDrive, Rows3, Timer } from "lucide-react";
+import { Activity, ChevronDown, HardDrive, Timer } from "lucide-react";
 import React from "react";
-import { useObservationClock, useLiveResource } from "./resources.js";
+import { useObservationClock } from "./resources.js";
 import { observationHealth, publicationLag } from "./operational-values.js";
-import { outputCount } from "./output-count.js";
 import { PublicationHistory, publicationBuckets } from "./publication-history.jsx";
 import { byteSize, CopyButton, InfoTip, RelativeTime } from "./console-controls.jsx";
 
@@ -22,11 +21,9 @@ export function timestamp(value) {
   return Number.isNaN(date.getTime()) ? "Not available" : date.toLocaleString();
 }
 
-export function OperationalOverview({ query, path, requestedAt, requestError, user }) {
-  const { value: output, error: outputError, requestedAt: countRequestedAt } = useLiveResource(path + "/output", query.state === "running" ? 30000 : 2000);
+export function OperationalOverview({ query, requestedAt, requestError, user }) {
   const observationNow = useObservationClock();
   const wallNow = Date.now();
-  const count = outputCount(output, Math.max(0, observationNow - (countRequestedAt ?? observationNow)), Boolean(outputError));
   const observation = query.operational;
   const { age, healthy, stale, label: healthLabel } = observationHealth(query, observationNow, requestedAt, requestError);
   const buckets = publicationBuckets(observation);
@@ -37,7 +34,7 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
   const noSourceChanges = lag == null && healthy && Boolean(observation.end_lsn) && !observation.commit_lsn;
   const lagText = lag == null ? (noSourceChanges ? "Idle" : "—")
     : lag < 1000 ? lag + " ms" : (lag / 1000).toFixed(1) + " s";
-  const showRetainedMetric = rate == null && observation?.retained_wal_bytes != null;
+  const showRetainedMetric = observation?.retained_wal_bytes != null;
   const lagNote = noSourceChanges ? "No source changes published"
     : healthy ? (lag == null ? "Awaiting first sample" : caughtUp ? "Up to date" : "Observed " + Math.floor(age) + "s ago")
     : (stale || query.state === "running" ? healthLabel : null);
@@ -47,9 +44,6 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
     <div className="metric-grid">
       <Metric icon={Timer} label="Last publication lag" value={lagText} note={lagNote}>
         Time from the latest published source commit to the progress write inside its publication transaction. Idle means no source changes have been published.
-      </Metric>
-      <Metric icon={Rows3} label="Result rows" value={count.text} note={count.label}>
-        {output?.ready ? <>Exact count measured {timestamp(output.measured_at)} at {output.end_lsn}.</> : "Counts are collected in the background with a three-second statement limit."}
       </Metric>
       {rate != null && <Metric icon={Activity} label="Throughput" value={rate + " changes/s"} note={stale ? "Last observed minute" : "Previous completed minute"}>
         Published source row changes per second over the previous completed minute.
@@ -81,7 +75,6 @@ export function OperationalOverview({ query, path, requestedAt, requestError, us
           <Entry label="Source observation" value={observation?.source_observed_at && <RelativeTime value={observation.source_observed_at} now={wallNow} />} />
           <Entry label="Replication slot">{observation?.slot_name && <div className="slot-value"><code title={observation.slot_name}>{observation.slot_name}</code><CopyButton value={observation.slot_name} label="Copy replication slot name" /></div>}</Entry>
           <Entry label="WAL distance" value={observation?.wal_distance_bytes != null && observation.wal_distance_bytes !== observation.retained_wal_bytes ? byteSize(observation.wal_distance_bytes) : null} />
-          {!showRetainedMetric && <Entry label="Retained WAL" value={observation?.retained_wal_bytes != null ? byteSize(observation.retained_wal_bytes) : null} />}
         </dl>
       </details>}
       </section>

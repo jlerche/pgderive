@@ -6,9 +6,7 @@ import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useObservationClock, useLiveResource } from "./resources.js";
 import { StatusBadge, queryStatuses } from "./status.jsx";
 import { observationHealth } from "./operational-values.js";
-import { outputCount } from "./output-count.js";
 import { ConnectionEndpoint } from "./connection-details.jsx";
-import { timestamp } from "./operational.jsx";
 
 export function Queries({ connectionId = null }) {
   const { organizationId, base } = useOutletContext();
@@ -38,7 +36,7 @@ export function Queries({ connectionId = null }) {
   return <>
     <div className="page-heading"><div>{connectionId ? <h2>Queries</h2> : <h1>Queries</h1>}</div><Link className="button" to={create}><Plus />New query</Link></div>
     {error && <p role="alert">{error}</p>}
-    {!scoped && !error && <TableLoading label="Loading queries" columns={connectionId ? 5 : 6} />}
+    {!scoped && !error && <TableLoading label="Loading queries" columns={connectionId ? 4 : 5} />}
     {scoped && <>
       {scoped.length === 0 ? <div className="empty-state"><FileCode className="empty-icon" /><h2>Create your first query</h2><p>Choose a connection and write the SQL you want Pgderive to maintain.</p><Link to={create}>New query <ChevronRight /></Link></div> : <>
         <div className="query-list-filters" role="search" aria-label="Filter queries">
@@ -51,13 +49,12 @@ export function Queries({ connectionId = null }) {
         </div>
         <p className="field-help" role="status">{items.length} of {scoped.length} {scoped.length === 1 ? "query" : "queries"}{error ? " · Refresh failed; showing the last loaded list." : ""}</p>
         {items.length === 0 ? <div className="empty-state"><FileCode className="empty-icon" /><h2>No matching queries</h2><p>Try another search or status.</p><button className="secondary" onClick={clear}>Clear filters</button></div> : <div className="table-wrap"><table className="query-list-table linked-rows">
-          <thead><tr><th scope="col">Name</th><th scope="col">Status</th>{!connectionId && <th scope="col">Connection</th>}<th scope="col" className="numeric">Rows</th><th scope="col">Last source commit</th><th scope="col">Created</th></tr></thead>
+          <thead><tr><th scope="col">Name</th><th scope="col">Status</th>{!connectionId && <th scope="col">Connection</th>}<th scope="col">Last source commit</th><th scope="col">Created</th></tr></thead>
           <tbody>{items.map((query) => <tr key={query.id}>
             <td><Link className="row-link" to={base + "/queries/" + query.id}>{query.name}</Link><span className="query-list-secondary">Publication: {query.publication}</span></td>
             <td><StatusBadge state={query.state} />{query.state === "running" && !observationHealth(query, observationNow, requestedAt, error).stale &&
               query.operational?.idle_wal_warning && <div className="field-help">Idle query retaining WAL</div>}</td>
             {!connectionId && <td><Link className="connection-link" to={base + "/connections/" + query.connection_id}>{query.connection_name}</Link><ConnectionEndpoint endpoint={query.connection_endpoint} /></td>}
-            <CountCell count={query.output_count} elapsedMs={Math.max(0, observationNow - (requestedAt ?? observationNow))} failed={Boolean(error)} />
             <td>{query.operational?.source_commit_at
               ? <RelativeTime value={query.operational.source_commit_at} now={wallNow} />
               : <span className="muted">—</span>}
@@ -68,9 +65,4 @@ export function Queries({ connectionId = null }) {
       </>}
     </>}
   </>;
-}
-
-function CountCell({ count, elapsedMs, failed }) {
-  const value = outputCount(count, elapsedMs, failed);
-  return <td className="numeric" title={count?.ready ? `Measured ${timestamp(count.measured_at)} · source position ${count.end_lsn}` : undefined}>{value.text}<span className="query-list-secondary">{value.label}</span></td>;
 }

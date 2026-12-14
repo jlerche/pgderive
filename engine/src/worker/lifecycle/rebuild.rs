@@ -14,17 +14,21 @@ use serde_json::Value;
 
 /// Bootstrap a fresh generation, atomically switch its public result, and retire the old one.
 ///
+/// Supply the original positive control generation across all retries of one edit.
+/// Standalone CLI calls use None to explicitly request a new snapshot.
+///
 /// # Errors
 /// Rejects ownership, unsupported SQL, changed pending semantics or failed cutover/retirement.
-pub async fn rebuild(config: &Config) -> Result<Value> {
+pub async fn rebuild(config: &Config, request: Option<i64>) -> Result<Value> {
+    ensure!(request.is_none_or(|id| id > 0), "invalid rebuild request");
     let mut config = config.clone();
     let runtime = std::sync::Arc::new(crate::storage::tenant::Registry::default());
     config.storage_runtime = std::sync::Arc::downgrade(&runtime);
-    let result = Box::pin(rebuild_owned(&config)).await;
+    let result = Box::pin(rebuild_owned(&config, request)).await;
     drop(config);
     crate::outcome::combine(result, runtime.close().await, "tenant storage administrative drain")
 }
-async fn rebuild_owned(config: &Config) -> Result<Value> {
+async fn rebuild_owned(config: &Config, request: Option<i64>) -> Result<Value> {
     ensure!(
         config
             .worker
@@ -33,22 +37,28 @@ async fn rebuild_owned(config: &Config) -> Result<Value> {
         "stdout sink does not support rebuild; drop and create a fresh diagnostic stream"
     );
     let (owned, settings) = own(config).await?;
-    let owned = Box::pin(run_owned(config, &settings, owned, false)).await?;
+    let owned = Box::pin(run_owned(config, &settings, owned, Intent::Rebuild(request))).await?;
     drop(owned);
     admin::status(config).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::worker) enum Intent {
+    Create,
+    Rebuild(Option<i64>),
 }
 
 pub(in crate::worker) async fn run_owned(
     config: &Config,
     settings: &Settings,
     mut owned: Owned,
-    recreate: bool,
+    intent: Intent,
 ) -> Result<Owned> {
-    if !recreate {
+    if intent != Intent::Create {
         require_table_sink(&owned.session, settings).await?;
     }
     let signature = signature(config).await?;
-    let mut state = prepare(config, settings, &mut owned.session, &signature, recreate).await?;
+    let mut state = prepare(config, settings, &mut owned.session, &signature, intent).await?;
     if state.phase == Phase::Building {
         let generation =
             state.pending.clone().context("building lifecycle has no pending generation")?;
@@ -102,8 +112,12 @@ async fn prepare(
     settings: &Settings,
     session: &mut Session,
     signature: &str,
-    recreate: bool,
+    intent: Intent,
 ) -> Result<State> {
+    let request = match intent {
+        Intent::Rebuild(Some(id)) => id,
+        Intent::Create | Intent::Rebuild(None) => 0,
+    };
     let prior = read(&*session.client, settings).await?;
     if let Some(state) = &prior {
         ensure!(
@@ -111,16 +125,20 @@ async fn prepare(
             "logical query namespace/source configuration changed"
         );
         if state.phase == Phase::Building
-            || (state.phase == Phase::Active && !state.retired.is_empty())
+            || (state.phase == Phase::Active
+                && (!state.retired.is_empty() || (request > 0 && request == state.request)))
         {
             ensure!(
-                state.signature == signature,
+                state.signature == signature && state.request == request,
                 "pending rebuild semantics changed; resume the original SQL or drop explicitly"
             );
             return Ok(state.clone());
         }
         ensure!(state.phase != Phase::Dropping, "query removal is pending; resume drop");
-        ensure!(!recreate || state.phase == Phase::Dropped, "create requires a dropped query");
+        ensure!(
+            intent != Intent::Create || state.phase == Phase::Dropped,
+            "create requires a dropped query"
+        );
     }
     let unregistered =
         prior.is_none() && !registered(&session.client, settings, &settings.query_id).await?;
@@ -139,6 +157,7 @@ async fn prepare(
         state.active = None;
     }
     state.pending = Some(generation.clone());
+    state.request = request;
     state.signature = signature.into();
     state.phase = Phase::Building;
     let tx = session.client.transaction().await?;

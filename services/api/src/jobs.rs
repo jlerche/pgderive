@@ -68,7 +68,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
             children.remove(&id);
             database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Retry after checking source access.'),error_diagnostic=COALESCE(error_diagnostic,$3) WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation,&serde_json::to_value(crate::query_errors::stopped())?]).await?;
         }
-        let rows=database.query("SELECT * FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' OR (operation<>'run' AND state<>'failed') ORDER BY id",&[]).await?;
+        let rows=database.query("SELECT id,generation,desired_state,operation FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' OR (operation<>'run' AND state<>'failed') ORDER BY id",&[]).await?;
         for row in rows {
             let id: i64 = row.get("id");
             let generation: i64 = row.get("generation");
@@ -146,7 +146,11 @@ async fn run_owned(
     let connection: i64 = row.get("connection_id");
     let config = execution::config(row, dsn)?;
     if row.get::<_, &str>("operation") == "delete" {
-        pgderive::worker::drop_query(&config).await?;
+        let result = pgderive::worker::drop_query(&config).await?;
+        anyhow::ensure!(
+            result["collection_passes_complete"] == true,
+            "cleanup incomplete, retry deletion"
+        );
         drop(config);
         database.execute("DELETE FROM maintained_queries WHERE id=$1 AND generation=$2 AND operation='delete'", &[&id,&generation]).await?;
         return Ok(());
@@ -166,7 +170,12 @@ async fn run_owned(
         ))
         .await?;
     if row.get::<_, &str>("operation") == "rebuild" {
-        let observation = crate::observations::summary(&pgderive::worker::rebuild(&config).await?);
+        let definition: serde_json::Value = row.try_get("pending_definition")?;
+        let request = definition["request"]
+            .as_i64()
+            .context("missing rebuild request")?;
+        let observation =
+            crate::observations::summary(&pgderive::worker::rebuild(&config, Some(request)).await?);
         let updated=database.execute("UPDATE maintained_queries SET name=pending_definition->>'name',sql_text=pending_definition->>'sql',pending_definition=NULL,operation='run',state='provisioning',operational=$3,observed_at=clock_timestamp() WHERE id=$1 AND generation=$2 AND operation='rebuild'", &[&id,&generation,&observation]).await?;
         if updated == 0 {
             drop(config);

@@ -51,7 +51,9 @@ async fn prepare_initial(
 ) -> Result<Initial> {
     let state = lifecycle::startup_state(&*owned.session.client, settings).await?;
     if !restart && state.as_ref().is_some_and(State::recreatable) {
-        let owned = Box::pin(lifecycle::rebuild_owned(config, settings, owned, true)).await?;
+        let owned =
+            Box::pin(lifecycle::rebuild_owned(config, settings, owned, lifecycle::Intent::Create))
+                .await?;
         return Ok(Initial { owned, resolved: None });
     }
     let session = &mut owned.session;

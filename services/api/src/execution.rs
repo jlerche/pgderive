@@ -41,7 +41,7 @@ pub fn config(row: &tokio_postgres::Row, metadata_dsn: &str) -> Result<pgderive:
         "worker":{"tenant_id":org,"catalog_schema":catalog(id),"query_id":format!("query_{id}"),
             "sink_table":"results","object_prefix":format!("query_{id}"),"block_rows":4096,
             "maintenance_ticks":0,"retry_attempts":4,"retry_delay_ms":250,"max_transactions":0,
-            "checkpoint_interval_ms":1000,"query":{"sql":sql}}
+            "health":{"retained_wal_alert_bytes":67_108_864,"backlog_alert_bytes":67_108_864},"query":{"sql":sql}}
     }))?)
 }
 

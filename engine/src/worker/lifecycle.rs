@@ -7,7 +7,7 @@ use crate::Config;
 use anyhow::{Context, Result, ensure};
 pub use control::drop_query;
 pub use rebuild::rebuild;
-pub(super) use rebuild::{registered, run_owned as rebuild_owned};
+pub(super) use rebuild::{Intent, registered, run_owned as rebuild_owned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_postgres::{GenericClient, Transaction};
@@ -34,6 +34,7 @@ pub(super) struct State {
     base: Base,
     active: Option<Generation>,
     pending: Option<Generation>,
+    request: i64,
     signature: String,
     phase: Phase,
     retired: Vec<Generation>,
@@ -57,6 +58,7 @@ impl State {
             base: Base::new(config, settings),
             active: Some(Generation::original(config, settings)),
             pending: None,
+            request: 0,
             signature: String::new(),
             phase: Phase::Active,
             retired: Vec::new(),

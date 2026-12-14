@@ -80,7 +80,7 @@ function PasswordRotation({ connection, path, detail }) {
   }
   return <section className="publication-setup"><h2>Rotate PostgreSQL password</h2>
     <p>Change the password for <strong>{connection.endpoint?.user}</strong> in PostgreSQL first, then save it here. Pgderive verifies the new password before saving it encrypted. The database, role and transport stay the same.</p>
-    <p className="field-help">Running queries briefly restart and resume their durable progress. Paused queries stay paused; failed queries need Retry. No results or replication slots are rebuilt. Wait for any pending query operation to finish first.</p>
+    <p className="field-help">Running queries briefly restart and resume their durable progress. Paused queries stay paused; failed queries need Retry. No results or replication slots are rebuilt. You can repair credentials while a pause is pending. Wait for active restarts, rebuilds or deletions to finish.</p>
     <form onSubmit={rotate}><label>New PostgreSQL password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" required maxLength={1024} disabled={pending} /></label>
       {error && <p role="alert">{error}</p>}
       <button disabled={pending}>{pending ? "Saving password…" : "Save password and restart running queries"}</button>

@@ -74,6 +74,7 @@ function QueryForm({ connections, loadError }) {
           <span className="field-help" id="sql-editor-help"><a href="/support/sql" target="_blank" rel="noopener">PostgreSQL syntax</a> · ⌘/Ctrl+Enter to create · 64 KiB maximum</span>
         </div>
       </fieldset>
+      <p className="field-help">Each query creates a logical replication slot. Paused and failed queries can retain WAL until disk fills. Check the source retention limit before starting. Slot loss requires a rebuild.</p>
       <QueryError error={error} sql={sql} id="query-error" connectionHref={base + "/connections/" + connectionId} />
       <div className="form-actions"><button disabled={pending || !connectionId}>{pending ? "Creating query…" : "Create query"}</button><Link to={base + "/queries"}>Cancel</Link></div>
     </form>}
@@ -116,7 +117,7 @@ export function QueryDetail() {
       {query.pending_definition && <section className="query-failure"><h2>Requested replacement: {query.pending_definition.name}</h2><pre className="sql-panel">{query.pending_definition.sql}</pre><p className="field-help inline-label">Replacement pending <InfoTip label="About the pending replacement">A failed rebuild may have published the replacement before cleanup stopped. Retry continues the operation; Delete removes all generations.</InfoTip></p></section>}
       <nav className="detail-tabs" aria-label="Query sections">{["overview", "results", "sql"].map((item) =>
         <Link key={item} to={"?view=" + item} aria-current={view === item ? "page" : undefined}>{item === "sql" ? "SQL" : item === "results" ? "Results" : "Overview"}</Link>)}</nav>
-      {view === "overview" && <OperationalOverview key={path} query={query} path={path} requestedAt={requestedAt} requestError={error} user={user} />}
+      {view === "overview" && <OperationalOverview key={path} query={query} requestedAt={requestedAt} requestError={error} user={user} />}
       {view === "results" && <QueryResults key={path} path={path + "/results"} queryId={query.id} />}
       {view === "sql" && <section><div className="section-heading"><h2>{query.pending_definition ? "Last completed definition" : "SQL"}</h2><CopyButton value={query.sql} label="Copy SQL" /></div>
         <Suspense fallback={<p role="status">Loading SQL…</p>}><SqlEditor value={query.sql} readOnly /></Suspense></section>}

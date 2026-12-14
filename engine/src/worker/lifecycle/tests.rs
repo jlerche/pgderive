@@ -6,6 +6,7 @@ fn generation(query: &str) -> Generation {
 fn state() -> State {
     State {
         version: 1,
+        request: 0,
         base: Base {
             slot: "slot".into(),
             publication: "publication".into(),

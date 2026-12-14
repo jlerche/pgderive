@@ -32,7 +32,7 @@ async fn main() -> Result<()> {
                     } else if command == "status" {
                         pgderive::worker::status(&config).await?
                     } else if command == "rebuild" {
-                        pgderive::worker::rebuild(&config).await?
+                        pgderive::worker::rebuild(&config, None).await?
                     } else {
                         pgderive::worker::drop_query(&config).await?
                     };

@@ -32,7 +32,9 @@ async fn drop_owned(config: &Config) -> Result<Value> {
         .await?
         .try_get(0)?;
     if !exists {
-        return Ok(json!({"version":1,"query_id":configured.query_id,"state":"dropped"}));
+        return Ok(
+            json!({"version":1,"query_id":configured.query_id,"state":"dropped","collection_passes_complete":true}),
+        );
     }
     drop(source);
     let (mut owned, settings) = own(config).await?;

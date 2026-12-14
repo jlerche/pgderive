@@ -39,8 +39,8 @@ pub async fn rotate(
     // here; query creation takes a shared connection lock and cannot slip past us.
     let queries = tx.query("SELECT operation,state FROM maintained_queries WHERE organization_id=$1 AND connection_id=$2 ORDER BY id FOR UPDATE", &[&org,&id]).await.map_err(failure)?;
     if queries.iter().any(|row| {
-        row.get::<_, &str>("operation") != "run"
-            || matches!(row.get::<_, &str>("state"), "pausing" | "restarting")
+        row.get::<_, &str>("state") == "restarting"
+            || (row.get::<_, &str>("operation") != "run" && row.get::<_, &str>("state") != "failed")
     }) {
         return Err(error(
             StatusCode::CONFLICT,

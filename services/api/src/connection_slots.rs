@@ -57,7 +57,7 @@ async fn observe(dsn: &str, names: &[String]) -> anyhow::Result<Vec<Value>> {
                 "BEGIN READ ONLY; SET LOCAL statement_timeout='2s'; SET LOCAL lock_timeout='500ms'",
             )
             .await?;
-        let rows=client.query("SELECT jsonb_build_object('name',wanted.name,'exists',s.slot_name IS NOT NULL,'active',s.active,'restart_lsn',s.restart_lsn::text,'confirmed_flush_lsn',s.confirmed_flush_lsn::text,'wal_status',s.wal_status,'invalidation_reason',s.invalidation_reason,'retained_wal_bytes',pg_wal_lsn_diff(pg_current_wal_lsn(),s.restart_lsn)::text,'observed_at',clock_timestamp()) FROM unnest($1::text[]) AS wanted(name) LEFT JOIN pg_catalog.pg_replication_slots s ON s.slot_name=wanted.name AND s.database=current_database() ORDER BY wanted.name",&[&names]).await?;
+        let rows=client.query("SELECT jsonb_build_object('name',wanted.name,'exists',s.slot_name IS NOT NULL,'active',s.active,'restart_lsn',s.restart_lsn::text,'confirmed_flush_lsn',s.confirmed_flush_lsn::text,'wal_status',s.wal_status,'safe_wal_size',s.safe_wal_size::text,'invalidation_reason',s.invalidation_reason,'retained_wal_bytes',pg_wal_lsn_diff(pg_current_wal_lsn(),s.restart_lsn)::text,'observed_at',clock_timestamp()) FROM unnest($1::text[]) AS wanted(name) LEFT JOIN pg_catalog.pg_replication_slots s ON s.slot_name=wanted.name AND s.database=current_database() ORDER BY wanted.name",&[&names]).await?;
         let values = rows
             .iter()
             .map(|row| row.try_get(0))

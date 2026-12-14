@@ -4,7 +4,7 @@ import { auth } from "./auth.mjs";
 import { keyAccess } from "./api-key-policy.mjs";
 
 const authHandler = toNodeHandler(auth);
-const organizationCheck = /^\/internal\/check\/api\/v1\/organizations\/([a-zA-Z0-9_-]+)(?:\/(?:connections(?:\/[0-9]+(?:\/(?:publications|slots|delete|sources|credentials))?)?|queries(?:\/[0-9]+(?:\/(?:results|output|actions|rebuild))?)?))?$/;
+const organizationCheck = /^\/internal\/check\/api\/v1\/organizations\/([a-zA-Z0-9_-]+)(?:\/(?:connections(?:\/[0-9]+(?:\/(?:publications|slots|delete|sources|credentials))?)?|queries(?:\/[0-9]+(?:\/(?:results|actions|rebuild))?)?))?$/;
 
 async function checkKey(request, response, organizationId) {
   // Explicit credentials always win, including invalid credentials. No cookie fallback.

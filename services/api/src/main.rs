@@ -10,7 +10,6 @@ mod execution;
 mod jobs;
 mod lifecycle;
 mod observations;
-mod output_counts;
 mod queries;
 mod query_edit;
 mod query_errors;
@@ -75,12 +74,10 @@ async fn organization_context(
 
 fn start_monitors(
     database: Arc<pgderive::SqlConnection>,
-    dsn: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let monitor_interval_ms = cadence::milliseconds("PGDERIVE_MONITOR_INTERVAL_MS", 30_000)?;
     let monitor_interval = std::time::Duration::from_millis(u64::from(monitor_interval_ms));
     tokio::spawn(connections::monitor(database, monitor_interval));
-    tokio::spawn(output_counts::monitor(dsn, monitor_interval_ms));
     Ok(())
 }
 
@@ -111,7 +108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let origin = std::env::var("PGDERIVE_ORIGIN")?;
     let database = Arc::new(connections::initialize(&dsn).await?);
     queries::initialize(&database).await?;
-    start_monitors(database.clone(), dsn.clone())?;
+    start_monitors(database.clone())?;
     let app = Router::new()
         .route(
             "/api/v1/organizations/{organization_id}",
@@ -160,10 +157,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}/actions",
             post(lifecycle::change),
-        )
-        .route(
-            "/api/v1/organizations/{organization_id}/queries/{id}/output",
-            get(results::output),
         )
         .route(
             "/api/v1/organizations/{organization_id}/queries/{id}/results",
