@@ -9,12 +9,12 @@ use std::{
 
 type Owner = (Arc<str>, Weak<dyn Reclaim>);
 type Allocation = dyn Any + Send + Sync;
-pub(crate) type ChargedAllocation = (Arc<Allocation>, usize);
+pub type ChargedAllocation = (Arc<Allocation>, usize);
 type Requested = BTreeMap<usize, ChargedAllocation>;
 
 /// Broken shared accounting requires draining the entire process.
 #[derive(Debug)]
-pub(crate) struct Invariant(pub(crate) &'static str);
+pub struct Invariant(pub(crate) &'static str);
 impl std::fmt::Display for Invariant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
@@ -24,7 +24,7 @@ impl std::error::Error for Invariant {}
 
 /// Admission pressure may be reclaimed by checkpointing existing memory first.
 #[derive(Debug)]
-pub(crate) struct MemoryPressure {
+pub struct MemoryPressure {
     pub(crate) required: usize,
     pub(crate) limit: usize,
     pub(crate) tenant_only: bool,
@@ -41,7 +41,7 @@ impl std::fmt::Display for MemoryPressure {
 impl std::error::Error for MemoryPressure {}
 
 /// A cache can discard unpinned retained data when another query needs capacity.
-pub(crate) trait Reclaim: Send + Sync + std::fmt::Debug {
+pub trait Reclaim: Send + Sync + std::fmt::Debug {
     fn reclaim(&self);
 }
 
@@ -59,7 +59,7 @@ pub struct Pool {
 /// Current live allocation charges used by accounting tests.
 #[cfg(test)]
 #[derive(Debug)]
-pub(crate) struct Stats {
+pub struct Stats {
     /// Current charges, including allocations pinned outside their cache.
     pub used: usize,
     /// Highest reserved charge, including weak-backed credits awaiting a sweep.
@@ -70,7 +70,7 @@ pub(crate) struct Stats {
 
 /// Cheap diagnostic credits; weak-backed retirement is sampled at most once a second.
 #[derive(Serialize)]
-pub(crate) struct Observation {
+pub struct Observation {
     limit: usize,
     tenant_limit: usize,
     used: usize,

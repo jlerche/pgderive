@@ -20,7 +20,7 @@ Map, filter and union are linear for fixed deterministic semantics:
 `d map = map(d)`, `d filter = filter(d)`, `d union = dA + dB`. Projection collisions
 must consolidate full output identities with exact intermediate coefficients.
 Errors and final coefficient overflow abort preparation, preserving the old roots.
-Implementation: `src/engine/dataflow/project.rs`, `src/engine/dataflow/expand.rs`,
+Implementation: `Project::expand` in `src/engine/dataflow/project.rs`,
 `src/engine/plan/relational/circuit.rs` and the relational worker maps. Bounded expansion is
 linear only for its explicitly admitted, deterministic finite expansion domain.
 

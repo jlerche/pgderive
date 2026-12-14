@@ -100,10 +100,6 @@ async fn minimum_selection_and_cursor_movement_borrow_pinned_identities() -> Res
     assert_eq!(CLONES.load(Ordering::Relaxed), 0);
     assert_eq!(pinned.current(), Some((&0, &Counted(0), 1)));
     CLONES.store(0, Ordering::Relaxed);
-    merged.seek_key(&0).await?;
-    assert_eq!(merged.current(), Some((&0, &Counted(0), 1)));
-    assert_eq!(CLONES.load(Ordering::Relaxed), 0);
-    CLONES.store(0, Ordering::Relaxed);
     merged.advance_span().await?;
     assert!(merged.current().is_none());
     assert_eq!(CLONES.load(Ordering::Relaxed), 0);

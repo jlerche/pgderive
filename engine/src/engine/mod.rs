@@ -15,9 +15,9 @@ pub use batch::{Batch, BatchBuilder};
 pub use zset::ZSet;
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub mod tests;
 
-pub(crate) mod search;
+pub mod search;
 
 mod batch_size;
 

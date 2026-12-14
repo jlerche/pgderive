@@ -6,7 +6,7 @@ use super::relational::Key;
 use crate::engine::value::NativeBudget;
 use crate::{
     compiler::partition::{Mode, Partition},
-    engine::dataflow::{Binary, Expand, IndexedStatistics, Project, Statistics},
+    engine::dataflow::{Binary, IndexedStatistics, Project, Statistics},
     transaction::Row,
 };
 use anyhow::{Context, Result, ensure};
@@ -51,7 +51,7 @@ pub(super) fn statistics(
     let expanded = native.clone();
     let measured = native.clone();
     let decoded = native.clone();
-    let expand = Expand::new(move |key: &Key, row: &Row, emit| {
+    let expand = Project::expand(move |key: &Key, row: &Row, emit| {
         let (base, value) = split(key)?;
         ensure!(value == order(&spec, row)?, "prefix ordering disagrees with retained row");
         let values = measure(&spec, row)?;

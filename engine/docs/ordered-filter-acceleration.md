@@ -3,7 +3,7 @@
 `Project::filter` accepts a predicate and emits unchanged full identities with
 unchanged signed coefficients. SQL Filter nodes use this constructor and seal
 their output directly. The shared sealed-edge reader handles materialization.
-Generic Project and Expand callbacks use the existing consolidator to handle
+Generic projection and expansion callbacks use the existing consolidator to handle
 collisions, reordering, expansion and cancellation of full identities.
 
 Only the filter constructor certifies ordering. Its builder verifies strictly

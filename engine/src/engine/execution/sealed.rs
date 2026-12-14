@@ -186,44 +186,6 @@ impl<K: BatchData, V: BatchData> BatchCursor for SealedCursor<K, V> {
             }
         }
     }
-    async fn seek_key(&mut self, key: &K) -> Result<()> {
-        if let CursorState::Resident(cursor) = &mut self.state {
-            return cursor.seek_key(key).await;
-        }
-        if let CursorState::Scratch { owner, reader, current, record_buffer } = &mut self.state {
-            let loaded = (|| -> Result<_> {
-                let mut replacement = BufReader::new(File::open(&owner.run.path)?);
-                let mut next = read::<K, V>(
-                    &mut replacement,
-                    owner.record_bytes,
-                    owner.run.bytes,
-                    record_buffer,
-                )?;
-                while next.as_ref().is_some_and(|((found, _), _)| found < key) {
-                    let following = read::<K, V>(
-                        &mut replacement,
-                        owner.record_bytes,
-                        owner.run.bytes,
-                        record_buffer,
-                    )?;
-                    ensure!(
-                        next.as_ref()
-                            .zip(following.as_ref())
-                            .is_none_or(|(before, after)| before.0 < after.0),
-                        "noncanonical sealed delta"
-                    );
-                    next = following;
-                }
-                Ok((replacement, next))
-            })();
-            let (replacement, next) = loaded.inspect_err(|_| {
-                owner.failed.store(true, Ordering::Relaxed);
-            })?;
-            *reader = replacement;
-            *current = next;
-        }
-        Ok(())
-    }
 }
 /// Consume one complete navigation key without splitting its semantic boundary.
 pub async fn group<K: BatchData, V: BatchData>(

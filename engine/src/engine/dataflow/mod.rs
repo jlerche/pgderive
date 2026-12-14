@@ -3,10 +3,9 @@
 //! Preparation uploads immutable objects; only local commit changes graph visibility.
 //! This is not a `PostgreSQL` durable publication or a recursive DBSP scheduler.
 mod arrangement;
-mod expand;
 mod group;
 mod join;
-pub use group::{Group, GroupCursor, GroupFuture, GroupInput};
+pub use group::{Group, GroupCursor, GroupInput};
 mod partition;
 mod project;
 mod runtime;
@@ -15,15 +14,14 @@ mod statistics;
 #[path = "tests/sum_fixture.rs"]
 mod sum;
 pub use arrangement::Arrangement;
-pub use expand::Expand;
 pub use join::Join;
 pub use partition::{Partition, PartitionWork};
 pub use project::Project;
-pub use runtime::{Graph, PreparedGraph, PreparedMaintenance, Unregistered};
+pub use runtime::{Graph, PreparedGraph, PreparedMaintenance};
 pub use statistics::{Additive, MAX_WIDTH as MAX_STATISTICS_WIDTH, Statistics};
-pub(crate) use statistics::{SnapshotFold, StatisticsOutput};
+pub use statistics::{SnapshotFold, StatisticsOutput};
 #[cfg(test)]
-pub use sum::{GroupSum, SumDelta, SumState};
+pub use sum::{GroupSum, SumState};
 
 /// One complete logical delta batch at a tick. Empty batches still carry time.
 #[derive(Debug, Clone)]
@@ -101,9 +99,9 @@ mod run_locality_tests;
 mod indexed_statistics;
 pub use indexed_statistics::IndexedStatistics;
 mod binary;
-pub use binary::{Binary, BinaryFuture, BinaryInput};
+pub use binary::{Binary, BinaryInput};
 
-pub(crate) use partition::WorkOutput;
+pub use partition::WorkOutput;
 
 #[cfg(test)]
 #[path = "tests/filter.rs"]

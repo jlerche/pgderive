@@ -29,9 +29,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
         let nonlinear = plan
             .nodes
             .iter()
-            .filter(|n| {
-                !matches!(n.kind, Kind::Source | Kind::Project | Kind::Expand | Kind::Union)
-            })
+            .filter(|n| !matches!(n.kind, Kind::Source | Kind::Project | Kind::Union))
             .collect::<Vec<_>>();
         for node in &nonlinear {
             if !matches!(execution.operators.get(&node.id), Some(Operator::Statistics(_))) {
@@ -143,17 +141,9 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
             }
             return Ok(());
         }
-        let contributions = self.emitted.entry(node.id.clone()).or_default();
-        let output = match self.execution.operators.get(&node.id) {
-            Some(Operator::Project(op)) => {
-                Some(op.evaluate_sealed_counted(batch, self.limits, contributions).await?)
-            }
-            Some(Operator::Expand(op)) => {
-                Some(op.evaluate_sealed_counted(batch, self.limits, contributions).await?)
-            }
-            _ => None,
-        };
-        if let Some(output) = output {
+        if let Some(Operator::Project(op)) = self.execution.operators.get(&node.id) {
+            let contributions = self.emitted.entry(node.id.clone()).or_default();
+            let output = op.evaluate_sealed_counted(batch, self.limits, contributions).await?;
             self.feed(&node.id, output).await?;
         }
         Ok(())
@@ -175,9 +165,11 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
         let execution = Arc::clone(&self.execution);
         let plan = execution.plan.definition();
         self.seed_constants(&plan.nodes).await?;
-        for node in plan.nodes.iter().filter(|n| {
-            !matches!(n.kind, Kind::Source | Kind::Project | Kind::Expand | Kind::Union)
-        }) {
+        for node in plan
+            .nodes
+            .iter()
+            .filter(|n| !matches!(n.kind, Kind::Source | Kind::Project | Kind::Union))
+        {
             let output = if let Some(fold) = self.folds.remove(&node.id) {
                 fold.finish()?
             } else {
@@ -282,7 +274,7 @@ impl<K: BatchData, V: BatchData> super::super::Relational<K, V> {
 mod tests {
     use super::*;
     use crate::engine::{
-        dataflow::Expand,
+        dataflow::Project,
         plan::{Arrangement, Definition, Settings, Source},
     };
     fn query(
@@ -339,14 +331,14 @@ mod tests {
         for limit in [5, 6] {
             let operators = BTreeMap::from([(
                 "output".into(),
-                Operator::Expand(Expand::new(|_, _, emit| {
+                Operator::Project(Project::expand(|_, _, emit| {
                     emit((1, 2))?;
                     emit((1, 2))?;
                     emit((1, 2))
                 })),
             )]);
             let query = query(
-                Kind::Expand,
+                Kind::Project,
                 vec!["source".into()],
                 operators,
                 Limits { contributions: limit, ..Limits::default() },

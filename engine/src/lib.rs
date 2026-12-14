@@ -2,11 +2,12 @@
 
 mod acknowledged;
 pub(crate) mod catalog;
-pub mod compiler;
+pub(crate) mod compiler;
+pub use compiler::SourceSpan;
 mod configuration;
 mod connection;
 mod diagnostics;
-pub mod engine;
+pub(crate) mod engine;
 mod harness;
 mod listener;
 mod numeric;

@@ -2,7 +2,7 @@
 use super::relational::Key;
 use crate::{
     compiler::partition::{Function, Mode, Partition, statistics},
-    engine::dataflow::{Expand, Project, Statistics},
+    engine::dataflow::{Project, Statistics},
     transaction::Row,
 };
 use anyhow::{Context, Result, ensure};
@@ -23,9 +23,9 @@ fn width(spec: &Partition) -> Result<usize> {
     };
     Ok(keys.len())
 }
-pub(super) fn input(spec: &Partition) -> Expand<Key, Row, Key, Row> {
+pub(super) fn input(spec: &Partition) -> Project<Key, Row, Key, Row> {
     let spec = spec.clone();
-    Expand::new(move |key: &Key, row: &Row, emit| {
+    Project::expand(move |key: &Key, row: &Row, emit| {
         ensure!(key.len() == width(&spec)?, "distinct group key width mismatch");
         ensure!(
             !row.contains_key(MEMBER) && !row.contains_key(COUNT),

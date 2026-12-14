@@ -86,7 +86,7 @@ pub(super) fn validate<K: BatchData, V: BatchData>(
                 maintained.contains(&node.id) && maintained.contains(&node.inputs[0]),
                 "operator requires retained input and state"
             ),
-            Operator::Project(_) | Operator::Expand(_) => {}
+            Operator::Project(_) => {}
         }
     }
     ensure!(callbacks == operators.len(), "relational callbacks differ from declarations");

@@ -33,7 +33,7 @@ async fn input_spills_merge_with_bounded_fanin_and_finalize_only_after_seal() ->
     Ok(())
 }
 #[tokio::test]
-async fn resident_and_spilled_cursors_seek_backwards_and_pin_owned_scratch() -> Result<()> {
+async fn spilled_cursor_pins_owned_scratch() -> Result<()> {
     let batch = Batch::from_updates((0..10).flat_map(|key| [((key, 0), 1), ((key, 1), 1)]))?;
     let mut builder = Consolidator::new(limits())?;
     for (tuple, weight) in batch.iter() {
@@ -44,18 +44,6 @@ async fn resident_and_spilled_cursors_seek_backwards_and_pin_owned_scratch() -> 
         Storage::Scratch(owner) => owner.run.path.clone(),
         Storage::Resident(_) => anyhow::bail!("fixture did not spill"),
     };
-    for sealed in [Sealed::from(batch), scratch.clone()] {
-        let mut cursor = sealed.cursor().await?;
-        cursor.seek_key(&3).await?;
-        cursor.advance().await?;
-        assert_eq!(cursor.current().map(|(key, value, _)| (*key, *value)), Some((3, 1)));
-        cursor.seek_key(&3).await?;
-        assert_eq!(cursor.current().map(|(key, value, _)| (*key, *value)), Some((3, 0)));
-        for target in [7, 1, 12, 0, 9] {
-            cursor.seek_key(&target).await?;
-            assert_eq!(cursor.current().map(|(key, _, _)| *key), (target < 10).then_some(target));
-        }
-    }
     let cursor = scratch.cursor().await?;
     drop(scratch);
     assert!(path.exists());
@@ -148,34 +136,27 @@ async fn sealed_statistics_finalize_once_after_all_group_contributions() -> Resu
 }
 
 #[tokio::test]
-async fn corrupt_scratch_open_and_seek_preserve_failure_evidence() -> Result<()> {
+async fn corrupt_scratch_open_preserves_failure_evidence() -> Result<()> {
     use std::io::{Seek as _, Write as _};
-    for seek in [false, true] {
-        let mut builder = Consolidator::new(limits())?;
-        for key in 0..10 {
-            builder.add((key, key), 1)?;
-        }
-        let sealed = builder.seal()?;
-        let path = match &sealed.storage {
-            Storage::Scratch(owner) => owner.run.path.clone(),
-            Storage::Resident(_) => anyhow::bail!("fixture did not spill"),
-        };
-        let mut cursor = if seek { Some(sealed.cursor().await?) } else { None };
-        let mut file = std::fs::OpenOptions::new().write(true).open(&path)?;
-        file.seek(std::io::SeekFrom::Start(4))?;
-        file.write_all(&[0; 32])?;
-        file.flush()?;
-        if let Some(cursor) = &mut cursor {
-            assert!(cursor.seek_key(&9).await.is_err());
-            assert_eq!(cursor.current().map(|(key, _, _)| *key), Some(0));
-        } else {
-            assert!(sealed.cursor().await.is_err());
-        }
-        drop(cursor);
-        drop(sealed);
-        assert!(path.exists());
-        std::fs::remove_dir_all(path.parent().context("scratch parent missing")?)?;
+
+    let mut builder = Consolidator::new(limits())?;
+    for key in 0..10 {
+        builder.add((key, key), 1)?;
     }
+    let sealed = builder.seal()?;
+    let path = match &sealed.storage {
+        Storage::Scratch(owner) => owner.run.path.clone(),
+        Storage::Resident(_) => anyhow::bail!("fixture did not spill"),
+    };
+
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path)?;
+    file.seek(std::io::SeekFrom::Start(4))?;
+    file.write_all(&[0; 32])?;
+    file.flush()?;
+    assert!(sealed.cursor().await.is_err());
+    drop(sealed);
+    assert!(path.exists());
+    std::fs::remove_dir_all(path.parent().context("scratch parent missing")?)?;
     Ok(())
 }
 
@@ -200,7 +181,6 @@ async fn whole_record_truncation_is_not_clean_eof() -> Result<()> {
             assert!(sealed.cursor().await.is_err());
         } else {
             let mut cursor = sealed.cursor().await?;
-            assert!(cursor.seek_key(&10).await.is_err());
             assert!(cursor.advance().await.is_err());
             assert!(cursor.advance().await.is_err());
             assert_eq!(cursor.current().map(|(key, _, _)| *key), Some(0));

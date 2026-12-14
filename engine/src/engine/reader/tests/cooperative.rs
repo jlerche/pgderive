@@ -56,9 +56,6 @@ impl BatchCursor for Counted {
         self.rows.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
-    async fn seek_key(&mut self, key: &i64) -> Result<()> {
-        self.cursor.seek_key(key).await
-    }
 }
 #[derive(Debug, PartialEq, Eq)]
 struct Costs {

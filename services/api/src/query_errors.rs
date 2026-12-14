@@ -123,7 +123,7 @@ pub fn classify(error: &anyhow::Error, validation: bool) -> Diagnostic {
             database.and_then(tokio_postgres::error::DbError::position)
     {
         diagnostic.position = Some(*position);
-    } else if query && let Some(span) = error.downcast_ref::<pgderive::compiler::SourceSpan>() {
+    } else if query && let Some(span) = error.downcast_ref::<pgderive::SourceSpan>() {
         diagnostic.position = Some(span.start);
         diagnostic.end_position = Some(span.end);
     }

@@ -25,9 +25,6 @@ impl<K: BatchData, V: BatchData> Execution<K, V> {
             Operator::Project(operator) => {
                 return operator.evaluate_sealed(input, self.limits).await;
             }
-            Operator::Expand(operator) => {
-                return operator.evaluate_sealed(input, self.limits).await;
-            }
             // Prefix summaries can depend on several navigation keys. Keep their
             // complete logical input together under their explicit existing limit.
             Operator::IndexedStatistics(operator) => {

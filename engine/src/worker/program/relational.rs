@@ -95,7 +95,7 @@ fn bind(
         }
         Node::LookupInput { spec, .. } => Operator::Project(super::lookup::input(spec)),
         Node::Lookup { spec, .. } => Operator::Partition(lookup_operator(spec, settings)),
-        Node::Expand { series, .. } => Operator::Expand(expand(series)),
+        Node::Expand { series, .. } => Operator::Project(expand(series)),
         Node::Filter { predicate, .. } => Operator::Project(filter(predicate)),
         Node::Map { computed, .. } => Operator::Project(map(computed)),
         Node::PartitionBy { keys, .. } => Operator::Project(partition_by(keys, native.clone())),
@@ -119,7 +119,7 @@ fn bind(
         Node::LeftJoinInput { spec, .. } => Operator::Project(super::left_join::input(spec)),
         Node::LeftJoin { spec, .. } => Operator::Group(super::group_cursor::left_join(spec)?),
         Node::DistinctInput { spec, .. } => {
-            Operator::Expand(super::distinct_statistics::input(spec))
+            Operator::Project(super::distinct_statistics::input(spec))
         }
         Node::DistinctCounts { spec, .. } => {
             Operator::Statistics(super::distinct_statistics::counts(spec))
@@ -135,7 +135,7 @@ fn bind(
         }
         Node::TopKInput { spec, .. } => Operator::Project(super::topk::input(spec)),
         Node::TopK { spec, .. } => Operator::Ordered(super::topk::operator(spec)),
-        Node::OrderedInput { spec, .. } => Operator::Expand(super::ordered::input(spec)),
+        Node::OrderedInput { spec, .. } => Operator::Project(super::ordered::input(spec)),
         Node::OrderedFirst { spec, .. } => Operator::Ordered(super::ordered::first(spec)),
         Node::OrderedGroup { .. } => Operator::Project(super::ordered::group()),
         Node::OrderedFinalize { spec, .. } => Operator::Partition(super::ordered::finalize(spec)),
@@ -186,12 +186,10 @@ fn filter(predicate: &crate::compiler::Predicate) -> Project<Key, Row, Key, Row>
     Project::filter(move |_: &Key, row: &Row| predicate.qualifies(row))
 }
 
-fn expand(
-    series: &crate::compiler::expansion::Series,
-) -> crate::engine::dataflow::Expand<Key, Row, Key, Row> {
+fn expand(series: &crate::compiler::expansion::Series) -> Project<Key, Row, Key, Row> {
     use crate::compiler::expansion::{FIELD, ORDINAL};
     let series = series.clone();
-    crate::engine::dataflow::Expand::new(move |key: &Key, row: &Row, emit| {
+    Project::expand(move |key: &Key, row: &Row, emit| {
         for (value, ordinal) in series.values() {
             let mut expanded = row.clone();
             ensure!(

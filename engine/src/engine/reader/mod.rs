@@ -1,6 +1,6 @@
 //! Fallible readers over immutable canonical memory and object batches.
 mod bounded;
-pub(crate) const READ_CONCURRENCY: usize = 32;
+pub const READ_CONCURRENCY: usize = 32;
 mod cache;
 mod compression;
 mod cursor;
@@ -9,23 +9,23 @@ mod hybrid;
 pub use hybrid::{CacheConfig, EncodedCache};
 mod index;
 mod object;
-pub(crate) mod packing;
+pub mod packing;
 mod reachability;
 mod slices;
 mod streaming;
 #[cfg(test)]
 mod upload;
-pub(crate) mod work;
+pub mod work;
 pub use streaming::WriteLimits;
 
 use super::Batch;
 use anyhow::Result;
-pub(crate) use cache::points::{CacheScope, KeyIdentity, PointRows, Points};
-pub use cache::{BlockCache, CacheStats, ReadStats};
-pub(crate) use cache::{ReadAhead, ReadGuard};
+pub use cache::points::{CacheScope, KeyIdentity, PointRows, Points};
+pub use cache::{BlockCache, CacheStats};
+pub use cache::{ReadAhead, ReadGuard};
 pub use cursor::Cursor;
 pub use object::{ObjectBatch, ObjectRef};
-pub(crate) use object::{SelectedBlock, valid_namespace};
+pub use object::{SelectedBlock, valid_namespace};
 use serde::{Serialize, de::DeserializeOwned};
 use std::future::Future;
 
@@ -99,8 +99,6 @@ pub trait BatchCursor: Send {
     }
     /// Advance one full tuple.
     fn advance(&mut self) -> impl Future<Output = Result<()>> + Send;
-    /// Seek to the first key greater than or equal to the target.
-    fn seek_key(&mut self, key: &Self::Key) -> impl Future<Output = Result<()>> + Send;
 }
 
 impl<K: BatchData, V: BatchData> BatchCursor for Cursor<K, V> {
@@ -117,9 +115,6 @@ impl<K: BatchData, V: BatchData> BatchCursor for Cursor<K, V> {
     }
     async fn advance(&mut self) -> Result<()> {
         Self::advance(self).await
-    }
-    async fn seek_key(&mut self, key: &K) -> Result<()> {
-        Self::seek_key(self, key).await
     }
 }
 

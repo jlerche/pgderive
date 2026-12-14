@@ -1,6 +1,6 @@
 //! Durable acyclic source/project/join circuits with explicitly registered state.
 mod circuit;
-pub(crate) use circuit::bootstrap::Bootstrap;
+pub use circuit::bootstrap::Bootstrap;
 mod flush;
 mod persistence;
 mod streamed;
@@ -10,7 +10,7 @@ use crate::{
     engine::{
         Batch,
         dataflow::{
-            Arrangement, Binary, Expand, Group, IndexedStatistics, OrderedSelection, Partition,
+            Arrangement, Binary, Group, IndexedStatistics, OrderedSelection, Partition,
             PreparedGraph, PreparedMaintenance, Project, Statistics, TimedBatch,
         },
         execution::Sealed,
@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, ensure};
-pub use flush::{FrozenFlush, UploadedFlush};
+pub use flush::UploadedFlush;
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
@@ -33,10 +33,8 @@ type JoinProject<K, V> = Project<K, (V, V), K, V>;
 pub enum Operator<K: BatchData, V: BatchData> {
     /// Positive constant bag, emitted once at logical time one.
     Constant(Batch<K, V>),
-    /// Stateless unary projection/filter.
+    /// Stateless unary projection, filter or expansion.
     Project(Project<K, V, K, V>),
-    /// Stateless expansion.
-    Expand(Expand<K, V, K, V>),
     /// Projection of the complete joined pair.
     Join(JoinProject<K, V>),
     /// Affected-partition transformation.
@@ -56,7 +54,6 @@ impl<K: BatchData, V: BatchData> Operator<K, V> {
     const fn kind(&self) -> super::Kind {
         match self {
             Self::Constant(_) | Self::Project(_) => super::Kind::Project,
-            Self::Expand(_) => super::Kind::Expand,
             Self::Join(_) => super::Kind::Join,
             Self::Partition(_) | Self::Group(_) => super::Kind::Aggregate,
             Self::Statistics(_) | Self::IndexedStatistics(_) => super::Kind::Statistics,
@@ -117,14 +114,14 @@ struct Execution<K: BatchData, V: BatchData> {
     source_statistics: BTreeSet<String>,
 }
 #[derive(Debug)]
-pub(crate) struct MemtableFull;
+pub struct MemtableFull;
 impl std::fmt::Display for MemtableFull {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("memtable byte limit exceeded; checkpoint required")
     }
 }
 impl std::error::Error for MemtableFull {}
-pub(crate) use crate::engine::capacity::MemoryPressure as PooledMemtableFull;
+pub use crate::engine::capacity::MemoryPressure as PooledMemtableFull;
 /// Reusable durable circuit; source deltas follow declared source-node order.
 /// Every source is supplied on every tick, including empty deltas.
 pub struct Relational<K: BatchData, V: BatchData> {

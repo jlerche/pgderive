@@ -23,7 +23,7 @@ pub struct EncodedCache {
     cache: HybridCache<String, Vec<u8>>,
     namespace: Option<String>,
     // Retain ownership until the hybrid cache has been dropped/closed.
-    ownership: Arc<File>,
+    _ownership: Arc<File>,
 }
 struct DeviceOwnership {
     lock: Arc<File>,
@@ -68,7 +68,7 @@ impl CacheConfig {
             .with_engine_config(BlockEngineConfig::new(device).with_block_size(16 * 1024 * 1024))
             .build()
             .await?;
-        Ok(EncodedCache { cache, namespace, ownership: lock })
+        Ok(EncodedCache { cache, namespace, _ownership: lock })
     }
 }
 impl EncodedCache {
@@ -94,23 +94,6 @@ impl EncodedCache {
     }
     pub(super) fn insert(&self, key: &str, value: Vec<u8>) {
         self.cache.insert(self.key(key), value);
-    }
-    /// Flush pending cache writes and stop disk workers before directory reuse.
-    ///
-    /// # Errors
-    /// Returns local cache I/O failures; authoritative object data is unaffected.
-    pub async fn close(&self) -> Result<()> {
-        let cache = self.cache.clone();
-        let ownership = self.ownership.clone();
-        // A canceled caller must not cancel Foyer after it marks itself closed.
-        tokio::spawn(async move {
-            let result = cache.close().await;
-            drop(ownership);
-            result
-        })
-        .await
-        .context("Foyer shutdown task failed")??;
-        Ok(())
     }
 }
 

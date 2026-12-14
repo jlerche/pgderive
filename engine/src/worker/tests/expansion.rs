@@ -180,22 +180,22 @@ async fn expanded_rows_require_explicit_composite_order_and_match_neighbors() ->
 
 #[test]
 fn reusable_expansion_preserves_complete_tick_cancellation_and_spill_limits() -> Result<()> {
-    use crate::engine::dataflow::{Expand, TimedBatch};
+    use crate::engine::dataflow::{Project, TimedBatch};
     let input = TimedBatch {
         time: 7,
         batch: Batch::from_updates([(((), 0_i32), i64::MAX), (((), 1), 1), (((), 2), -1)])?,
     };
-    let expand = Expand::new(|(): &(), _: &i32, emit| {
+    let expand = Project::expand(|(): &(), _: &i32, emit| {
         for ordinal in 0..2 {
             emit(((), ordinal))?;
         }
         Ok(())
     });
     let limits = Limits { resident_entries: 1, ..Limits::default() };
-    let output = expand.evaluate(&input, limits)?;
+    let output = expand.evaluate_with_limits(&input, limits)?;
     assert_eq!(output.time, 7);
     assert_eq!(output.batch, Batch::from_updates([(((), 0), i64::MAX), (((), 1), i64::MAX)])?);
-    assert!(expand.evaluate(&input, Limits { contributions: 5, ..limits }).is_err());
+    assert!(expand.evaluate_with_limits(&input, Limits { contributions: 5, ..limits }).is_err());
     assert_eq!(input.time, 7);
     Ok(())
 }

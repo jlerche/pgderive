@@ -12,7 +12,7 @@ fn memory(rows: impl IntoIterator<Item = ((i64, i64), i64)>) -> Result<Run<i64, 
 }
 
 #[tokio::test]
-async fn snapshots_layouts_seeks_and_compaction_are_equivalent() -> Result<()> {
+async fn snapshots_layouts_and_compaction_are_equivalent() -> Result<()> {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let batch = Batch::from_updates((0..30).map(|n| ((n / 6, n), 1)))?;
     let reference = ObjectBatch::write(store.clone(), &batch, "i64-pair-v1", 3).await?;
@@ -24,13 +24,6 @@ async fn snapshots_layouts_seeks_and_compaction_are_equivalent() -> Result<()> {
     trace = trace.append_validated(change, 2)?;
     let current = trace.materialize().await?;
     assert_eq!(old.materialize().await?, batch);
-    let mut cursor = trace.cursor().await?;
-    cursor.seek_key(&1).await?;
-    assert_eq!(cursor.current(), Some((&1, &7, 1)));
-    cursor.seek_key(&99).await?;
-    assert!(cursor.current().is_none());
-    cursor.seek_key(&-1).await?;
-    assert_eq!(cursor.current(), Some((&0, &0, 1)));
     let replacement = ObjectBatch::write(store.clone(), &current, "i64-pair-v1", 7).await?;
     trace = trace
         .replace_runs(vec![Run::Object(

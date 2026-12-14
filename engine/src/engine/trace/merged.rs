@@ -172,19 +172,6 @@ impl<K: BatchData, V: BatchData> MergedCursor<K, V> {
         self.staged_advance().await?.commit();
         Ok(())
     }
-    /// Seek all runs, consolidating all values under the target navigation key.
-    ///
-    /// # Errors
-    /// Returns read/corruption/final coefficient errors, retaining prior position.
-    pub async fn seek_key(&mut self, key: &K) -> Result<()> {
-        let stage = self.stage();
-        for cursor in &mut stage.workspace.cursors {
-            cursor.seek_key(key).await?;
-        }
-        stage.workspace.find().await?;
-        stage.commit();
-        Ok(())
-    }
 }
 impl<K: BatchData, V: BatchData> BatchCursor for MergedCursor<K, V> {
     type Key = K;
@@ -208,9 +195,6 @@ impl<K: BatchData, V: BatchData> BatchCursor for MergedCursor<K, V> {
     }
     async fn advance(&mut self) -> Result<()> {
         Self::advance(self).await
-    }
-    async fn seek_key(&mut self, key: &K) -> Result<()> {
-        Self::seek_key(self, key).await
     }
 }
 

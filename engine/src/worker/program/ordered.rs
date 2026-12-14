@@ -4,7 +4,7 @@ use crate::{
     compiler::partition::{Function, Mode, Partition as Spec},
     engine::{
         Batch,
-        dataflow::{Expand, OrderedSelection, Partition, Project},
+        dataflow::{OrderedSelection, Partition, Project},
     },
     transaction::Row,
 };
@@ -59,9 +59,9 @@ fn measure(
     };
     Ok((token(value, matches!(aggregate.function, Function::Max)), Some(text)))
 }
-pub(super) fn input(spec: &Spec) -> Expand<Key, Row, Key, Row> {
+pub(super) fn input(spec: &Spec) -> Project<Key, Row, Key, Row> {
     let spec = spec.clone();
-    Expand::new(move |key: &Key, row: &Row, emit| {
+    Project::expand(move |key: &Key, row: &Row, emit| {
         ensure!(key.len() == width(&spec)?, "ordered key width mismatch");
         ensure!(
             row.keys().all(|field| field.as_str() > ORDER && !field.starts_with('\0')),

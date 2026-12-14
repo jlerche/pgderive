@@ -4,14 +4,14 @@ mod workspaces;
 pub use workspaces::{WorkspacePermit, WorkspaceStats, Workspaces};
 mod input;
 mod output;
-pub(crate) use output::Ordered;
+pub use output::Ordered;
 mod levels;
 mod merge;
-pub(crate) mod service;
+pub mod service;
 pub use input::OpenInput;
 mod sealed;
 pub use capacity::{CapacityExceeded, EvaluationFailed, PlanFault};
-pub(crate) use sealed::group;
+pub use sealed::group;
 pub use sealed::{Sealed, SealedCursor};
 mod record;
 mod resident;
@@ -113,20 +113,16 @@ impl Limits {
     }
 }
 
-pub(crate) fn record_size(value: &impl serde::Serialize, limit: usize) -> Result<usize> {
+pub fn record_size(value: &impl serde::Serialize, limit: usize) -> Result<usize> {
     record::size_value(value, limit)
 }
 
-pub(crate) fn weighted_record_size(
-    tuple_bytes: usize,
-    weight: &BigInt,
-    limit: usize,
-) -> Result<usize> {
+pub fn weighted_record_size(tuple_bytes: usize, weight: &BigInt, limit: usize) -> Result<usize> {
     record::weighted_size(tuple_bytes, weight, limit)
 }
 
 /// Size a JSON pair using an already measured first element.
-pub(crate) fn paired_record_size(
+pub fn paired_record_size(
     tuple_bytes: usize,
     value: &impl serde::Serialize,
     limit: usize,
@@ -135,7 +131,7 @@ pub(crate) fn paired_record_size(
 }
 
 // The callback must reject any size above the available byte budget.
-pub(crate) fn paired_record_size_with(
+pub fn paired_record_size_with(
     tuple_bytes: usize,
     limit: usize,
     size_value: impl FnOnce(usize) -> Result<usize>,
@@ -145,14 +141,14 @@ pub(crate) fn paired_record_size_with(
     Ok(prefix + size_value(limit - prefix)?)
 }
 
-pub(crate) fn charge_contribution(count: &mut usize, limit: usize) -> Result<()> {
+pub fn charge_contribution(count: &mut usize, limit: usize) -> Result<()> {
     ensure!(*count < limit, CapacityExceeded("contribution limit exceeded"));
     *count += 1;
     Ok(())
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum OrderedTerm {
+pub enum OrderedTerm {
     Prior,
     Cross,
 }

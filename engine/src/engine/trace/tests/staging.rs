@@ -40,9 +40,6 @@ async fn staging_reuses_both_buffers_and_clones_own_no_workspace() -> Result<()>
         assert!(buffers(&cursor).iter().all(|pointer| initial.contains(pointer)));
         assert_eq!(Arc::strong_count(&rows), pins);
     }
-    cursor.seek_key(&0).await?;
-    cleared(&cursor);
-    assert!(buffers(&cursor).iter().all(|pointer| initial.contains(pointer)));
     cursor.advance_span().await?;
     assert!(cursor.current().is_none());
     cleared(&cursor);
@@ -66,7 +63,6 @@ async fn failed_staging_releases_pins_and_reuses_capacity() -> Result<()> {
     cleared(&cursor);
     assert_eq!(rows.each_ref().map(Arc::strong_count), pins);
     assert_eq!(cursor.current(), Some((&0, &0, 1)));
-    assert!(cursor.seek_key(&1).await.is_err());
     assert!(cursor.advance_span().await.is_err());
     cleared(&cursor);
     assert_eq!(cursor.workspace.cursors.as_ptr(), workspace);

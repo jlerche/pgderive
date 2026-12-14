@@ -24,7 +24,7 @@ async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
     drop(cache);
     let reopened = reopen(&settings).await?;
     assert_eq!(reopened.get("block", &digest).await, Some(payload));
-    reopened.close().await?;
+    reopened.cache.close().await?;
     drop(reopened);
     let mut invalid = settings;
     invalid.memory_bytes = 0;
@@ -65,7 +65,7 @@ async fn disk_hit_never_masks_missing_or_corrupt_durable_state() -> Result<()> {
     .await?;
     assert_eq!(object.cursor().await?.current().map(|(_, _, weight)| weight), Some(3));
     drop(object);
-    encoded.close().await?;
+    encoded.cache.close().await?;
     drop(encoded);
     let encoded = Arc::new(reopen(&settings).await?);
     let cache = Arc::new(BlockCache::new(0, 0).with_encoded(Some(encoded.clone())));
@@ -106,7 +106,7 @@ async fn disk_hit_never_masks_missing_or_corrupt_durable_state() -> Result<()> {
     assert!(
         TraceSnapshot::<i64, String>::reopen(store, manifest, "cache-fixture", cache).await.is_ok()
     );
-    encoded.close().await?;
+    encoded.cache.close().await?;
     Ok(())
 }
 
@@ -124,26 +124,6 @@ async fn reopen_scoped(settings: &CacheConfig, namespace: Option<&str>) -> Resul
         }
     })
     .await?)
-}
-
-#[tokio::test]
-async fn canceled_close_keeps_shutdown_owned() -> Result<()> {
-    use std::sync::Arc;
-    let directory = tempfile::tempdir()?;
-    let settings = CacheConfig {
-        directory: directory.path().into(),
-        memory_bytes: 1024 * 1024,
-        disk_bytes: 64 * 1024 * 1024,
-    };
-    let cache = Arc::new(settings.open_with_capacity(None, None).await?);
-    cache.insert("pending", vec![42; 512 * 1024]);
-    let closing = tokio::spawn(async move { cache.close().await });
-    tokio::task::yield_now().await;
-    closing.abort();
-    let _canceled = closing.await;
-    let reopened = reopen(&settings).await?;
-    reopened.close().await?;
-    Ok(())
 }
 
 #[tokio::test]
@@ -204,7 +184,7 @@ async fn point_prefetch_respects_encoded_cache_without_redundant_object_reads() 
     assert_eq!(probes.cursor(&1).await?.current(), Some((&1, &7, 1)));
     assert_eq!(probes.cursor(&2).await?.current(), Some((&2, &8, 1)));
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
-    encoded.close().await?;
+    encoded.cache.close().await?;
     Ok(())
 }
 
@@ -221,16 +201,16 @@ async fn persisted_cache_reuse_never_crosses_tenant_or_catalog_scope() -> Result
     let alice = reopen_scoped(&settings, Some("alice/catalog-a")).await?;
     alice.insert("same-hash", bytes.clone());
     assert!(alice.may_contain("same-hash"));
-    alice.close().await?;
+    alice.cache.close().await?;
     drop(alice);
     for namespace in ["bob/catalog-b", "alice/catalog-b"] {
         let foreign = reopen_scoped(&settings, Some(namespace)).await?;
         assert!(foreign.get("same-hash", &digest).await.is_none());
-        foreign.close().await?;
+        foreign.cache.close().await?;
         drop(foreign);
     }
     let alice = reopen_scoped(&settings, Some("alice/catalog-a")).await?;
     assert_eq!(alice.get("same-hash", &digest).await, Some(bytes));
-    alice.close().await?;
+    alice.cache.close().await?;
     Ok(())
 }

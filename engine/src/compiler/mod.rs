@@ -1,44 +1,44 @@
 //! Bounded `PostgreSQL` frontend for durable grouped joins and source projections.
 //! See `docs/sql-compiler.md` for the exact grammar and compatibility contract.
 mod bind;
-pub(crate) mod capabilities;
+pub mod capabilities;
 mod expression;
-pub(crate) mod left_join;
-pub(crate) mod lookup;
-pub(crate) mod navigation;
+pub mod left_join;
+pub mod lookup;
+pub mod navigation;
 mod parser;
-pub(crate) mod partition;
+pub mod partition;
 mod plan;
-pub(crate) mod properties;
+pub mod properties;
 
 mod projection;
-pub(crate) mod relational;
+pub mod relational;
 #[cfg(test)]
-pub(crate) use projection::Cell;
-pub(crate) use projection::Projected;
-pub(crate) mod expansion;
-pub(crate) mod scalar;
-pub(crate) mod setop;
+pub use projection::Cell;
+pub use projection::Projected;
+pub mod expansion;
+pub mod scalar;
+pub mod setop;
 mod source_span;
-pub(crate) mod subquery;
+pub mod subquery;
 pub use source_span::SourceSpan;
 mod syntax;
-pub(crate) mod topk;
+pub mod topk;
 mod typed;
-pub(crate) use typed::Typed;
-pub(crate) mod value;
+pub use typed::Typed;
+pub mod value;
 use crate::source::Contract;
 use anyhow::Result;
-pub(crate) use expression::Predicate;
-pub(crate) use expression::native_key;
+pub use expression::Predicate;
+pub use expression::native_key;
 use serde::Serialize;
 
 /// `PostgreSQL` built-in collations with bytewise ordering on UTF-8 text.
-pub(crate) const BYTEWISE_COLLATIONS: [(&str, u32); 5] =
+pub const BYTEWISE_COLLATIONS: [(&str, u32); 5] =
     [("pg_c_utf8", 811), ("C", 950), ("POSIX", 951), ("ucs_basic", 962), ("pg_unicode_fast", 6411)];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct ColumnRef {
+pub struct ColumnRef {
     pub(crate) right: bool,
     pub(crate) name: String,
     pub(crate) oid: u32,
@@ -90,7 +90,7 @@ impl Compiled {
 ///
 /// # Errors
 /// Rejects invalid/unsupported SQL, unresolved/ambiguous names and incompatible types.
-pub(crate) fn compile(sql: &str, contract: &Contract) -> Result<Compiled> {
+pub fn compile(sql: &str, contract: &Contract) -> Result<Compiled> {
     contract.validate()?;
     let mut compiled = bind::bind(parser::parse(sql, contract)?, contract)?;
     plan::rewrite(&mut compiled.relational, contract)?;
@@ -101,4 +101,4 @@ pub(crate) fn compile(sql: &str, contract: &Contract) -> Result<Compiled> {
 #[cfg(test)]
 mod tests;
 
-pub(crate) use typed::TEXT_OUTPUT_LIMIT;
+pub use typed::TEXT_OUTPUT_LIMIT;

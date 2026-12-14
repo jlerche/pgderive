@@ -292,92 +292,19 @@ The diagnostic listener excludes snapshot bootstrap and durable result
 publication; the continuous worker implements them. Schema evolution, TRUNCATE,
 recursion and operationally safe WAL-retention management remain unsupported.
 
-## First DBSP operator
+## Weighted semantics
 
-`pgderive::engine` provides generic `ZSet<T>` and `IncrementalJoin<K, L, R>`
-primitives. Collections retain full tuple identity and signed i64 multiplicity.
-One `step` accepts both transaction deltas and evaluates
-`ΔL ⋈ R + L ⋈ ΔR + ΔL ⋈ ΔR` against the previous input state. It commits both
-inputs and advances a separate logical tick only after checked arithmetic
-succeeds. Errors leave operator state and time unchanged. Empty commits still
-advance time. Keys only select matching tuples; they do not impose uniqueness.
-The fixture adapter skips NULL keys to match SQL equality.
+The engine keeps full tuple identity and signed i64 multiplicities. Navigation
+keys select matches without imposing uniqueness. When both sides change in one
+transaction, the result includes all three terms
+`ΔL ⋈ R + L ⋈ ΔR + ΔL ⋈ ΔR`. Each successful transaction advances logical time
+once, independently of the source LSN.
 
-This is an in-memory semantic baseline with nested scans and cloned state. It
-is exercised by the live harness, while the standalone listener continues to
-emit diagnostic batches. This reference operator does not itself persist state; the composed MVP below
-uses object-backed arrangements, snapshot bootstrap, recovery and durable
-acknowledgement. SQL planning, recursion and frontier tracking remain ahead.
-
-Tests follow the independent raw-history nested-loop oracle from the PoC's
-`src/bin/zset_contract_tests.rs.inc`: 128 deterministic signed-input histories
-with 16 steps each, simultaneous updates, multiplicity, cancellation, and atomic
-failure on arithmetic/time overflow. Prior accepted evidence is in the PoC's
-`zset-contract-default-checks.jsonl`; its storage/recovery results are not claims
-about this new engine. Storage/recovery checks were inspected and left unchanged;
-the source event trace is replayed by the grouped-count tests described below.
-Filter/map, an owned acyclic circuit boundary, and grouped counts now compose
-with this join. Object-backed arrangements and durable publication are described
-below.
-
-## Weighted filter and map
-
-`ZSet::try_filter` and `ZSet::try_map` transform signed deltas without input
-mutation. Projection consolidates identical output tuples, including negative
-weights and cancellation. Callbacks must be deterministic functions of the full
-tuple; changing predicates between retraction and insertion is unsupported.
-Callback errors and arithmetic overflow return no partial output.
-
-The live harness composes the auction–bid join with category=20 and price>=205
-filtering, then projects category/bidder, preserving bag multiplicity. It checks
-the integrated projection against grouped SQL after every source commit.
-
-## Transaction-atomic acyclic circuit
-
-`Circuit<S>` stages an independent clone of owned graph state, evaluates its
-explicit Rust node order, and publishes state/output with one logical tick only
-when the entire transaction succeeds. The harness graph is source deltas → join
-→ filter/map → integrated bags and grouped counts. Downstream errors roll back
-the join too.
-Tests inject failure after all nodes and projection overflow, then retry the
-same input and verify the original tick and result.
-
-All mutable operators and outputs must be owned by `S`, whose clone must be an
-independent value snapshot. Callbacks must be deterministic and have no external
-side effects or shared mutable handles. The ownership contract is documented,
-not enforced by a dynamic planner. This stages memory only; it does not publish
-PostgreSQL DML, persist state, acknowledge source progress, or provide recursion.
-
-## Incremental grouped counts
-
-`GroupedCount<K>` sums signed full-tuple input weights per group. Changes emit
-a retraction of `(key, old_count)` and an insertion of `(key, new_count)`, each
-with unit weight. A zero count removes the group; a net-zero transaction emits
-no count rows. Signed counts are supported as algebra, while SQL COUNT(*)
-equivalence assumes valid nonnegative source bags. NULL grouping is supported
-with `Option` keys. Arithmetic failure leaves count state unchanged, and the
-enclosing circuit protects upstream/downstream state as well.
-
-The harness builds qualifying bid counts per auction category (price>=205),
-checking full SQL joins, filtered/projected bags, and SQL GROUP BY counts after
-every commit. Tests include group creation/disappearance, signed weights,
-NULL transitions, simultaneous input changes, and failure/retry.
-
-A checked-in event-only copy of the accepted PoC trace replays all 120 recorded
-transactions (111 commits, 9 rollbacks) through join/filter/map/count against an
-independent source-map recomputation, scoped to projects 1–32. Initial source
-rows are supplied explicitly in memory. Fixture provenance and scope are in
-[tests/fixtures/README.md](tests/fixtures/README.md). This strengthens algebra
-validation; it does not establish storage durability or CDC snapshot bootstrap.
-
-## Core implementation focus
-
-Further work prioritizes correct DBSP weighted semantics and object-backed
-arrangements. The demo requirement and demo-oriented roadmap are withdrawn.
-See [the core contract and audit](docs/core-contract.md) for the three core slices:
-canonical weighted arithmetic, immutable batch/trace readers, and incremental
-operators over pinned traces. The initial intermediate-overflow gap is fixed by exact intermediate arithmetic
-and declared i64 finalization boundaries.
+The live harness compares joined, filtered and grouped results with PostgreSQL
+after each commit. Recorded histories also exercise simultaneous updates,
+cancellation and retractions against an independent source model.
+See [fixture provenance](tests/fixtures/README.md) and the
+[core contract](docs/core-contract.md).
 
 ## Canonical batch arithmetic
 
@@ -396,13 +323,11 @@ unbounded persisted weights. Immutable codecs and trace readers use the same fin
 
 ## Immutable batch readers and traces
 
-`BatchReader`/`BatchCursor` expose fallible forward traversal and key seeks for
-memory batches and `ObjectBatch` JSON-v1 runs. Object runs are content addressed,
-written with create-only PUTs, and reopened from trusted coarse `ObjectRef`
-metadata. Per-block hashes and a trusted index hash are verified before rows are
-exposed. Schema IDs must identify the exact key/value types and Rust ordering;
-Serde must preserve full identity. This is an explicit initial codec contract,
-not a generic SQL encoding or a compressed/binary format.
+`BatchCursor` supports fallible forward traversal. Memory and object cursors
+also support key seeks. Merged traces and sealed deltas are forward-only.
+Object runs are content addressed and reopened from coarse `ObjectRef`
+metadata. Readers verify block and index hashes before exposing rows.
+Schema IDs identify key and value types and their Rust ordering.
 
 `TraceSnapshot` pins immutable run membership. Merged cursors consolidate all
 full identities exactly, including signed cancellation across arbitrary physical

@@ -6,7 +6,7 @@ mod flush;
 mod manifest;
 mod memory;
 mod merged;
-pub(crate) use merged::CoefficientOverflow;
+pub use merged::CoefficientOverflow;
 mod overlap;
 mod probes;
 mod ranges;
@@ -23,12 +23,12 @@ pub use manifest::Manifest;
 pub use merged::{KeyCursor, MergedCursor, RangeCursor};
 pub use probes::KeyProbes;
 use std::sync::Arc;
-pub(crate) use validation::ValidatedBag;
+pub use validation::ValidatedBag;
 
 // Bound merge fan-in across durable roots and immutable memory chunks.
 // Normal memory fan-in grows logarithmically; unmergeable coefficient subsets
 // still consume this explicit budget. Durable outputs remain capped at 128 roots.
-pub(crate) const MAX_RUNS: usize = 256;
+pub const MAX_RUNS: usize = 256;
 
 // A logical upload cohort contains one or more consecutive physical roots.
 fn visit_cohorts<'a, T>(
@@ -323,6 +323,7 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
         Ok(next)
     }
     /// Physical membership generation; compaction may change it without a tick.
+    #[cfg(test)]
     #[must_use]
     pub const fn generation(&self) -> u64 {
         self.generation

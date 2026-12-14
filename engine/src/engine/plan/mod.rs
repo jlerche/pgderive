@@ -9,10 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Kind {
     /// One registered source.
     Source,
-    /// Pure projection/filter of one edge.
+    /// Pure projection, filter or expansion of one edge.
     Project,
-    /// Pure bounded relational expansion of one weighted edge.
-    Expand,
     /// Inner equijoin of two edges.
     Join,
     /// Signed UNION ALL of two identically typed delta edges.
