@@ -53,13 +53,23 @@ pub async fn supervise(dsn: &str) -> Result<()> {
     }
     let interval = worker_poll_interval()?;
     let mut children: BTreeMap<i64, Managed> = BTreeMap::new();
+    tokio::select! {
+        signal = tokio::signal::ctrl_c() => signal?,
+        result = reconcile(&database, dsn, interval, &mut children) => return result,
+    }
+    drain(children).await
+}
+
+async fn reconcile(
+    database: &tokio_postgres::Client,
+    dsn: &str,
+    interval: Duration,
+    children: &mut BTreeMap<i64, Managed>,
+) -> Result<()> {
     loop {
-        tokio::select! {
-            () = sleep(interval) => {},
-            signal = tokio::signal::ctrl_c() => { signal?; break; }
-        }
+        sleep(interval).await;
         let mut completed = Vec::new();
-        for (id, managed) in &mut children {
+        for (id, managed) in children.iter_mut() {
             if managed.process.try_wait()?.is_some() {
                 completed.push((*id, managed.generation));
             }
@@ -80,7 +90,7 @@ pub async fn supervise(dsn: &str) -> Result<()> {
                 continue;
             }
             if desired == "paused" && row.get::<_, String>("operation") == "run" {
-                confirm_pause(&database, dsn, id, generation).await?;
+                confirm_pause(database, dsn, id, generation).await?;
                 continue;
             }
             let process = Command::new(std::env::current_exe()?)
@@ -99,13 +109,27 @@ pub async fn supervise(dsn: &str) -> Result<()> {
             );
         }
     }
-    // Let engines drain committed publication before process exit.
+}
+
+async fn drain(mut children: BTreeMap<i64, Managed>) -> Result<()> {
+    // Signal all engines first so their publication drains run concurrently.
     for child in children.values_mut() {
         drop(child.process.stdin.take());
     }
-    for child in children.values_mut() {
-        let _ = tokio::time::timeout(Duration::from_secs(15), child.process.wait()).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut failed = Vec::new();
+    for (id, child) in &mut children {
+        let status = tokio::time::timeout_at(deadline, child.process.wait())
+            .await
+            .with_context(|| format!("query {id} exceeded supervisor shutdown deadline"))?;
+        if !status.is_ok_and(|exit| exit.success()) {
+            failed.push(*id);
+        }
     }
+    anyhow::ensure!(
+        failed.is_empty(),
+        "query workers failed during shutdown: {failed:?}"
+    );
     Ok(())
 }
 

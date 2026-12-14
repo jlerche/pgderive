@@ -229,6 +229,12 @@ YAML
     fi
     if [[ -n "$PGDERIVE_TEST_WORKER_CONTAINER" ]]; then
         "${compose[@]}" stop worker api
+        if [[ "$lane" == benchmark ]]; then
+            local exit_code
+            exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$PGDERIVE_TEST_WORKER_CONTAINER")
+            printf 'Benchmark supervisor exit code %s\n' "$exit_code"
+            [[ "$exit_code" == 0 ]] || return 1
+        fi
     else
         "${compose[@]}" stop api
     fi
