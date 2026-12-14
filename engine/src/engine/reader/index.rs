@@ -281,27 +281,23 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        layer.push(append(&Node::Leaf(leaves), &mut bytes).await?);
+        let mut node = Node::Leaf(leaves);
+        if blocks.len() <= FANOUT && bounded::encoded_len(&node)? <= INLINE_BYTES {
+            node.validate_fences()?;
+            let mut address = node.summary()?.into_owned();
+            (address.length, address.hash) = inline_identity(&node)?;
+            super::work::spend(usize::try_from(address.length)?).await;
+            let candidate =
+                Root { schema: schema.into(), pack: None, node: Some(address), inline: Some(node) };
+            if bounded::encoded_len(&candidate)? <= limit {
+                return Ok((candidate, Vec::new()));
+            }
+            node = candidate.inline.context("missing inline leaf")?;
+        }
+        layer.push(append(&node, &mut bytes).await?);
     }
     while layer.len() > 1 {
         layer = append_level(&layer, &mut bytes).await?;
-    }
-    if blocks.len() <= FANOUT {
-        super::work::spend(bytes.len()).await;
-        let decoded = super::compression::decode(&bytes)?;
-        let mut inline_address = layer.last().cloned().context("missing inline index address")?;
-        super::work::spend(decoded.len()).await;
-        let inline: Node<(K, V)> = serde_json::from_slice(&decoded)?;
-        (inline_address.length, inline_address.hash) = inline_identity(&inline)?;
-        let candidate = Root {
-            schema: schema.into(),
-            pack: None,
-            node: Some(inline_address),
-            inline: Some(inline),
-        };
-        if decoded.len() <= INLINE_BYTES && bounded::encoded_len(&candidate)? <= limit {
-            return Ok((candidate, Vec::new()));
-        }
     }
     super::work::spend(bytes.len()).await;
     let digest = hash(&bytes);
@@ -580,9 +576,8 @@ pub(super) async fn warm<K: BatchData, V: BatchData>(
     root: &Root<(K, V)>,
     packed: &[u8],
 ) -> Result<()> {
-    if root.inline.is_some() {
-        return Ok(());
-    }
+    let Some(pack) = &root.pack else { return Ok(()) };
+    let mut head = None;
     let mut pending = root.node.clone().into_iter().collect::<Vec<_>>();
     while let Some(address) = pending.pop() {
         super::work::spend(0).await;
@@ -593,7 +588,8 @@ pub(super) async fn warm<K: BatchData, V: BatchData>(
         let bytes = packed.get(start..end).context("missing generated index node")?;
         super::work::spend(bytes.len()).await;
         cache.frames.insert(&address.hash, address.length, std::sync::Arc::new(bytes.to_vec()))?;
-        if address.depth == 0 {
+        let is_head = address.offset.checked_add(address.length) == Some(pack.bytes);
+        if address.depth == 0 && !is_head {
             continue;
         }
         let decoded = super::compression::decode(bytes)?;
@@ -603,11 +599,16 @@ pub(super) async fn warm<K: BatchData, V: BatchData>(
         if let Node::Branch(children) = node.as_ref() {
             pending.extend(children.iter().cloned());
         }
-        let pack_bytes = root.pack.as_ref().context("missing generated index pack")?.bytes;
-        let node = std::sync::Arc::new(Authenticated::new(node, &address, pack_bytes)?);
-        cache.insert(&address.hash, address.length, node, decoded.len())?;
+        let node = std::sync::Arc::new(Authenticated::new(node, &address, pack.bytes)?);
+        if is_head {
+            head = Some((address, node, decoded.len()));
+        } else {
+            cache.insert(&address.hash, address.length, node, decoded.len())?;
+        }
     }
-    Ok(())
+    // Admit the head last so deeper pages cannot evict it during warmup.
+    let (address, node, charge) = head.context("missing generated index head")?;
+    cache.insert(&address.hash, address.length, node, charge)
 }
 
 pub(super) fn ordinal_child<T: Clone>(

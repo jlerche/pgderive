@@ -23,7 +23,13 @@ from gc_fixture import paged_garbage, empty_inventory, logical_get, authority
 def verify_packed_root(root, get):
     content = get(root['path'])
     assert hashlib.sha256(content).hexdigest() == root['hash']
-    index = json.loads(content)
+    def decode(frame):
+        decoded = subprocess.check_output(['zstd', '--decompress', '--stdout', '--memory=8MB'],
+                                          input=frame, stderr=subprocess.PIPE)
+        assert len(decoded) <= 8 * 1024**2
+        return json.loads(decoded)
+
+    index = decode(content)
     packs = {}
 
     def load(pack, global_path=False):
@@ -52,10 +58,7 @@ def verify_packed_root(root, get):
         part = data[address['offset']:address['offset']+address['length']]
         assert len(part) == address['length']
         assert hashlib.sha256(part).hexdigest() == address['hash']
-        decoded = subprocess.check_output(['zstd', '--decompress', '--stdout', '--memory=8MB'],
-                                          input=part, stderr=subprocess.PIPE)
-        assert len(decoded) <= 8 * 1024**2
-        visit(json.loads(decoded), data)
+        visit(decode(part), data)
 
     if index['inline'] is not None:
         assert index['pack'] is None and index['node'] is not None

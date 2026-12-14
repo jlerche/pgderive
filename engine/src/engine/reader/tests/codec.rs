@@ -4,6 +4,10 @@ use object_store::{ObjectStore, ObjectStoreExt as _, memory::InMemory, path::Pat
 use std::sync::Arc;
 
 async fn root(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<ObjectRef> {
+    raw_root(store, super::super::compression::compress(&bytes)?).await
+}
+
+async fn raw_root(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<ObjectRef> {
     let reference = ObjectRef {
         path: format!("pgderive/batch/{}", hash(&bytes)),
         bytes: u64::try_from(bytes.len())?,
@@ -14,6 +18,28 @@ async fn root(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<ObjectRef>
     };
     store.put(&Path::from(reference.path()), bytes.into()).await?;
     Ok(reference)
+}
+
+#[tokio::test]
+async fn typed_and_gc_readers_reject_plain_and_oversized_roots() -> Result<()> {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let plain = br#"{"schema":"tuple","pack":null,"node":null,"inline":null}"#.to_vec();
+    let valid = root(&store, plain.clone()).await?;
+    ObjectBatch::<i64, i64>::open(store.clone(), valid.clone(), "tuple").await?;
+    assert!(valid.dependencies(&store).await?.is_empty());
+    let mut oversized = valid;
+    oversized.bytes = u64::try_from(super::super::bounded::MAX_BYTES)? + 1;
+    let raw = raw_root(&store, plain).await?;
+    assert!(ObjectBatch::<i64, i64>::open(store.clone(), raw.clone(), "tuple").await.is_err());
+    assert!(raw.dependencies(&store).await.is_err());
+    let limit = |error: anyhow::Error| error.to_string() == "invalid index byte limit";
+    assert!(
+        ObjectBatch::<i64, i64>::open(store.clone(), oversized.clone(), "tuple")
+            .await
+            .is_err_and(limit)
+    );
+    assert!(oversized.dependencies(&store).await.is_err_and(limit));
+    Ok(())
 }
 
 #[test]
@@ -107,8 +133,7 @@ async fn malformed_packed_ranges_fail_open_and_gc_dependency_discovery() -> Resu
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let batch = Batch::from_updates((0..4).map(|n| ((n, n), 1)))?;
     let reference = ObjectBatch::write(store.clone(), &batch, "tuple", 1).await?;
-    let bytes = store.get(&Path::from(reference.path())).await?.bytes().await?;
-    let index: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let index = serde_json::to_value(reference.read_root::<serde_json::Value>(&store).await?)?;
     let mut invalid = Vec::new();
     for (field, value) in [
         ("offset", u64::MAX),

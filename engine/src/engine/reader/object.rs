@@ -4,7 +4,6 @@ use super::{
     index::{Address, Authenticated, Leaf, Node, Root},
 };
 use anyhow::{Context, Result, ensure};
-use bytes::Bytes;
 use object_store::{ObjectStore, ObjectStoreExt, path::Path};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -74,7 +73,10 @@ impl ObjectRef {
     pub fn schema(&self) -> &str {
         &self.schema
     }
-    pub(super) async fn index_bytes(&self, store: &Arc<dyn ObjectStore>) -> Result<Bytes> {
+    pub(super) async fn read_root<T: serde::de::DeserializeOwned>(
+        &self,
+        store: &Arc<dyn ObjectStore>,
+    ) -> Result<Root<T>> {
         self.validate_identity()?;
         ensure!(
             self.bytes > 0 && self.bytes <= u64::try_from(super::bounded::MAX_BYTES)?,
@@ -84,7 +86,7 @@ impl ObjectRef {
         ensure!(store.head(&path).await?.size == self.bytes, "root size mismatch");
         let bytes = store.get_range(&path, 0..self.bytes).await?;
         ensure!(hash_matches(&bytes, &self.hash), "root checksum mismatch");
-        Ok(bytes)
+        Ok(serde_json::from_slice(&super::compression::decode(&bytes)?)?)
     }
     /// Content-addressed object path.
     #[must_use]
@@ -138,42 +140,31 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         cache: &BlockCache,
     ) -> Result<IndexUpload<K, V>> {
         let (packs, blocks) = data;
-        let (root, packed) = super::index::build(schema, limit, &packs, &blocks).await?;
+        let (mut root, packed) = super::index::build(schema, limit, &packs, &blocks).await?;
         super::work::spend(0).await;
-        let head = if let Some(node) = &root.inline {
-            Some(Arc::new(node.clone()))
-        } else if let Some(address) = &root.node {
-            let start = usize::try_from(address.offset)?;
-            let end = start
-                .checked_add(usize::try_from(address.length)?)
-                .context("index head range overflow")?;
-            let bytes = packed.get(start..end).context("missing generated index head")?;
-            super::work::spend(bytes.len()).await;
-            let decoded = super::compression::decode(bytes)?;
-            super::work::spend(decoded.len()).await;
-            Some(Arc::new(serde_json::from_slice(&decoded)?))
-        } else {
-            None
-        };
-        let head = head
+        let decoded = super::bounded::encode(&root)?;
+        ensure!(decoded.len() <= limit, "streaming index exceeds byte budget");
+        super::work::spend(decoded.len()).await;
+        let index = super::compression::compress(&decoded)?;
+        ensure!(index.len() <= limit, "compressed index exceeds byte budget");
+        let head = root
+            .inline
+            .take()
             .map(|node| {
                 let address = root.node.as_ref().context("missing generated node address")?;
-                let pack_bytes = root.pack.as_ref().map_or(address.length, |pack| pack.bytes);
-                Ok::<_, anyhow::Error>(Arc::new(Authenticated::new(node, address, pack_bytes)?))
+                Authenticated::new(Arc::new(node), address, address.length).map(Arc::new)
             })
             .transpose()?;
         super::index::warm(&cache.index, &root, &packed).await?;
         if let Some(pack) = &root.pack {
             super::bounded::put(store, &pack.path, packed).await?;
         }
-        super::work::spend(0).await;
-        let index = super::bounded::encode(&root)?;
         super::work::spend(index.len()).await;
-        ensure!(index.len() <= limit, "streaming index exceeds byte budget");
+        let digest = hash(&index);
         let reference = ObjectRef {
-            path: format!("pgderive/batch/{}", hash(&index)),
+            path: format!("pgderive/batch/{digest}"),
             bytes: u64::try_from(index.len())?,
-            hash: hash(&index),
+            hash: digest,
             schema: schema.to_owned(),
             namespace: None,
             blocks: None,
@@ -207,10 +198,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         cache: Arc<BlockCache>,
     ) -> Result<Self> {
         ensure!(reference.schema == schema, "batch schema mismatch");
-        let mut index: Root<(K, V)> = {
-            let bytes = reference.index_bytes(&store).await?;
-            serde_json::from_slice(&bytes)?
-        };
+        let mut index: Root<(K, V)> = reference.read_root(&store).await?;
         ensure!(index.schema == schema, "object schema mismatch");
         index.validate()?;
         if let Some(pack) = &index.pack {

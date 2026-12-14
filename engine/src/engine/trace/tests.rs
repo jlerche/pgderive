@@ -211,32 +211,6 @@ async fn bounded_objects_round_trip_large_batches_and_reject_oversized_rows() ->
 }
 
 #[tokio::test]
-async fn malformed_manifest_limits_fail_before_reading_rows() -> Result<()> {
-    use sha2::{Digest, Sha256};
-    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-    let batch = Batch::from_updates([((1_i64, 1_i64), 1)])?;
-    let reference = ObjectBatch::write(store.clone(), &batch, "limits", 1).await?;
-    let path = Path::from(reference.path());
-    let bytes = store.get(&path).await?.bytes().await?;
-    let mut index: serde_json::Value = serde_json::from_slice(&bytes)?;
-    index["inline"]["Leaf"][0]["block"]["rows"] = serde_json::json!(65_537);
-    let malformed = serde_json::to_vec(&index)?;
-    store.put(&path, malformed.clone().into()).await?;
-    let mut descriptor = serde_json::to_value(&reference)?;
-    descriptor["bytes"] = serde_json::json!(malformed.len());
-    descriptor["hash"] = serde_json::json!(format!("{:x}", Sha256::digest(&malformed)));
-    let malformed_path = format!("pgderive/batch/{:x}", Sha256::digest(&malformed));
-    store.put(&Path::from(malformed_path.clone()), malformed.into()).await?;
-    descriptor["path"] = serde_json::json!(malformed_path);
-    let invalid = serde_json::from_value(descriptor.clone())?;
-    assert!(ObjectBatch::<i64, i64>::open(store.clone(), invalid, "limits").await.is_err());
-    descriptor["bytes"] = serde_json::json!(8 * 1024 * 1024 + 1);
-    let invalid = serde_json::from_value(descriptor)?;
-    assert!(ObjectBatch::<i64, i64>::open(store, invalid, "limits").await.is_err());
-    Ok(())
-}
-
-#[tokio::test]
 async fn full_tuple_probes_match_merged_bags_and_reject_invalid_retractions() -> Result<()> {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let batch = Batch::from_updates((0..64).map(|value| ((1, value * 2), 3)))?;

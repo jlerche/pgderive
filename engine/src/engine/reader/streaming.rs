@@ -370,7 +370,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         let blocks = std::mem::take(&mut self.blocks);
         let rows = super::format::row_count(&blocks)?;
         let max_weight = blocks.iter().map(|block| block.max_weight).max().unwrap_or(0);
-        let (reference, mut index, head) = ObjectBatch::<K, V>::upload_index(
+        let (reference, index, head) = ObjectBatch::<K, V>::upload_index(
             &self.store,
             &self.schema,
             (packs, blocks),
@@ -378,18 +378,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             &self.cache,
         )
         .await?;
-        if index.pack.is_some()
-            && let (Some(address), Some(head)) = (&index.node, &head)
-        {
-            self.cache.index.insert(
-                &address.hash,
-                address.length,
-                head.clone(),
-                bounded::encoded_len(head.node())?,
-            )?;
-        }
-        let head = if index.pack.is_none() { head } else { None };
-        index.inline = None;
         self.resident.push(ObjectBatch {
             store: self.store.clone(),
             reference: Arc::new(reference),

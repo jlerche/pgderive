@@ -67,23 +67,25 @@ including 255 keys already removed by the first attempt. This measures request
 amplification, not cloud latency or capacity. The durable object format is unchanged.
 
 Immutable blocks use canonical full-tuple weighted JSON compressed independently
-with Zstd level 3. The writer targets 64 KiB decoded JSON per block and packs
+with Zstd level 3. The writer targets 16 KiB decoded JSON per block and packs
 compressed blocks into `pgderive/pack/<sha256>` objects, targeting 4 MiB per
-pack. Roots remain JSON (`pgderive/batch/<sha256>`), containing pack addresses
-and per-block byte ranges, hashes and tuple fences. Reads fetch and authenticate
-only the selected compressed range. Packs can contain multiple blocks, and roots
+pack. A root at `pgderive/batch/<sha256>` is a single Zstd frame containing
+JSON. Its digest covers the stored frame. Reads and garbage collection verify the
+digest before decoding. The root holds an inline leaf or points to a paged index
+with block ranges, hashes and tuple fences. Empty batches have neither. Point
+reads fetch and authenticate the selected compressed ranges. Packs can contain multiple blocks, and roots
 can reference multiple packs. PostgreSQL stores coarse root membership.
 
-This is the sole object format. Earlier individual-block layouts and versioned
-paths are unsupported, including old empty roots. Existing registrations must be
-freshly bootstrapped into a new owned prefix before running this version; retired
-`block/` objects need separate cleanup. Decoded JSON is capped at 8 MiB per block,
+Worker plans use revision v5. Uncompressed roots are unsupported, including
+old empty roots. Bootstrap into a fresh owned prefix and retire old objects
+separately. The v5 collector cannot traverse old roots.
+
+Decoded JSON is capped at 8 MiB per block or root,
 stored packs at 8 MiB + 64 KiB, and Zstd frames/windows are checked before rows
 are exposed. A single wide block may exceed either soft target within those hard
 limits. Streaming block-byte budgets refer to uncompressed JSON. Each root's pack PUTs
-complete before its root PUT; all root PUTs precede PostgreSQL publication.
-Acknowledgement still waits
-for checkpoint-covered durable progress.
+complete before its root PUT. All root PUTs precede PostgreSQL publication.
+Acknowledgement waits for checkpoint-covered durable progress.
 
 An optional Foyer memory/disk cache retains encoded immutable blocks:
 
