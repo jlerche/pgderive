@@ -15,7 +15,7 @@ const workflow = [
 const guarantees = [
   [Layers, 'Transaction boundaries', 'Results reflect complete source transactions in commit order. A reader sees the old result or the new one, never half of a change.'],
   [ArrowDownToLine, 'Durable progress', 'Pgderive commits result updates and their source position together before acknowledging progress to PostgreSQL.'],
-  [RotateCcw, 'Restart recovery', 'The worker resumes from its durable checkpoint and replays the changes needed to catch up.'],
+  [RotateCcw, 'Restart recovery', 'During an outage, the last published table stays readable. Recovery replays retained WAL. Losing the slot requires a rebuild.'],
 ]
 
 function Wordmark() {
@@ -144,8 +144,8 @@ function App() {
         <section className="hero" aria-labelledby="headline">
           <div className="site split">
             <div>
-              <h1 id="headline">Keep your query results current.</h1>
-              <p className="lead">Pgderive applies each committed change to your query results, so they stay up to date without <code>REFRESH MATERIALIZED VIEW</code>. Read them with ordinary SQL.</p>
+              <h1 id="headline">Stop refreshing expensive materialized views.</h1>
+              <p className="lead">Pgderive maintains a PostgreSQL table from your SQL query as source data changes. Read it from your app with ordinary SQL.</p>
               <div className="actions">
                 <a className="button large" href="#early-access">Get early access <ArrowRight aria-hidden="true" /></a>
                 <a className="outline large" href={demo}>Live demo <ArrowUpRight aria-hidden="true" /></a>
@@ -169,8 +169,8 @@ function App() {
         <section aria-labelledby="guarantees-title">
           <div className="site">
             <div className="intro">
-              <h2 id="guarantees-title">Consistent with every committed transaction.</h2>
-              <p className="lead">Results move from one committed state to the next. Pgderive resumes from durable progress after a restart.</p>
+              <h2 id="guarantees-title">Whole transactions, published together.</h2>
+              <p className="lead">Updates are asynchronous. One publication can combine several commits, so intermediate states may never appear.</p>
             </div>
             <div className="columns">
               {guarantees.map(([Icon, title, text]) => (
@@ -194,12 +194,22 @@ function App() {
               <h2 id="requirements-title">Runs beside your PostgreSQL.</h2>
               <ul className="checklist">
                 <li><Check aria-hidden="true" /><code>wal_level=logical</code></li>
-                <li><Check aria-hidden="true" />A role with replication privileges</li>
+                <li><Check aria-hidden="true" />Replication, source read and destination schema privileges</li>
                 <li><Check aria-hidden="true" /><span>A publication with <code>REPLICA IDENTITY FULL</code> on its source tables</span></li>
+                <li><Check aria-hidden="true" />One slot per query, spare slots for rebuilds and a WAL retention limit</li>
               </ul>
             </div>
             <div className="requirements-notes">
-              <article><h3>Supported SQL</h3><p>Supported SELECT queries, including joins and aggregates.</p></article>
+              <article id="sql">
+                <h3>Supported SQL</h3>
+                <p>Start with filters, equality joins and grouped totals. Pgderive checks your query against the source publication before creating a slot.</p>
+                <details>
+                  <summary>SQL compatibility and limits</summary>
+                  <p>Use a single SELECT with unique output names and schema-qualified tables. COUNT, SUM, AVG, DISTINCT, outer joins, windows and subqueries work in selected combinations.</p>
+                  <p>Types and collations matter. For example, you can project a double precision value but cannot use it as a join key. Recursive queries and regular expressions are unsupported.</p>
+                  <p>Every result is an ordinary table. Apply ORDER BY when reading it if order matters.</p>
+                </details>
+              </article>
               <article><h3>Compared with materialized views</h3><p><code>REFRESH MATERIALIZED VIEW</code> reruns the whole query. Pgderive reads committed changes and updates the affected rows.</p></article>
               <article><h3>Compared with triggers</h3><p>Triggers execute within the transaction that fires them. Pgderive processes committed changes asynchronously from the WAL.</p></article>
             </div>

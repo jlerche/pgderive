@@ -147,6 +147,13 @@ run_lane() (
     mkdir -p "$output/profiles"
     chmod 1777 "$output/profiles"
     write_compose_override "$output"
+    if [[ "$lane" == benchmark ]]; then
+        sed -i '/^  source-db:$/a\    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=64", "-c", "max_wal_senders=64", "-c", "max_connections=600"]' "$output/compose.yaml"
+        cat >> "$output/compose.yaml" <<YAML
+  control-db:
+    command: ["postgres", "-c", "max_connections=600"]
+YAML
+    fi
     local project="pgderive-control-plane-check-$$-$lane"
     local -a compose=(docker compose -p "$project" -f compose.yaml -f "$output/compose.yaml")
     local lane_completed=0
@@ -163,7 +170,7 @@ run_lane() (
 
     local -a extra=()
     case "$lane" in
-        access|connections|counts|queries|lifecycle|worker-restart|operations|rotation) extra+=(worker) ;;
+        access|connections|benchmark|queries|lifecycle|worker-restart|operations|rotation) extra+=(worker) ;;
         tls) extra+=(worker tls-source-db tls-untrusted-db) ;;
     esac
     local -a infrastructure=(envoy mailpit auth-db control-db source-db credential-key)
@@ -242,8 +249,13 @@ run_lane() (
 
 write_compose_override "$evidence"
 docker compose -p "pgderive-control-plane-check-$$" -f compose.yaml -f "$evidence/compose.yaml" build auth dashboard
+if [[ ${1:-} == --compare-refresh ]]; then
+    mkdir -p "$evidence/benchmark"
+    run_lane benchmark 2>&1 | tee "$evidence/benchmark/gate.log"
+    exit 0
+fi
 execution_started=$SECONDS
-lanes=(lifecycle worker-restart queries operations tls rotation access counts connections recovery)
+lanes=(lifecycle worker-restart queries operations tls rotation access connections recovery)
 lane_pids=()
 for lane in "${lanes[@]}"; do
     mkdir -p "$evidence/$lane"

@@ -11,8 +11,7 @@ This tracks the supplied November 25 review. Work continues on
 - Object-name breadcrumbs and page titles; removed redundant detail back links.
 - Separate Overview, Results and SQL query views.
 - Real engine heartbeat/ownership/slot health, durable LSNs and logical time.
-- Exact bounded row counts with their own source snapshot LSN/timestamp,
-  destination-table copy, publication and created-at/by context.
+- Destination table copy, publication and creation details.
 - Typed result headers, numeric alignment and precision-preserving digit grouping.
 - PostgreSQL-aware CodeMirror editor with line numbers, highlighting, bracket
   matching, undo/completion and Command/Control+Enter creation.
@@ -106,8 +105,8 @@ This tracks the supplied November 25 review. Work continues on
   additional statements and TABLESAMPLE methods. Compiler errors without
   source coordinates stay unannotated. SQL support opens in a separate tab.
 - Results: bounded sample exports and full-tuple multiset feedback preserve
-  duplicates. Exact output counts are cached with measurement time and
-  freshness. Result headers mark a complete key only when the engine proves
+  duplicates.
+  Result headers mark a complete key only when the engine proves
   non-null uniqueness under supported equality. A successful sample poll has
   a relative check time alongside the snapshot time and durable LSN.
 - Navigation and loading: the favicon, avatar menu, mobile navigation, SQL docs

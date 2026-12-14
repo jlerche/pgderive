@@ -1,22 +1,12 @@
-# Pgderive
+# Pgderive engine
 
-Pgderive is a PostgreSQL-only incremental view maintenance engine based on DBSP.
-Committed `pgoutput` transactions are normalized into consolidated full-tuple
-weighted batches and verified by a real-PostgreSQL row mutation harness. There
-is an initial in-memory incremental equijoin; materialized-result sinks,
-object-backed state and transactional publication are implemented for the typed
-project/inner-join/group/count/nullable-integer-sum composition. A bounded SQL compiler targets grouped joins, source projections and ungrouped
-inner-join projections, grouped aggregates, fixed/hopping buckets, ordered windows,
-derived-query filtering and composed window/group stages, native left predecessor lookup,
-explicit revisable sessions, and bounded self/multiway/left join trees through durable circuits; see
-[the SQL subset and compiler boundaries](docs/sql-compiler.md).
+Pgderive consumes complete PostgreSQL transactions, computes weighted changes
+and publishes ordinary typed result tables. Run the [local example](examples/local/README.md)
+to compare a grouped join with PostgreSQL and restart the worker.
 
-The [PostgreSQL fidelity roadmap](docs/postgres-fidelity-roadmap.md) defines the
-next milestones for ordinary typed result tables and faithful in-engine execution.
-PostgreSQL computation, sink expression deferral and network fallback are disabled.
-The [compatibility contract](docs/postgres-compatibility.md) and
-[current capability inventory](docs/postgres-capabilities.md) distinguish that
-target from implemented and qualified behavior.
+- [SQL compatibility](docs/postgres-compatibility.md), [supported types and expressions](docs/postgres-capabilities.md) and [query shapes](docs/sql-compiler.md)
+- [Publication and replay](docs/memtable-replay.md), [idle WAL feedback](docs/worker-health.md#idle-source-progress) and [tenant storage](docs/tenant-storage.md)
+- [Deployment](docs/deployment.md), [backup and failover](docs/backup-failover.md) and [qualification limits](docs/production-qualification.md)
 
 ## Query inspection and typed results
 
@@ -47,14 +37,6 @@ attempted PostgreSQL DML and bind parameters as JSON lines without creating a
 result table. It still persists engine state/progress and acknowledges committed
 source transactions. See [stdout sink semantics and usage](docs/stdout-sink.md).
 
-The removed `worker.result_view` option and old weighted-sink bindings are rejected.
-This is a storage-format break, not an automatic migration. Quiesce the old worker,
-use its original binary/configuration to retire its owned resources, and register
-with this version in a fresh owned catalog namespace/object prefix. Preserve any
-needed old result snapshot before retirement. Recreate downstream publications and
-resnapshot consumers when a table is replaced; a new relation OID is not a
-continuation of an existing logical-replication stream.
-
 `query create` requires an unregistered query; `query restart` requires an
 existing registration. Both hold exclusive query ownership across that check
 and worker startup. Each catalog schema must use one object-store root prefix
@@ -76,8 +58,8 @@ physical generation and bootstrapping a consistent snapshot. The public result
 table contents and active generation switch in one PostgreSQL transaction; the old result
 remains visible until that transaction commits. Compatible columns preserve the
 table OID and consumers, which observe the committed DELETE/INSERT replacement.
-Incompatible names/types/modifiers/collations require explicit drop/create and
-a downstream consumer resnapshot.
+Changed columns or keys swap the typed tables atomically. Downstream consumers
+must rediscover the new relation and resnapshot.
 The old generation then retires through the same pin-aware removal protocol.
 Rebuild finishes with the replacement activated but stopped; use `query restart`
 to start consuming changes. Source tables are never reset.
@@ -120,7 +102,7 @@ fixtures must use tmpfs for database storage; leave shared PoC containers intact
 
 The gate runs custom-lint tests, Rust file-length checks, rustfmt, strict Clippy,
 Rust tests, coverage, and unused-dependency detection. The default development
-profile replays 417 frozen native-oracle SQL histories through the production
+profile replays the frozen native-oracle SQL histories through the production
 compiler and engine with paused Tokio time, plus the pinned expression-error
 corpus and virtual checkpoint/epoch/upload-batching timer tests. It then runs
 focused live checks for CDC, result-table decoding, checkpoint publication,
@@ -995,72 +977,3 @@ and rebuild each database afterward. A single database barrier cannot protect
 other databases or hosts. An interrupted rebuild from before maintenance can
 have an incompatible recorded signature; explicitly drop/recreate that pending
 query if ordinary rebuild cannot resume. Do not edit its journal to bypass this.
-
-The [application roadmap](docs/application-qualification-roadmap.md) continues
-with M5–M9. M5's finite account/ledger portfolio lives in
-`queries/application/portfolio.json`. The core gate runs one seed per recipe;
-full qualification runs two. Generated traces and native-MV/source-model evidence
-are retained alongside opt-in worker phase timings (`worker.phase_metrics=true`).
-Run `python3 scripts/application_baseline.py artifacts/application-baseline-NEW`
-against an owned fixture PostgreSQL port to build isolated uninstrumented release
-workers and collect the local baseline. This does not establish production capacity.
-Replay an artifact through a fresh proxy/output directory with
-`python3 scripts/run_with_s3_proxy.py OUTPUT python3 scripts/application_portfolio_harness.py OUTPUT --replay REPLAY.json -- WORKER_BINARY`.
-
-
-M6 adds [frame-aware expressions and finalized derived scopes](docs/m6-expression-composition.md):
-computed window aggregate arguments and partition/order keys, derived AVG values,
-and side-local computed integral left/existence join keys. The twelve-case live
-composition harness checks native materialized views, output metadata and an
-independent source model through retractions, rollback and cold restart. Positional
-windows still require a proven raw occurrence key; unsupported functions and
-coercions fail during initialization.
-
-
-M7 [reuses exact sliding window statistics](docs/m7-window-work.md) for eligible
-COUNT/integral SUM/AVG frames. It reduces repeated ROWS and peer-frame evaluation
-without changing persisted state, full affected-partition reads or publication.
-Mixed/ineligible aggregate sets retain frame scanning. Five live cases cover
-bigint/integer/smallint, FILTER, empty frames and cold restart; measured work,
-release timing and unchanged cold-read/write costs are documented separately.
-
-
-M8 [batches exact occurrence publication](docs/m8-sink-deltas.md) into bounded
-INSERT/DELETE statements and installs an ordinary fixed-width candidate index.
-Binary residual comparisons retain NULLs, duplicates and representation details;
-all chunks share membership/progress commit and slot acknowledgement boundaries.
-
-
-The [local engine development roadmap](docs/engine-development-roadmap.md) tracks
-composition qualification, stateful work reduction, a runnable local example and
-a DBSP semantics/incrementalness audit. Run the isolated
-[local example](examples/local/README.md) with `python3 examples/local/run.py`.
-
-[HAVING, nonrecursive CTEs and UNION ALL](docs/sql-composition.md) compose the
-existing typed operators. HAVING can use hidden aggregates and the implicit
-global group, including COUNT zero on empty input. CTE references use bounded
-lexical expansion; UNION ALL reconciles branch columns and preserves duplicate
-occurrences. Constant SELECT inputs emit once at the initial logical tick.
-The sequential composition qualifier checks original PostgreSQL materialized
-views, output metadata and independent raw-source bags through CDC and restart.
-
-[Exact numeric arithmetic](docs/numeric-arithmetic.md) adds division, numeric AVG,
-ROUND/TRUNC/CEIL/FLOOR/ABS and checked numeric/integral/precision-scale casts.
-BigInt arithmetic preserves PostgreSQL's rounding and display-scale behavior;
-reversible AVG summaries retain removable scales and special values.
-
-[Join keys and predicates](docs/join-predicates.md) cover numeric/text computed keys
-and residual INNER/LEFT ON conditions, including per-left-tuple unmatched rows.
-[RIGHT/FULL joins and USING](docs/outer-joins.md) add unmatched occurrences on
-either side, merged common-typed keys and independently qualified original columns.
-
-[Calendar arithmetic](docs/temporal-arithmetic.md) adds native date/full-interval
-values, UTC calendar operations, exact EXTRACT and date_trunc using the shared
-typed engine, with explicit relational, coercion and range boundaries.
-
-[Set operations](docs/set-operations.md) add UNION DISTINCT, INTERSECT and EXCEPT,
-including INTERSECT ALL and EXCEPT ALL, with exact duplicate/NULL multiplicities.
-
-[Scalar aggregate subqueries and IN/NOT IN](docs/subqueries.md) add bounded
-global/equality-correlated aggregation and three-valued membership with correct
-empty/NULL behavior and preserved outer multiplicities.

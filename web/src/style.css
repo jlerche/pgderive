@@ -153,6 +153,7 @@ tr.changed > * { background: var(--success-soft); }
 .checklist li:last-child { border-bottom: 1px solid var(--border); }
 .checklist svg { color: var(--success-text); position: relative; top: 3px; }
 .requirements-notes { display: grid; gap: 28px; }
+.requirements-notes summary { cursor: pointer; margin-top: 10px; font-size: 15px; font-weight: 550; }
 .requirements-notes p { color: var(--muted-foreground); font-size: 15px; margin-top: 6px; }
 
 /* CTA: open, centered */
