@@ -169,16 +169,9 @@ pub(super) fn bind_subscript(
     if let pg_query::NodeEnum::FuncCall(call) = node(input)? {
         use crate::compiler::parser::expressions::{builtin_name, names};
         let name = names(&call.funcname)?.0;
-        match builtin_name(&name) {
-            Some("regexp_match") => {
-                let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
-                return bind_channel_capture(call, &index, resolve, depth);
-            }
-            Some("string_to_array") => {
-                let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
-                return bind_delimited_field(call, index, resolve, depth);
-            }
-            _ => {}
+        if builtin_name(&name) == Some("string_to_array") {
+            let index = super::bind(optional(index.uidx.as_deref())?, resolve, depth + 1)?;
+            return bind_delimited_field(call, index, resolve, depth);
         }
     }
     let array = super::bind(input, resolve, depth + 1)?;
@@ -232,42 +225,6 @@ fn bind_delimited_field(
             operation: registry::Builtin::DelimitedField,
             input_oid: 25,
             arguments: vec![input, delimiter.unknown_text(), index],
-            result_collation: Some(collation),
-        }),
-    })
-}
-
-fn bind_channel_capture(
-    call: &pg::FuncCall,
-    index: &Typed,
-    resolve: &impl Fn(&Name) -> Result<ColumnRef>,
-    depth: usize,
-) -> Result<Typed> {
-    crate::compiler::parser::scalar::validate_call(call)?;
-    ensure!(
-        matches!(index.value, Value::Literal(Some(2))),
-        "regexp_match requires literal capture 2"
-    );
-    let [input, pattern] = call.args.as_slice() else {
-        anyhow::bail!("regexp_match requires text and the literal channel_id pattern");
-    };
-    let input = super::bind(input, resolve, depth + 1)?;
-    let pattern = super::bind(pattern, resolve, depth + 1)?;
-    ensure!(
-        matches!(&pattern.value, Value::Text(pattern) if pattern == "(&|^)channel_id=([^&]*)"),
-        "regexp_match requires the literal channel_id pattern"
-    );
-    let collation = input.derive_collation(&|column| Ok(column.collation))?;
-    ensure!(
-        matches!(input.oid, 25 | 1043) && collation == Derivation::Explicit(950),
-        "regexp_match capture requires text with explicit pg_catalog C collation"
-    );
-    Ok(Typed {
-        oid: 25,
-        value: Value::Call(Call {
-            operation: registry::Builtin::ChannelIdCapture,
-            input_oid: 25,
-            arguments: vec![input],
             result_collation: Some(collation),
         }),
     })
@@ -403,7 +360,6 @@ impl Call {
             | registry::Builtin::JsonbExtract
             | registry::Builtin::JsonbExtractText
             | registry::Builtin::FormatTimestamp
-            | registry::Builtin::ChannelIdCapture
             | registry::Builtin::DelimitedField => true,
             _ => self.arguments.iter().any(Typed::nullable),
         }
@@ -415,10 +371,6 @@ impl Call {
     ) -> Result<Option<String>> {
         if self.operation == registry::Builtin::DelimitedField {
             return self.delimited_field(rows);
-        }
-        if self.operation == registry::Builtin::ChannelIdCapture {
-            let input = self.arguments.first().context("missing channel capture input")?;
-            return Ok(input.text_pair(rows)?.as_deref().and_then(channel_id));
         }
         if self.operation == registry::Builtin::ArraySubscript {
             let [array, index] = self.arguments.as_slice() else {
@@ -457,10 +409,6 @@ impl Call {
         let offset = index.checked_sub(1).context("invalid field index")?;
         Ok(input.split(&delimiter).nth(offset).map(str::to_owned))
     }
-}
-
-fn channel_id(input: &str) -> Option<String> {
-    input.split('&').find_map(|field| field.strip_prefix("channel_id=")).map(str::to_owned)
 }
 
 fn validate_calendar(arguments: &[Typed], signature: &registry::Signature) -> Result<()> {

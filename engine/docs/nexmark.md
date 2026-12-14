@@ -1,9 +1,7 @@
 # PostgreSQL Nexmark portfolio contract
 
-The named portfolio is q0–q22: 23 queries, following the
-[upstream Nexmark portfolio](https://github.com/nexmark/nexmark).
-Each declared PostgreSQL formulation now has compiled execution qualification
-against an exact native materialized view and an independent memory oracle.
+The supported [Nexmark portfolio](https://github.com/nexmark/nexmark)
+covers q0–q20 and q22. Q21 requires unsupported regular expressions.
 This establishes the named formulations and tested histories, not arbitrary SQL
 or scale.
 The local Feldera SQL templates are a comparison source; they omit q6 and q11
@@ -84,7 +82,6 @@ arbitrary window compositions or SQL support.
 | q18 | Latest bid per bidder/auction, with stable bid identity breaking equal-time ties. |
 | q19 | Top ten bids per auction, deterministic price/time/identity ordering; retain bag semantics under ranking. |
 | q20 | Bid/auction inner join and broad column projection with category selection. |
-| q21 | Explicit deterministic text collation/case behavior, CASE and PostgreSQL regular-expression capture for channel id. |
 | q22 | URL directory extraction using PostgreSQL string splitting; absent components yield NULL to preserve the declared Nexmark extraction semantics. |
 
 q13 predecessor eligibility is side-input time <= recorded bid processing time,
@@ -178,7 +175,6 @@ The common gate runs these owned fixture families sequentially:
 | q15 | nexmark_q15_harness.py |
 | q18, q19 | nexmark_ordered_harness.py |
 | q20 | nexmark_q20_harness.py |
-| q21 | nexmark_q21_harness.py |
 | q22 | nexmark_q22_harness.py |
 
 Measure cold and warm object GETs/bytes, repeated probes, cache residency, root/block
@@ -381,26 +377,6 @@ expressions in the engine. The original instant query runs locally with
 literal UTC conversion. The live fixture qualifies both variants through
 updates, retractions and cold restart, including signed input offsets on the
 instant path.
-
-## Explicit text context and hidden operands (q21)
-
-`queries/nexmark/q21.sql` inlines the Feldera template's named-channel mapping and
-uses PostgreSQL regexp_match's second capture for other channels. It deliberately
-declares pg_catalog."C" for lower-case matching and regex input. This gives ASCII
-case conversion with exact remaining bytes; it does not silently adopt the
-source's default or ICU collation. Unicode captures remain PostgreSQL text.
-The engine recognizes the exact capture expression and scans ampersand-delimited fields.
-The closed regex is `(&|^)channel_id=([^&]*)`: the first matching component wins,
-including an empty capture. NULL or no match is excluded unless a named brand
-qualifies. URL is absent from the visible output.
-
-Three owned source-collation fixtures compare the exact SQL with native
-materialized views and an independent ASCII mapping/delimiter scanner. Distinct
-hidden URLs collapse to the same visible tuple, retaining bag multiplicity;
-partial deletions and URL changes retract the correct counts. The histories
-cover NULLs, brand precedence, whitespace, prefixes, duplicate and empty
-captures, Unicode, newlines, simultaneous changes and cold restart. The
-compiler rejects other patterns, flags, capture indices and matching collations.
 
 ## Recorded closure and latest-ten selling prices (q6)
 

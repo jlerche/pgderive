@@ -171,7 +171,6 @@ impl Typed {
                     && !matches!(
                         call.operation,
                         crate::compiler::capabilities::Builtin::ArraySubscript
-                            | crate::compiler::capabilities::Builtin::ChannelIdCapture
                     ) =>
             {
                 for value in &call.arguments {

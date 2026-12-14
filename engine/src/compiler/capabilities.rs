@@ -31,7 +31,6 @@ pub(in crate::compiler) enum Builtin {
     JsonbExtract,
     JsonbExtractText,
     FormatTimestamp,
-    ChannelIdCapture,
     DelimitedField,
     Abs,
     Round,

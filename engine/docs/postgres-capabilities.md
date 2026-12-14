@@ -36,7 +36,6 @@ PostgreSQL computation fallback, or placement report.
 | Fixed timestamp bins/offsets and integral MOD | Local qualified bounded implementations |
 | Literal UTC conversion | Literal UTC AT TIME ZONE converts between native timestamp and timestamptz in both directions. The live calendar reports check exact results through cold restart. |
 | Nexmark q22 splitting | Direct literal subscript of two-argument string_to_array under explicit C collation. Missing fields yield SQL NULL and present empty fields yield empty strings. |
-| Nexmark q21 capture | Local evaluation of the literal channel_id pattern, explicit C input and second capture. Arbitrary regex patterns remain deferred. |
 | Literal timestamp formatting | to_char supports YYYY-MM-DD and HH24:MI on timestamp without time zone, including instants explicitly converted to UTC. Qualified by Nexmark q10 and q16. |
 | Calendar arithmetic, EXTRACT and date_trunc | [Native date/interval values, exact numeric fields and UTC calendar operations](temporal-arithmetic.md); type/coercion and relational restrictions remain explicit |
 | Pure integer/text functions | Checked integral ABS/to_hex; UTF8 length, trim, slice, replace, translate, reverse, split, repeat, lpad/rpad, code points and prefix checks; exact signatures in `src/compiler/capabilities.rs`; expansion budgets and right/MIN boundary in the roadmap |

@@ -96,8 +96,7 @@ nexmark-hot nexmark_hot
 group-membership group_membership
 nexmark-q8 nexmark_q8
 nexmark-q13 nexmark_q13
-nexmark-q14 nexmark_q14
-nexmark-q21 nexmark_q21""".splitlines())
+nexmark-q14 nexmark_q14""".splitlines())
 
 WORKER = {
     'result-table': 'result_table',
@@ -150,7 +149,7 @@ OPERATION_SHARDS = {'query-rebuild-fault': 12, 'query-removal': 11,
                     'query-binding': 18, 'keyed-sink': 6}
 COMPOSITION_SHARDS = 80
 ERROR_ORDER_SHARDS = 8
-FULL_RESULT_COUNT = 971
+FULL_RESULT_COUNT = 968
 
 
 def suites():
