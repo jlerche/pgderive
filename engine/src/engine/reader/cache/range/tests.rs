@@ -38,6 +38,7 @@ async fn windows_coalesce_concurrent_reads_cross_boundaries_and_evict() -> Resul
         (width - 10..width + 20).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?
     );
     assert_eq!(b.len(), 30);
+    assert_eq!(ranges.resident_block(&pack, &(width - 10..width + 20))?, Some(a));
     assert_eq!(store.reads.load(Ordering::SeqCst), 2);
     ranges.read(&remote, &pack, width * 2..width * 3 + 7).await?;
     assert!(
@@ -446,5 +447,30 @@ fn resident_lookup_handles_crossing_windows_and_pack_boundaries() -> Result<()> 
     let other = Pack { path: "b".into(), bytes: 100 };
     assert!(state.resident(&other, 25, 26)?.is_none());
     drop(state);
+    Ok(())
+}
+
+#[test]
+fn scan_requires_complete_resident_coverage_across_windows() -> Result<()> {
+    let cache = Arc::new(BlockCache::new(64 * 1024, 4));
+    let scan = BlockCache::scan(cache.clone());
+    let pack = Pack { path: "split".into(), bytes: 18 };
+    let insert = |start: u8, end: u8| {
+        cache.ranges.retain(
+            (pack.clone(), u64::from(start), u64::from(end - start)),
+            super::Window::new(Arc::new((start..end).collect())),
+        )
+    };
+    insert(0, 4)?;
+    insert(5, 10)?;
+    assert!(scan.scan_cover(&pack, &(2..9))?.is_none());
+    insert(4, 7)?;
+    insert(10, 14)?;
+    assert_eq!(scan.scan_cover(&pack, &(2..9))?, Some((2..9).collect()));
+    // A scan must not promote the oldest window over unrelated foreground data.
+    insert(14, 18)?;
+    assert!(scan.scan_cover(&pack, &(0..1))?.is_none());
+    assert!(scan.scan_cover(&pack, &(10..14))?.is_some());
+    assert_eq!(scan.ranges.snapshot()?.1, 0);
     Ok(())
 }

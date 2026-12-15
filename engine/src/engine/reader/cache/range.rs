@@ -100,16 +100,27 @@ impl Ranges {
         pack: &Pack,
         range: &Range<u64>,
     ) -> Result<Option<Vec<u8>>> {
-        if self.bytes == 0 || range.start >= range.end || range.end > pack.bytes {
+        if range.is_empty()
+            || range.end > pack.bytes
+            || range.end - range.start > u64::try_from(self.bytes)?
+        {
             return Ok(None);
         }
-        let Some((start, bytes)) = self.cached(pack, range, false)? else {
-            return Ok(None);
-        };
-        let first = usize::try_from(range.start - start)?;
-        let last = usize::try_from(range.end - start)?;
+        let state = self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
+        let mut result = Vec::new();
+        let mut remaining = range.clone();
+        // Compression boundaries are independent of read-ahead windows. A
+        // scan can borrow adjacent resident bytes without promoting any window.
+        while !remaining.is_empty() {
+            let Some((key, window)) = state.resident(pack, remaining.start, remaining.start + 1)?
+            else {
+                return Ok(None);
+            };
+            append_window(&mut result, &mut remaining, key.1, &window.bytes)?;
+        }
+        drop(state);
         self.metrics.requested(true, range.end - range.start);
-        Ok(Some(bytes[first..last].to_vec()))
+        Ok(Some(result))
     }
     pub(in crate::engine::reader) fn new(bytes: usize, entries: usize) -> Self {
         Self {
@@ -181,11 +192,10 @@ impl Ranges {
         {
             return Ok(self.load(store, &pack.path, range).await?.to_vec());
         }
-        let mut result = Vec::with_capacity(usize::try_from(range.end - range.start)?);
-        let mut position = range.start;
-        while position < range.end {
-            let requested = position..range.end;
-            let (start, bytes) = if let Some(cached) = self.cached(pack, &requested, true)? {
+        let mut result = Vec::new();
+        let mut requested = range;
+        while !requested.is_empty() {
+            let (start, bytes) = if let Some(cached) = self.cached(pack, &requested)? {
                 cached
             } else {
                 let maximum = u64::try_from(
@@ -194,24 +204,21 @@ impl Ranges {
                         .map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?
                         .width,
                 )?;
-                let width =
-                    if read_ahead { self.fitting_width(pack, position, maximum)? } else { None };
+                let width = if read_ahead {
+                    self.fitting_width(pack, requested.start, maximum)?
+                } else {
+                    None
+                };
                 let Some(width) = width else {
-                    result.extend_from_slice(
-                        &self.load(store, &pack.path, position..range.end).await?,
-                    );
+                    result.extend_from_slice(&self.load(store, &pack.path, requested).await?);
                     return Ok(result);
                 };
-                let start = position / width * width;
+                let start = requested.start / width * width;
                 let end = start.saturating_add(width).min(pack.bytes);
                 let identity = (pack.clone(), start, width);
                 (start, self.fetch(store, identity, end).await?)
             };
-            let stop = range.end.min(start + u64::try_from(bytes.len())?);
-            result.extend_from_slice(
-                &bytes[usize::try_from(position - start)?..usize::try_from(stop - start)?],
-            );
-            position = stop;
+            append_window(&mut result, &mut requested, start, &bytes)?;
         }
         Ok(result)
     }
@@ -358,24 +365,13 @@ impl Ranges {
         self.metrics.fetched(self.scan, u64::try_from(bytes.len())?);
         Ok(bytes)
     }
-    fn cached(
-        &self,
-        pack: &Pack,
-        requested: &Range<u64>,
-        promote: bool,
-    ) -> Result<Option<CachedRange>> {
+    fn cached(&self, pack: &Pack, requested: &Range<u64>) -> Result<Option<CachedRange>> {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         state.pins.retain(|pin| pin.strong_count() > 0);
-        let end = if promote { requested.start + 1 } else { requested.end };
-        if let Some((key, window)) = state.resident(pack, requested.start, end)? {
-            if promote {
-                drop(state.policy.get(key));
-            }
+        if let Some((key, window)) = state.resident(pack, requested.start, requested.start + 1)? {
+            drop(state.policy.get(key));
             return Ok(Some((key.1, window.bytes.clone())));
-        }
-        if !promote {
-            return Ok(None);
         }
         // Prefetch has already attempted admission. A live guard owns its
         // windows independently, so consuming an evicted one should not evict
@@ -541,6 +537,22 @@ impl State {
             .map(|(key, window)| covered_bytes(key.1, identity.1..end, window.bytes))
             .transpose()
     }
+}
+
+fn append_window(
+    result: &mut Vec<u8>,
+    remaining: &mut Range<u64>,
+    start: u64,
+    bytes: &[u8],
+) -> Result<()> {
+    let offset = usize::try_from(remaining.start - start)?;
+    let needed = usize::try_from(remaining.end - remaining.start)?;
+    ensure!(offset < bytes.len(), "window does not cover requested byte");
+    let length = needed.min(bytes.len() - offset);
+    result.reserve_exact(needed);
+    result.extend_from_slice(&bytes[offset..offset + length]);
+    remaining.start += u64::try_from(length)?;
+    Ok(())
 }
 
 fn covered_bytes(start: u64, range: Range<u64>, bytes: Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>> {
