@@ -159,37 +159,16 @@ impl ReadAhead {
         let Some(width) = self.ranges.fitting_width(pack, position, self.width)? else {
             return Ok(None);
         };
-        // Uploaded packs distribute the tail across their windows. Bound an
-        // aligned miss by the surviving neighbors instead of downloading both
-        // a second time and charging the overlapping bytes to this plan.
-        let mut start = position / width * width;
-        let mut end = start.saturating_add(width).min(pack.bytes);
-        let split = (pack.clone(), position, 0);
-        if let Some((key, window)) = state.windows.range(..split.clone()).next_back()
-            && key.0 == *pack
-        {
-            lower = lower.max(key.1 + u64::try_from(window.bytes.len())?);
-        }
-        start = start.max(lower);
-        for key in [
-            state.windows.range(split.clone()..).next().map(|(key, _)| key),
-            self.windows.range(split..).next().map(|(key, _)| key),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if key.0 == *pack {
-                end = end.min(key.1);
-            }
-        }
+        let upper = self
+            .windows
+            .range((pack.clone(), position, 0)..)
+            .next()
+            .filter(|(key, _)| key.0 == *pack)
+            .map_or(pack.bytes, |(key, _)| key.1);
+        let identity = state.gap(pack, position, width, lower..upper)?;
         drop(state);
-        // Keep the ordinary fetch identity for an unclipped pack tail.
-        let span =
-            if end == pack.bytes && start.is_multiple_of(width) { width } else { end - start };
-        Ok(Some((
-            (pack.clone(), start, span),
-            Planned { store: store.clone(), bytes: None, length: usize::try_from(end - start)? },
-        )))
+        let length = usize::try_from(identity.2.min(pack.bytes - identity.1))?;
+        Ok(Some((identity, Planned { store: store.clone(), bytes: None, length })))
     }
     fn cached_cover(
         &self,

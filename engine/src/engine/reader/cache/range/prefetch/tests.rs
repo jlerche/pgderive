@@ -491,7 +491,7 @@ async fn balanced_upload_windows_survive_eviction_during_planning() -> Result<()
 }
 
 #[tokio::test]
-async fn prefetch_only_downloads_the_gap_between_warm_neighbors() -> Result<()> {
+async fn prefetch_and_direct_reads_only_download_the_gap_between_warm_neighbors() -> Result<()> {
     let store = Arc::new(Store::unpaced());
     let remote: Arc<dyn ObjectStore> = store.clone();
     let size = MIN_WINDOW_BYTES * 2 + 1;
@@ -499,7 +499,7 @@ async fn prefetch_only_downloads_the_gap_between_warm_neighbors() -> Result<()> 
     let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 5, 16));
     let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
     let middle = pack.bytes / 2;
-    for evict in [false, true] {
+    for (prefetch, evict) in [(false, false), (false, true), (true, false), (true, true)] {
         ranges.warm(&pack, &data).await?;
         ranges.invalidate(&pack, &(middle..middle + 1))?;
         let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
@@ -510,18 +510,22 @@ async fn prefetch_only_downloads_the_gap_between_warm_neighbors() -> Result<()> 
         }
         let before = store.range_bytes.load(Ordering::SeqCst);
         let reads = store.reads.load(Ordering::SeqCst);
-        assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
-        assert_eq!(plan.bytes, size);
-        assert!(plan.bytes <= ranges.bytes);
-        ranges.reclaim();
+        if prefetch {
+            assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
+            assert_eq!(plan.bytes, size);
+            assert!(plan.bytes <= ranges.bytes);
+            ranges.reclaim();
+        }
         let _guard = ReadAhead::load(vec![plan]).await?;
+        if evict || prefetch {
+            ranges.reclaim();
+        }
+        assert_eq!(ranges.read(&remote, &pack, 0..pack.bytes).await?, data);
         assert_eq!(
             store.range_bytes.load(Ordering::SeqCst) - before,
             u64::try_from(size.div_ceil(3))?
         );
-        ranges.reclaim();
-        assert_eq!(ranges.read(&remote, &pack, 0..pack.bytes).await?, data);
-        assert_eq!(store.reads.load(Ordering::SeqCst), reads + 1);
+        assert_eq!(store.reads.load(Ordering::SeqCst), reads + if prefetch { 1 } else { 2 });
     }
     Ok(())
 }
@@ -535,20 +539,30 @@ async fn pinned_neighbor_before_the_lookup_window_still_trims_the_fetch() -> Res
     let pack = packed(&remote, size).await?;
     let ranges = Arc::new(Ranges::new(width * 16, 16));
     let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
-    ranges.warm(&pack, &data).await?;
-    let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
     let middle = u64::try_from(size.div_ceil(3))?;
-    assert!(plan.reserve(&remote, &pack, middle..middle + 1)?);
-    ranges.reclaim();
     let end = u64::try_from(width * 2)?;
-    assert!(plan.reserve(&remote, &pack, end - 1..end)?);
-    let _guard = ReadAhead::load(vec![plan]).await?;
-    assert_eq!(store.range_bytes.load(Ordering::SeqCst), end - 2 * middle);
-    assert_eq!(
-        ranges.read(&remote, &pack, middle..end).await?,
-        data[usize::try_from(middle)?..width * 2]
-    );
-    assert_eq!(store.reads.load(Ordering::SeqCst), 1);
+    for prefetch in [false, true] {
+        ranges.warm(&pack, &data).await?;
+        let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
+        assert!(plan.reserve(&remote, &pack, middle..middle + 1)?);
+        ranges.reclaim();
+        let before = store.range_bytes.load(Ordering::SeqCst);
+        let reads = store.reads.load(Ordering::SeqCst);
+        if prefetch {
+            assert!(plan.reserve(&remote, &pack, end - 1..end)?);
+        }
+        let _guard = ReadAhead::load(vec![plan]).await?;
+        assert_eq!(
+            ranges.read(&remote, &pack, end - 1..end).await?,
+            data[width * 2 - 1..width * 2]
+        );
+        assert_eq!(store.range_bytes.load(Ordering::SeqCst) - before, end - 2 * middle);
+        assert_eq!(
+            ranges.read(&remote, &pack, middle..end).await?,
+            data[usize::try_from(middle)?..width * 2]
+        );
+        assert_eq!(store.reads.load(Ordering::SeqCst), reads + 1);
+    }
     Ok(())
 }
 

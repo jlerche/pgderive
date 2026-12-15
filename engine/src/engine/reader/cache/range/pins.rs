@@ -42,19 +42,33 @@ impl State {
         &self,
         pack: &Pack,
         requested: &Range<u64>,
-        complete: bool,
+        mut gap: Option<&mut Range<u64>>,
     ) -> Result<Option<(Identity, Window)>> {
+        // A pinned neighbor may start one window before the aligned miss.
+        let start = requested.start.saturating_sub(u64::try_from(2 * super::WINDOW_BYTES)?);
         for pin in self.pins.iter().filter_map(Weak::upgrade) {
             let windows =
                 pin.windows.lock().map_err(|_| anyhow::anyhow!("pinned range lock poisoned"))?;
-            for (identity, window) in windows.iter() {
-                let end = identity.1 + u64::try_from(window.bytes.len())?;
-                if identity.0 == *pack
-                    && identity.1 <= requested.start
-                    && requested.start < end
-                    && (!complete || requested.end <= end)
+            // Direct reads can consume a prefix. A flight needs the complete
+            // window and cannot change its identity after taking the stripe.
+            for (identity, window) in windows.range((pack.clone(), start, 0)..) {
+                if identity.0 != *pack {
+                    break;
+                }
+                if identity.1 > requested.start
+                    && let Some(bounds) = &mut gap
                 {
+                    bounds.end = bounds.end.min(identity.1);
+                }
+                if identity.1 > requested.start {
+                    break;
+                }
+                let end = identity.1 + u64::try_from(window.bytes.len())?;
+                if requested.start < end && (gap.is_some() || requested.end <= end) {
                     return Ok(Some((identity.clone(), window.clone())));
+                }
+                if let Some(bounds) = &mut gap {
+                    bounds.start = bounds.start.max(end);
                 }
             }
         }

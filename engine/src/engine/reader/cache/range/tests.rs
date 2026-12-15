@@ -377,8 +377,7 @@ async fn changing_width_never_retains_duplicate_compressed_covers() -> Result<()
     let narrow = super::MIN_WINDOW_BYTES;
     let key: Identity = (pack.clone(), u64::try_from(narrow * 2)?, u64::try_from(narrow)?);
     let before = store.reads.load(Ordering::SeqCst);
-    let start = key.1;
-    let cached = ranges.fetch(&remote, key.clone(), start + u64::try_from(narrow)?).await?;
+    let cached = ranges.fetch(&remote, key.clone()).await?;
     assert_eq!(cached.len(), narrow);
     assert_eq!(store.reads.load(Ordering::SeqCst), before);
     ranges.retain(key, Window::new(Arc::new(vec![0; narrow])))?;

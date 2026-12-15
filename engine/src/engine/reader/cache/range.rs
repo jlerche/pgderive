@@ -23,6 +23,11 @@ const WIDTH_LEVELS: usize = 7;
 const TARGET_WINDOWS: usize = 16;
 type Identity = (Pack, u64, u64);
 type CachedRange = (u64, Arc<Vec<u8>>);
+enum Read {
+    Hit(CachedRange),
+    Fetch(Identity),
+    Bypass,
+}
 #[derive(Clone)]
 struct Window {
     bytes: Arc<Vec<u8>>,
@@ -196,30 +201,16 @@ impl Ranges {
             return Ok(self.load(store, &pack.path, range).await?.to_vec());
         }
         let mut result = Vec::new();
+        let initial = range.start;
         let mut requested = range;
         while !requested.is_empty() {
-            let (start, bytes) = if let Some(cached) = self.cached(pack, &requested)? {
-                cached
-            } else {
-                let maximum = u64::try_from(
-                    self.state
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?
-                        .width,
-                )?;
-                let width = if read_ahead {
-                    self.fitting_width(pack, requested.start, maximum)?
-                } else {
-                    None
-                };
-                let Some(width) = width else {
+            let (start, bytes) = match self.lookup(pack, &requested, initial, read_ahead)? {
+                Read::Hit(hit) => hit,
+                Read::Fetch(identity) => (identity.1, self.fetch(store, identity).await?),
+                Read::Bypass => {
                     result.extend_from_slice(&self.load(store, &pack.path, requested).await?);
                     return Ok(result);
-                };
-                let start = requested.start / width * width;
-                let end = start.saturating_add(width).min(pack.bytes);
-                let identity = (pack.clone(), start, width);
-                (start, self.fetch(store, identity, end).await?)
+                }
             };
             append_window(&mut result, &mut requested, start, &bytes)?;
         }
@@ -368,25 +359,43 @@ impl Ranges {
         self.metrics.fetched(self.scan, u64::try_from(bytes.len())?);
         Ok(bytes)
     }
-    fn cached(&self, pack: &Pack, requested: &Range<u64>) -> Result<Option<CachedRange>> {
+    fn lookup(
+        &self,
+        pack: &Pack,
+        requested: &Range<u64>,
+        initial: u64,
+        read_ahead: bool,
+    ) -> Result<Read> {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         state.pins.retain(|pin| pin.strong_count() > 0);
         if let Some((key, window)) = state.resident(pack, requested.start, requested.start + 1)? {
             drop(state.policy.get(key));
-            return Ok(Some((key.1, window.bytes.clone())));
+            return Ok(Read::Hit((key.1, window.bytes.clone())));
         }
         // Prefetch has already attempted admission. A live guard owns its
         // windows independently, so consuming an evicted one should not evict
         // another useful window or charge the same allocation again.
-        Ok(state.pinned_window(pack, requested, false)?.map(|(key, window)| (key.1, window.bytes)))
+        let lower = if requested.start == initial { 0 } else { requested.start };
+        let mut bounds = lower..pack.bytes;
+        if let Some((key, window)) = state.pinned_window(pack, requested, Some(&mut bounds))? {
+            return Ok(Read::Hit((key.1, window.bytes)));
+        }
+        if !read_ahead {
+            return Ok(Read::Bypass);
+        }
+        let Some(width) = self.fitting_width(pack, requested.start, u64::try_from(state.width)?)?
+        else {
+            return Ok(Read::Bypass);
+        };
+        Ok(Read::Fetch(state.gap(pack, requested.start, width, bounds)?))
     }
     async fn fetch(
         &self,
         store: &Arc<dyn ObjectStore>,
         identity: Identity,
-        end: u64,
     ) -> Result<Arc<Vec<u8>>> {
+        let end = identity.1.saturating_add(identity.2).min(identity.0.bytes);
         let stripe = Self::stripe(&identity)?;
         let _flight = self.flights[stripe].lock().await;
         let cached = self
@@ -534,6 +543,27 @@ impl State {
             flight_stripes: 0,
         }
     }
+    // Uploaded windows distribute the pack tail evenly. Clip aligned misses
+    // to resident neighbors and any tighter bounds from the current read.
+    fn gap(&self, pack: &Pack, position: u64, width: u64, bounds: Range<u64>) -> Result<Identity> {
+        let aligned = position / width * width;
+        let mut start = aligned.max(bounds.start);
+        let mut end = aligned.saturating_add(width).min(bounds.end);
+        let split = (pack.clone(), position, 0);
+        if let Some((key, window)) = self.windows.range(..split.clone()).next_back()
+            && key.0 == *pack
+        {
+            start = start.max(key.1 + u64::try_from(window.bytes.len())?);
+        }
+        if let Some((key, _)) = self.windows.range(split..).next()
+            && key.0 == *pack
+        {
+            end = end.min(key.1);
+        }
+        // Keep the ordinary fetch identity for an unclipped pack tail.
+        let span = if end == pack.bytes && start == aligned { width } else { end - start };
+        Ok((pack.clone(), start, span))
+    }
     // Admission removes contained windows, so end offsets increase with start
     // offsets within each pack. Only the last start at or before the requested
     // byte can cover the range if any resident window does.
@@ -561,7 +591,7 @@ impl State {
             drop(self.policy.get(key));
             return Ok(Some(covered_bytes(key.1, identity.1..end, entry.bytes.clone())?));
         }
-        self.pinned_window(&identity.0, &(identity.1..end), true)?
+        self.pinned_window(&identity.0, &(identity.1..end), None)?
             .map(|(key, window)| covered_bytes(key.1, identity.1..end, window.bytes))
             .transpose()
     }
