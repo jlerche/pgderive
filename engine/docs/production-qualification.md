@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**90/100 at revision `b79e62e`.** This is a
+**90/100 at revision `fe5d6dd`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -40,6 +40,29 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `fe5d6dd` (2026-12-15)
+
+The full gate passed 1,048 active engine tests and 968 worker checks at
+96.84% line coverage (`gap-full.log` and `worker/run-CEtrRYJy` under
+`engine/artifacts/`). Optimized correctness, storage growth, steady and
+three maintenance runs passed (`fast-validation/gap-*`). In growing
+maintenance, trimming overlapping reads reduced response bytes from
+30,271,558 to 30,248,533 while GETs increased from 3,995 to 3,996.
+
+All three default live runs passed with 600,127 changes each, native equality,
+safe acknowledgements and empty final journals (`performance/gap-*`).
+Growth reached 2.20× source rows. Sink p95 went from 27.53 to 27.69 ms
+and preparation from 11.68 to 14.24 µs/change (limit 14.70). Recovery
+caught up within 1.89 seconds after the ingestion crash and 3.49 seconds
+after the checkpoint PUT crash.
+
+All 16,523 publications stayed within process and tenant limits for cache,
+memtable, pins and uploads. Median RSS in successive five-minute windows
+was 45.17 and 45.69 MiB for churn, but 55.36 and 64.19 MiB for growth.
+A growth plateau remains unverified. The default growth run had no Class B
+requests in either comparison window, so it cannot establish the effect of
+the reader change after cache saturation.
 
 ## Qualification at `b79e62e` (2026-12-15)
 
@@ -70,6 +93,14 @@ safe acknowledgement and empty journals. See `performance/leaf-{growth,churn,rec
   of cursor credits and 1,589,360 bytes of upload credits. Growth peak RSS
   increased from 56,672,256 to 69,685,248 bytes between comparison windows.
   The ten-minute test does not establish a plateau.
+
+A 90-minute diagnostic at `9eae02f` using the same `b79e62e` binary failed
+(`performance/leaf-sustained`).
+After 5,384,800 changes the journal drained and acknowledgements were safe,
+but processing p95 rose from 16 to 177 ms. Class B requests per change
+increased from 0.0000207 to 0.024008 and response bytes per change from
+2.86 to 7,824.86. Peak RSS rose from 97,116,160 to 166,023,168 bytes
+(limit 123,604,992). The failure archives remain with the run.
 
 The previous reader at `5e08d6d` failed three default growth runs on pending
 changes or preparation (`performance/cohort-{growth,repeat1,repeat2}`). Its
