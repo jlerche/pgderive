@@ -355,7 +355,7 @@ async fn confirmed_boundary(
         open.catalog.clone(),
         open.store.clone(),
         (settings.health.operation_timeout_secs, settings.gc_interval_ms),
-        open.query.workspaces(),
+        &open.query,
     )?;
     let durable = open.writer.confirmed(&mut open.session.client, open.query.plan()).await?;
     // The loop must verify its first boundary before announcing readiness.

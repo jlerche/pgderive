@@ -42,19 +42,20 @@ impl Manifest {
     }
 }
 impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
+    pub(crate) fn objects(&self) -> impl Iterator<Item = &ObjectBatch<K, V>> {
+        self.runs.iter().filter_map(|run| match run {
+            Run::Object(object) => Some(object),
+            Run::Memory(_) => None,
+        })
+    }
+
     /// Export exact object membership for a durable coarse catalog.
     ///
     /// # Errors
     /// Rejects memory runs, which have no durable object identity.
     pub fn manifest(&self) -> Result<Manifest> {
-        let objects = self
-            .runs
-            .iter()
-            .map(|run| match run {
-                Run::Object(object) => Ok(object.reference().clone()),
-                Run::Memory(_) => anyhow::bail!("memory run cannot be durably checkpointed"),
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let objects = self.objects().map(|object| object.reference().clone()).collect::<Vec<_>>();
+        ensure!(objects.len() == self.run_count(), "memory run cannot be durably checkpointed");
         Ok(Manifest {
             version: 2,
             time: self.time,

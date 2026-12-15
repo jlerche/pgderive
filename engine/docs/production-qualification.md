@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**50/100 after sparse pack consolidation, pending live requalification.** This is a
+**50/100 with resident GC dependencies, pending live requalification.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -342,3 +342,51 @@ took 48 reads and 10,387,470 bytes. These alternatives were discarded.
 The full gate passed 1,024 Rust tests, 968 worker results, six COMMIT faults,
 five witnessed kills and restart with 96.86% line coverage. See
 `engine/artifacts/packed-full.log` and `worker/run-ZDLORpO7`.
+
+## Live qualification at `b56d36a` (2026-12-14)
+
+The three default 600-second qualifications each processed 600,127 changes.
+See `engine/artifacts/performance/packed-{growth,churn,recovery}`.
+This revision earned 55/100. Growth and churn failures retain both the
+database and object store snapshots in the respective candidate directories.
+
+**Growth failed nine checks.** Source cardinality grew 2.20× across the
+comparison windows, four checkpoints witnessed large merges, and the
+native result and final drain passed. Checkpoint and publication reached
+5,184 with an empty journal and safe acknowledgement. Absolute freshness
+passed. Foreground and scan fetches rose from 13.59 and 9.37 bytes/change
+to 20.53 and 23.75 respectively. Late download volume fell compared with
+the previous revision, but relative RSS and upload byte growth now also
+exceeded their limits.
+
+| Failed metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 28 | 55 | 43 |
+| Sink visibility p95 (ms) | 47.19 | 72.96 | 71.78 |
+| CPU (µs/change) | 67.26 | 110.30 | 84.18 |
+| Pending changes | 0 | 1,001 | 1,000 |
+| Preparation including object I/O (µs/change) | 35.87 | 69.59 | 44.94 |
+| Peak RSS (bytes) | 242,405,376 | 291,074,048 | 283,423,130 |
+| Class B requests per million changes | 459.4 | 646.6 | 580.9 |
+| Request bytes per change | 24.84 | 37.59 | 37.25 |
+| Response bytes per change | 23.91 | 47.57 | 35.87 |
+
+**Churn failed** Class B request and response byte growth. The early window
+had no GETs. In the last 70 ms of the late window, collection fetched two
+adjacent ranges of the same object, totaling 1,027 bytes. The previous
+revision's last collection finished 96 ms after the window. Timing alone
+can move those reads across the boundary. Both checks remain unchanged.
+
+**Recovery passed.** The worker caught up in 3.92 seconds after the ingestion
+crash and 6.53 seconds after the held checkpoint PUT crash. Traffic continued
+during both outages, and the slot and unchanged sink rows were preserved.
+The final boundary was 5,135 with safe acknowledgement and zero journal rows.
+
+## Resident dependencies during collection
+
+The worker seeds its bounded dependency cache from authenticated inline
+heads when a current query generation is available. It does not hold
+memtables while waiting for workspace admission. A partial extent supplies
+the entire physical root's dependencies. The collector prunes entries against
+the authoritative SQL snapshot and requires the same store and immutable
+identity before reuse. Paged indexes still require complete authentication.

@@ -1,6 +1,6 @@
 //! Verified immutable pack dependencies, bounded independently of tuple indexes.
 use super::GcLimits;
-use crate::engine::reader::ObjectRef;
+use crate::engine::reader::{BatchData, ObjectBatch, ObjectRef};
 use anyhow::{Context as _, Result, ensure};
 use object_store::ObjectStore;
 use std::{
@@ -58,41 +58,69 @@ impl GcCache {
         roots: &[ObjectRef],
         limit: u64,
     ) -> Result<()> {
-        self.limit = usize::try_from(limit)?;
-        if !self.store.as_ref().is_some_and(|prior| Arc::ptr_eq(prior, store)) {
-            self.entries.clear();
-            self.store = Some(store.clone());
-        }
+        self.bind(store, limit)?;
         let live = roots.iter().map(|root| (root.path(), root)).collect::<BTreeMap<_, _>>();
         self.entries.retain(|path, entry| {
             live.get(path.as_str()).is_some_and(|root| root.same_storage(&entry.root))
         });
         self.bytes = self.entries.values().map(|entry| entry.charge).sum();
+        Ok(())
+    }
+    fn bind(&mut self, store: &Arc<dyn ObjectStore>, limit: u64) -> Result<()> {
+        self.limit = usize::try_from(limit)?;
+        if !self.store.as_ref().is_some_and(|prior| Arc::ptr_eq(prior, store)) {
+            self.entries.clear();
+            self.bytes = 0;
+            self.store = Some(store.clone());
+        }
         self.trim(0);
         Ok(())
     }
+
+    // The SQL snapshot will prune these hints with the same storage-identity
+    // check as dependencies authenticated by earlier collection passes.
+    pub(crate) async fn seed<'a, K: BatchData, V: BatchData>(
+        &mut self,
+        store: &Arc<dyn ObjectStore>,
+        limits: GcLimits,
+        batches: impl Iterator<Item = &'a ObjectBatch<K, V>>,
+    ) -> Result<()> {
+        self.bind(store, limits.metadata_bytes)?;
+        for batch in batches.take(limits.roots) {
+            tokio::task::consume_budget().await;
+            let root = batch.reference();
+            if self.cached(root).is_none()
+                && let Some(paths) = batch.resident_dependencies(store)
+            {
+                self.insert(root, Arc::new(paths))?;
+            }
+        }
+        Ok(())
+    }
+    fn cached(&self, root: &ObjectRef) -> Option<&Cached> {
+        self.entries.get(root.path()).filter(|entry| root.same_storage(&entry.root))
+    }
     pub(super) async fn dependencies(&mut self, root: &ObjectRef) -> Result<Arc<Vec<String>>> {
-        if let Some(entry) = self.entries.get(root.path())
-            && entry.root.same_storage(root)
-        {
+        if let Some(entry) = self.cached(root) {
             return Ok(entry.paths.clone());
         }
         let paths = Arc::new(
             root.dependencies(self.store.as_ref().context("GC cache store missing")?).await?,
         );
+        self.insert(root, paths.clone())?;
+        Ok(paths)
+    }
+    fn insert(&mut self, root: &ObjectRef, paths: Arc<Vec<String>>) -> Result<()> {
         let charge = charge(root, &paths)?;
         if charge <= self.limit {
             if let Some(old) = self.entries.remove(root.path()) {
                 self.bytes -= old.charge;
             }
             self.trim(charge);
-            self.entries.insert(
-                root.path().into(),
-                Cached { root: root.clone(), paths: paths.clone(), charge },
-            );
+            self.entries.insert(root.path().into(), Cached { root: root.clone(), paths, charge });
             self.bytes += charge;
         }
-        Ok(paths)
+        Ok(())
     }
     fn trim(&mut self, incoming: usize) {
         while self.bytes > self.limit - incoming {

@@ -1,7 +1,7 @@
 use super::{
-    ObjectRef,
+    BatchData, ObjectBatch, ObjectRef,
     format::hash_matches,
-    index::{Address, Node, Root},
+    index::{Node, Root},
 };
 use anyhow::{Context as _, Result, ensure};
 use object_store::{ObjectStore, path::Path};
@@ -18,10 +18,8 @@ impl ObjectRef {
         ensure!(root.schema == self.schema(), "invalid reachability root schema");
         if let Some(inline) = root.inline {
             ensure!(root.pack.is_none(), "inline index retains external pack");
-            return Self::inline_dependencies(
-                inline,
-                &root.node.context("inline index lacks summary")?,
-            );
+            inline.validate_inline(&root.node.context("inline index lacks summary")?)?;
+            return inline.inline_paths().context("inline index is not a leaf");
         }
         let (pack, node) = match (root.pack, root.node) {
             (None, None) => return Ok(Vec::new()),
@@ -70,19 +68,33 @@ impl ObjectRef {
         ensure!(examined == pack.bytes, "index contains unreachable metadata bytes");
         Ok(dependencies.into_iter().collect())
     }
-    fn inline_dependencies(
-        inline: Node<serde_json::Value>,
-        address: &Address<serde_json::Value>,
-    ) -> Result<Vec<String>> {
-        inline.validate_inline(address)?;
-        let Node::Leaf(leaves) = inline else {
-            anyhow::bail!("inline index is not a leaf");
-        };
-        Ok(leaves
-            .into_iter()
-            .map(|leaf| leaf.pack.path)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect())
+}
+
+impl<T> Node<T> {
+    fn inline_paths(&self) -> Option<Vec<String>> {
+        let Self::Leaf(leaves) = self else { return None };
+        Some(
+            leaves
+                .iter()
+                .map(|leaf| &leaf.pack.path)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
+// An inline head is the complete authenticated physical leaf, even when
+// this reader exposes only an extent. A paged root needs the full traversal.
+impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
+    pub(crate) fn resident_dependencies(
+        &self,
+        store: &Arc<dyn ObjectStore>,
+    ) -> Option<Vec<String>> {
+        if !Arc::ptr_eq(store, &self.store) || self.index.pack.is_some() {
+            return None;
+        }
+        self.head.as_ref()?.node().inline_paths()
     }
 }

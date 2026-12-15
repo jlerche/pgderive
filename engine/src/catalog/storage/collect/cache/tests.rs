@@ -169,6 +169,8 @@ async fn extents_share_verified_physical_dependencies_without_losing_packs() -> 
     let right = full.slice(96..128).await?.reference().clone();
     let remote: Arc<dyn ObjectStore> = store.clone();
     let mut cache = GcCache::default();
+    cache.seed(&remote, GcLimits::default(), std::iter::once(&full)).await?;
+    assert_eq!(cache.resident_bytes(), 0);
     let expected = cache.mark_snapshot(&remote, vec![reference], GcLimits::default()).await?;
     let before = store.reads.load(Ordering::SeqCst);
     for _ in 0..3 {
@@ -217,5 +219,45 @@ async fn shared_payload_packing_remains_marked_until_the_last_arrangement_root_r
     assert!(!retired.contains(shared));
     assert!(retired.is_empty());
     assert!(cache.entries.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn resident_inline_marks_are_scoped_to_store_and_current_membership() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let mut runs = Vec::new();
+    for key in [1, 2] {
+        let reference = root(store.clone(), key, 1).await?;
+        let object =
+            ObjectBatch::<i64, String>::open(remote.clone(), reference, "gc-cache").await?;
+        runs.push(crate::engine::trace::Run::Object(object));
+    }
+    let roots = ObjectBatch::compact_resident(
+        remote.clone(),
+        &runs,
+        "gc-cache",
+        (None, crate::engine::reader::WriteLimits { block_rows: 1, ..Default::default() }),
+        Arc::new(crate::engine::reader::BlockCache::new(0, 0)),
+    )
+    .await?;
+    assert_eq!(roots.len(), 1);
+    let reference = roots[0].reference().clone();
+    let extent = roots[0].slice(1..2).await?;
+    let limits = GcLimits::default();
+    let mut cache = GcCache::default();
+    let expected = cache.mark_snapshot(&remote, vec![reference.clone()], limits).await?;
+    assert_eq!(expected.len(), 3); // One root and both physical packs.
+    let foreign: Arc<dyn ObjectStore> = Arc::new(Store::unpaced());
+    cache.seed(&foreign, limits, std::iter::once(&extent)).await?;
+    assert!(cache.mark_snapshot(&foreign, vec![reference.clone()], limits).await.is_err());
+    cache.seed(&remote, GcLimits { metadata_bytes: 1, ..limits }, std::iter::once(&extent)).await?;
+    assert_eq!(cache.resident_bytes(), 0);
+    let before = store.reads.load(Ordering::SeqCst);
+    cache.seed(&remote, limits, std::iter::once(&extent)).await?;
+    assert_eq!(cache.mark_snapshot(&remote, vec![reference], limits).await?, expected);
+    assert_eq!(store.reads.load(Ordering::SeqCst), before);
+    assert!(cache.mark_snapshot(&remote, vec![], limits).await?.is_empty());
+    assert_eq!(cache.resident_bytes(), 0);
     Ok(())
 }

@@ -14,7 +14,7 @@ use crate::{
             PreparedGraph, PreparedMaintenance, Project, Statistics, TimedBatch,
         },
         execution::Sealed,
-        reader::{BatchData, BlockCache, CacheStats},
+        reader::{BatchData, BlockCache, CacheStats, ObjectBatch},
         trace::TraceSnapshot,
     },
 };
@@ -75,6 +75,9 @@ pub struct RelationalState<K: BatchData, V: BatchData> {
     entries: BTreeMap<String, Entry<K, V>>,
 }
 impl<K: BatchData, V: BatchData> RelationalState<K, V> {
+    pub(crate) fn objects(&self) -> impl Iterator<Item = &ObjectBatch<K, V>> {
+        self.entries.values().flat_map(|entry| entry.trace.objects())
+    }
     /// Pin a registered arrangement by its stable name.
     ///
     /// # Errors

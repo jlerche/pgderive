@@ -49,7 +49,7 @@ impl Collector {
         catalog: Catalog,
         store: Arc<dyn crate::storage::PageStore>,
         timing: (u64, u64),
-        workspaces: Arc<crate::engine::execution::Workspaces>,
+        query: &super::program::relational::Query,
     ) -> Result<()> {
         if self.task.is_some() || tokio::time::Instant::now() < self.deadline() {
             return Ok(());
@@ -57,14 +57,22 @@ impl Collector {
         let (seconds, interval_ms) = timing;
         let session = self.session.as_ref().context("collector has no SQL session")?.clone();
         self.next = Some(tokio::time::Instant::now() + Duration::from_millis(interval_ms));
+        let workspaces = query.workspaces();
+        // Waiting for a workspace must not pin an old generation of memtables.
+        let snapshot = Arc::downgrade(&query.snapshot());
         self.task = Some(tokio::spawn(async move {
             timeout(Duration::from_secs(seconds), async move {
                 let _workspace = workspaces.background().await?;
                 let mut session = session.lock().await;
                 let CollectionSession { sql, roots } = &mut *session;
+                let limits = GcLimits::default();
+                if let Some(snapshot) = snapshot.upgrade() {
+                    let objects: Arc<dyn object_store::ObjectStore> = store.clone();
+                    roots.seed(&objects, limits, snapshot.objects()).await?;
+                }
                 let (result, service) = crate::engine::execution::service::scope(
                     workspaces.clone(),
-                    catalog.collect(&mut sql.client, store, GcLimits::default(), roots),
+                    catalog.collect(&mut sql.client, store, limits, roots),
                 )
                 .await;
                 let cache_bytes = roots.resident_bytes();
