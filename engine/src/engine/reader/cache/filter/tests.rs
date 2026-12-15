@@ -543,10 +543,13 @@ async fn verified_point_head_reuses_bytes_and_preserves_spanning_values() -> Res
 }
 
 #[tokio::test]
-async fn verified_lookup_survives_cache_admission_pressure() -> Result<()> {
+async fn indexed_lookup_rejects_an_oversized_pin() -> Result<()> {
     use crate::engine::trace::{Run, TraceSnapshot};
     let pool = crate::engine::capacity::Pool::new(1024, 1024)?;
-    let cache = Arc::new(BlockCache::new(8192, 1).with_capacity(Some(pool.tenant("small")))?);
+    let cache = Arc::new(
+        BlockCache::new(8192, 1)
+            .with_capacity(Some((pool.tenant("small"), pool.tenant("small"))))?,
+    );
     let batch = Batch::from_updates((0..128_i64).map(|n| ((n, n), 1)))?;
     let object = ObjectBatch::write_resident(
         Arc::new(Store::unpaced()),
@@ -558,19 +561,20 @@ async fn verified_lookup_survives_cache_admission_pressure() -> Result<()> {
     .await?;
     assert_eq!(cache.stats()?.filter_entries, 1);
     let trace = TraceSnapshot::empty().append_runs_validated(vec![Run::Object(object)], 1)?;
-    let cursor = trace.key_cursor(&47).await?;
-    assert_eq!(cursor.current(), Some((&47, &47, 1)));
-    let pinned = cache.stats()?;
-    assert!(pinned.live_bytes > 1024 && pinned.decoded_rows < 128);
-    drop(cursor);
+    let error = trace.key_cursor(&47).await.err().context("expected oversized index")?;
+    assert!(error.is::<crate::engine::execution::CapacityExceeded>());
+    assert!(cache.stats()?.decoded_rows < 128);
     assert_eq!(cache.stats()?.live_bytes, 0);
     Ok(())
 }
 
 #[tokio::test]
-async fn full_reads_track_uncredited_pins_until_release() -> Result<()> {
+async fn full_reads_reject_uncredited_pins() -> Result<()> {
     let pool = crate::engine::capacity::Pool::new(1024, 1024)?;
-    let cache = Arc::new(BlockCache::new(8192, 1).with_capacity(Some(pool.tenant("small")))?);
+    let cache = Arc::new(
+        BlockCache::new(8192, 1)
+            .with_capacity(Some((pool.tenant("small"), pool.tenant("small"))))?,
+    );
     let batch = Batch::from_updates((0..128_i64).map(|n| ((n, n), 1)))?;
     let mut object = ObjectBatch::write_resident(
         Arc::new(Store::unpaced()),
@@ -580,14 +584,11 @@ async fn full_reads_track_uncredited_pins_until_release() -> Result<()> {
         cache.clone(),
     )
     .await?;
-    for reader in [BlockCache::output(cache.clone()), cache] {
+    for reader in [BlockCache::scan(cache.clone()), BlockCache::output(cache.clone()), cache] {
         object.share_cache(reader.clone());
-        let rows = object.read(0).await?;
-        let held = reader.stats()?;
-        assert_eq!(held.entries, 0);
-        assert!(held.live_bytes > 1024);
-        assert_eq!(held.pins, 1);
-        drop(rows);
+        let error = object.read(0).await.err().context("expected oversized page")?;
+        assert!(error.is::<crate::engine::execution::CapacityExceeded>());
+        assert_eq!(reader.stats()?.entries, 0);
         assert_eq!(reader.stats()?.live_bytes, 0);
     }
     Ok(())

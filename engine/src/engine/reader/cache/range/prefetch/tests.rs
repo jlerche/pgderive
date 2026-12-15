@@ -354,13 +354,18 @@ async fn overlapping_plans_respect_tenant_and_process_credits() -> Result<()> {
     let width = u64::try_from(MIN_WINDOW_BYTES)?;
     let pool = crate::engine::capacity::Pool::new(16_384, 12_288)?;
     let admission = pool.tenant("alice");
-    let cache = Arc::new(BlockCache::new(65_536, 4).with_capacity(Some(admission.clone()))?);
+    let pins = crate::engine::capacity::Pool::new(8192, 8192)?;
+    let cache = Arc::new(
+        BlockCache::new(65_536, 4)
+            .with_capacity(Some((admission.clone(), pins.tenant("alice"))))?,
+    );
     let owner: Arc<dyn crate::engine::capacity::Reclaim> = cache.clone();
     admission.register(&owner)?;
     cache.insert("hot", "page".into(), Arc::new(vec![((1_i64, 2_i64), 1)]), 512)?;
     let baseline = pool.stats()?.used;
     let alice = cache.ranges.clone();
-    let bob = BlockCache::new(65_536, 4).with_capacity(Some(pool.tenant("bob")))?;
+    let bob =
+        BlockCache::new(65_536, 4).with_capacity(Some((pool.tenant("bob"), pool.tenant("bob"))))?;
     let mut first = ReadAhead::new(alice.clone())?.context("missing plan")?;
     let mut other = ReadAhead::new(bob.ranges)?.context("missing plan")?;
     assert!(first.reserve(&remote, &pack, 0..1)?);
@@ -380,6 +385,11 @@ async fn overlapping_plans_respect_tenant_and_process_credits() -> Result<()> {
     assert_eq!(store.reads.load(Ordering::SeqCst), before + 1);
     assert!(!other.reserve(&remote, &pack, 0..1)?);
     assert!(cache.peek::<i64, i64>("hot", "page")?.is_some());
+    let page = Arc::new(vec![0_u8; 4096]);
+    cache.pin(&page, page.len())?;
+    assert_eq!(pins.stats()?.used, page.len());
+    drop(page);
+    assert_eq!(pins.stats()?.used, 0);
     drop(guard);
     assert_eq!(pool.stats()?.used, baseline);
     assert!(other.reserve(&remote, &pack, 0..1)?);
@@ -526,5 +536,28 @@ async fn straddling_block_only_pins_the_resident_suffix() -> Result<()> {
     let expected = request.clone().map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(ranges.read(&remote, &pack, request).await?, expected);
     assert_eq!(store.reads.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn private_window_does_not_block_decoding_its_own_rows() -> Result<()> {
+    use crate::engine::capacity::Pool;
+    let remote: Arc<dyn ObjectStore> = Arc::new(Store::unpaced());
+    let pack = packed(&remote, 8192).await?;
+    let cache = Pool::new(10240, 10240)?;
+    let pins = Pool::new(4096, 4096)?;
+    let parent =
+        BlockCache::new(8192, 2).with_capacity(Some((cache.tenant("a"), pins.tenant("a"))))?;
+    let reader = BlockCache::scan(Arc::new(parent));
+    assert_eq!(reader.ranges.read(&remote, &pack, 0..1).await?, vec![0]);
+    assert!(cache.stats()?.used >= 8192);
+    let page = Arc::new(vec![((1_i64, 2_i64), 1)]);
+    reader.insert("s", "page".into(), page.clone(), 3072)?;
+    assert!(pins.stats()?.used > 3072);
+    drop(reader);
+    assert_eq!(cache.stats()?.used, 0);
+    assert!(pins.stats()?.used > 3072);
+    drop(page);
+    assert_eq!(pins.stats()?.used, 0);
     Ok(())
 }

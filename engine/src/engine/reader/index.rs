@@ -380,10 +380,13 @@ impl Cache {
     pub(super) fn scan(parent: std::sync::Arc<Self>) -> Self {
         let parent = parent.parent.clone().unwrap_or(parent);
         Self {
-            capacity: None,
+            capacity: parent.capacity.clone(),
             state: std::sync::Mutex::default(),
             frames: frames::Frames::new(0, 0),
-            scan: Some(super::cache::range::Ranges::scan(parent.metrics.clone())),
+            scan: Some(super::cache::range::Ranges::scan(
+                parent.metrics.clone(),
+                parent.capacity.clone(),
+            )),
             metrics: parent.metrics.clone(),
             parent: Some(parent),
             bytes: 256 * 1024,
@@ -523,10 +526,15 @@ impl Cache {
         if self.entries == 0 || charge > self.bytes {
             return Ok(());
         }
-        if let Some(pool) = &self.capacity
-            && !pool.retain(node.clone(), charge)?
-        {
-            return Ok(());
+        if let Some(pool) = &self.capacity {
+            let admitted = if self.parent.is_some() {
+                pool.try_admit(node.clone(), charge)?
+            } else {
+                pool.retain(node.clone(), charge)?
+            };
+            if !admitted {
+                return Ok(());
+            }
         }
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("index cache lock poisoned"))?;

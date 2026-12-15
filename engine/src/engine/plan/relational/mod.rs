@@ -158,7 +158,12 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
         let limits = settings.limits.validate()?;
         let mut cache = BlockCache::new(limits.cache_bytes, limits.cache_entries)
             .with_encoded(settings.encoded_cache.clone())
-            .with_capacity(settings.capacity.as_ref().map(|capacity| capacity.cache.clone()))?;
+            .with_capacity(
+                settings
+                    .capacity
+                    .as_ref()
+                    .map(|capacity| (capacity.cache.clone(), capacity.pins.clone())),
+            )?;
         cache.upload = settings.capacity.as_ref().map(|capacity| capacity.upload.clone());
         let cache = Arc::new(cache);
         if let Some(capacity) = &settings.capacity {

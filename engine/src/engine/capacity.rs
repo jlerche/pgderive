@@ -92,6 +92,8 @@ pub struct Query {
     pub cache: Admission,
     /// Shared live immutable memory-run accounting.
     pub memtable: Admission,
+    /// Live decoded pages and slices outside cache retention.
+    pub pins: Admission,
     /// Encoded upload buffers shared by this tenant’s writers.
     pub upload: Admission,
 }
@@ -157,6 +159,14 @@ impl Pool {
 }
 
 impl Admission {
+    pub(crate) fn pin_read(&self, allocation: Arc<Allocation>, bytes: usize) -> Result<()> {
+        ensure!(
+            bytes <= self.pool.tenant_limit,
+            super::execution::CapacityExceeded("decoded page exceeds tenant pin limit")
+        );
+        ensure!(self.try_admit(allocation, bytes)?, "shared read pressure pinning {bytes} bytes");
+        Ok(())
+    }
     pub(crate) fn reserve_upload(&self, bytes: usize) -> Result<()> {
         ensure!(
             bytes <= self.pool.tenant_limit,

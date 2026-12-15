@@ -311,7 +311,7 @@ async fn dense_pressure_retains_coalescing_and_read_origin_accounting() -> Resul
         ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width,
         super::WINDOW_BYTES
     );
-    let scans = Ranges::scan(ranges.metrics.clone());
+    let scans = Ranges::scan(ranges.metrics.clone(), ranges.capacity.clone());
     for start in (0..pack.bytes).step_by(1024) {
         scans.read(&remote, &pack, start..start + 1024).await?;
     }

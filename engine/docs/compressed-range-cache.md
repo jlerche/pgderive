@@ -50,11 +50,11 @@ from a resident window into the next can reserve just the resident suffix.
 Narrowed copies are made on admission so a waiting plan does not hold an
 evicted full allocation for a partial charge.
 
-Point cursors report live pins for verified raw pages and selected rows
-even when the shared pool declines optional admission. Ordinary demand
-buffers, private scans, upload buffers and allocator overhead remain
-outside these credits. They cannot
-establish an RSS ceiling. Scans can borrow resident windows without
+Private scan windows and retained navigation nodes use shared cache credits.
+Decoded pages outside cache retention, verified raw pages and selected rows
+require separate [cursor credits](multi-tenant-worker.md). Ordinary demand
+buffers and allocator overhead remain outside those budgets. Uploads have
+their own pool. Scans can borrow resident windows without
 promoting them. Writers reuse their row buffer after encoding each block.
 Generated key filters share a private workspace across sibling uploads until
 successful promotion and obey the existing entry and byte limits. Only a

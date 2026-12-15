@@ -59,7 +59,7 @@ pub fn write_for(
         let usage = |pool: &crate::engine::capacity::Pool| -> anyhow::Result<Value> {
             Ok(serde_json::to_value(pool.observation(&identity.tenant_id)?)?)
         };
-        Ok::<_, anyhow::Error>(serde_json::json!({"upload":usage(&resources.process.upload)?,"cache":usage(&resources.process.cache)?,"memtable":usage(&resources.process.memtable)?}))
+        Ok::<_, anyhow::Error>(serde_json::json!({"pins":usage(&resources.process.pins)?,"upload":usage(&resources.process.upload)?,"cache":usage(&resources.process.cache)?,"memtable":usage(&resources.process.memtable)?}))
     }).transpose().map_err(|error| serde_json::Error::io(std::io::Error::other(error)))?;
     serde_json::to_writer(output, &Tagged { payload: event, worker: identity, capacity })
 }

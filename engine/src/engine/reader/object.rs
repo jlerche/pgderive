@@ -603,7 +603,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if point && self.cache.verified(&self.reference.schema, block)? {
             let page = Arc::new(super::cursor::Indexed::new(decoded, block.rows)?);
             self.cache.record_decode(page.len(), 0)?;
-            self.cache.pin(page.clone(), page.charge())?;
+            self.cache.pin(&page, page.charge())?;
             return Ok(Page::Indexed(page));
         }
         let mut rows: Vec<Entry<K, V>> = super::format::record_offsets(&decoded, block.rows)?

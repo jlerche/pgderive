@@ -24,6 +24,10 @@ pub struct Limits {
     pub memtable_bytes: usize,
     /// Maximum live memory-run charges held by any one tenant.
     pub memtable_bytes_per_tenant: usize,
+    /// Decoded cursor allocations outside retention.
+    pub pin_bytes: usize,
+    /// Maximum live cursor charges for one tenant.
+    pub pin_bytes_per_tenant: usize,
     /// Shared encoded upload buffers, including queued data and in-flight PUTs.
     pub upload_bytes: usize,
     /// Maximum upload buffer charges for one tenant across its queries.
@@ -38,7 +42,9 @@ impl Default for Limits {
             cache_bytes_per_tenant: 128 * 1024 * 1024,
             memtable_bytes: 128 * 1024 * 1024,
             memtable_bytes_per_tenant: 128 * 1024 * 1024,
+            pin_bytes: 128 * 1024 * 1024,
             upload_bytes: 128 * 1024 * 1024,
+            pin_bytes_per_tenant: 128 * 1024 * 1024,
             upload_bytes_per_tenant: 128 * 1024 * 1024,
         }
     }
@@ -65,6 +71,7 @@ impl Limits {
         );
         Pool::new(self.cache_bytes, self.cache_bytes_per_tenant)?;
         Pool::new(self.memtable_bytes, self.memtable_bytes_per_tenant)?;
+        Pool::new(self.pin_bytes, self.pin_bytes_per_tenant)?;
         Pool::new(self.upload_bytes, self.upload_bytes_per_tenant)?;
         Ok(())
     }
@@ -74,6 +81,7 @@ impl Limits {
 pub struct Process {
     pub(crate) cache: Arc<Pool>,
     pub(crate) memtable: Arc<Pool>,
+    pub(crate) pins: Arc<Pool>,
     pub(crate) upload: Arc<Pool>,
     pub(crate) pressure: std::collections::BTreeMap<String, watch::Sender<u64>>,
     pub(crate) recovery: Arc<Semaphore>,
@@ -115,6 +123,7 @@ pub(super) fn install(
         ensure!(*count <= limits.max_queries_per_tenant, "tenant query limit exceeded");
     }
     let process = Arc::new(Process {
+        pins: Pool::new(limits.pin_bytes, limits.pin_bytes_per_tenant)?,
         upload: Pool::new(limits.upload_bytes, limits.upload_bytes_per_tenant)?,
         cache: Pool::new(limits.cache_bytes, limits.cache_bytes_per_tenant)?,
         memtable: Pool::new(limits.memtable_bytes, limits.memtable_bytes_per_tenant)?,
@@ -127,6 +136,7 @@ pub(super) fn install(
         let tenant = &config.worker.as_ref().context("worker settings missing")?.tenant_id;
         let query = Query {
             cache: process.cache.tenant(tenant),
+            pins: process.pins.tenant(tenant),
             upload: process.upload.tenant(tenant),
             memtable: process.memtable.tenant(tenant),
         };

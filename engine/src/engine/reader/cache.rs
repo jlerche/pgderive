@@ -18,6 +18,7 @@ type Identity = (String, String, TypeId);
 #[derive(Debug)]
 pub struct BlockCache {
     pub(crate) capacity: Option<crate::engine::capacity::Admission>,
+    pins: Option<crate::engine::capacity::Admission>,
     pub(crate) upload: Option<crate::engine::capacity::Admission>,
     bytes: usize,
     entries: usize,
@@ -105,8 +106,10 @@ pub struct CacheStats {
 impl BlockCache {
     pub(crate) fn with_capacity(
         mut self,
-        capacity: Option<crate::engine::capacity::Admission>,
+        pools: Option<(crate::engine::capacity::Admission, crate::engine::capacity::Admission)>,
     ) -> Result<Self> {
+        let (capacity, pins) = pools.unzip();
+        self.pins = pins;
         self.capacity.clone_from(&capacity);
         Arc::get_mut(&mut self.index)
             .context("shared index initialization")?
@@ -153,6 +156,7 @@ impl BlockCache {
     pub fn new(bytes: usize, entries: usize) -> Self {
         Self {
             capacity: None,
+            pins: None,
             upload: None,
             bytes,
             entries,
@@ -182,14 +186,18 @@ impl BlockCache {
     pub(crate) fn scan(parent: Arc<Self>) -> Arc<Self> {
         let parent = parent.parent.clone().unwrap_or(parent);
         Arc::new(Self {
-            capacity: None,
+            capacity: parent.capacity.clone(),
+            pins: parent.pins.clone(),
             upload: parent.upload.clone(),
             bytes: 0,
             entries: 0,
             index: Arc::new(super::index::Cache::scan(parent.index.clone())),
             encoded: parent.encoded.clone(),
             points: parent.points.clone(),
-            ranges: Arc::new(range::Ranges::scan(parent.ranges.metrics.clone())),
+            ranges: Arc::new(range::Ranges::scan(
+                parent.ranges.metrics.clone(),
+                parent.capacity.clone(),
+            )),
             filters: parent.filters.clone(),
             parent: Some(parent),
             staged: false,
@@ -206,14 +214,18 @@ impl BlockCache {
         // A disabled decoded cache still needs bounded cold-scan read-ahead.
         // Preserve its encoded admission policy; ordinary scans can warm Foyer.
         Arc::new(Self {
-            capacity: None,
+            capacity: parent.capacity.clone(),
+            pins: parent.pins.clone(),
             upload: parent.upload.clone(),
             bytes: 0,
             entries: 0,
             index: parent.index.clone(),
             encoded: parent.encoded.clone(),
             points: parent.points.clone(),
-            ranges: Arc::new(range::Ranges::scan(parent.ranges.metrics.clone())),
+            ranges: Arc::new(range::Ranges::scan(
+                parent.ranges.metrics.clone(),
+                parent.capacity.clone(),
+            )),
             filters: Arc::new(filter::Filters::new(0, 0)),
             parent: None,
             staged: false,
@@ -348,16 +360,20 @@ impl BlockCache {
         rows.map(|rows| rows.downcast().map_err(|_| anyhow::anyhow!("cache type mismatch")))
             .transpose()
     }
-    // Cursors can outlive cache admission. Account their pins even when
-    // the shared cache declines a credit for a transient allocation.
-    pub(super) fn pin(&self, allocation: Arc<Rows>, charge: usize) -> Result<()> {
+    // Cursor ownership requires credit even when local retention is disabled.
+    pub(super) fn pin<T: Any + Send + Sync>(
+        &self,
+        allocation: &Arc<T>,
+        charge: usize,
+    ) -> Result<()> {
+        let allocation: Arc<Rows> = allocation.clone();
+        if let Some(pool) = &self.pins {
+            pool.pin_read(allocation.clone(), charge)?;
+        }
         self.state
             .lock()
             .map_err(|_| anyhow::anyhow!("cache lock poisoned"))?
             .track(&allocation, charge);
-        if let Some(pool) = &self.capacity {
-            pool.retain(allocation, charge)?;
-        }
         Ok(())
     }
     pub(super) fn record_decode(&self, bytes: usize, rows: usize) -> Result<()> {
@@ -391,19 +407,16 @@ impl BlockCache {
             .checked_mul(std::mem::size_of::<Entry<K, V>>())
             .and_then(|bytes| bytes.checked_add(encoded_bytes))
             .context("decoded cache charge overflow")?;
-        if self.parent.is_some() {
-            return self.pin(rows, charge);
+        if self.parent.is_some() || self.entries == 0 || self.bytes == 0 || charge > self.bytes {
+            return self.pin(&rows, charge);
+        }
+        if let Some(pool) = &self.capacity
+            && !pool.retain(rows.clone(), charge)?
+        {
+            return self.pin(&rows, charge);
         }
         let rows: Arc<Rows> = rows;
-        let credited = match &self.capacity {
-            Some(pool) => pool.retain(rows.clone(), charge)?,
-            None => true,
-        };
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
-        if !credited {
-            state.track(&rows, charge);
-            return Ok(());
-        }
         let identity = (schema.to_owned(), hash, TypeId::of::<Vec<Entry<K, V>>>());
         state.admit(identity, rows, charge, (self.bytes, self.entries))
     }
@@ -419,11 +432,7 @@ impl State {
         if self.blocks.get(&identity).is_some_and(|entry| Arc::ptr_eq(&entry.rows, &rows)) {
             return Ok(());
         }
-        if charge > limits.0
-            || limits.1 == 0
-            || limits.0 == 0
-            || self.blocks.contains_key(&identity)
-        {
+        if self.blocks.contains_key(&identity) {
             self.track(&rows, charge);
             return Ok(());
         }
@@ -552,13 +561,15 @@ mod tests {
     #[test]
     fn scans_share_foreground_policies_and_keep_private_state() -> Result<()> {
         let pool = crate::engine::capacity::Pool::new(1024 * 1024, 1024 * 1024)?;
-        let foreground =
-            Arc::new(BlockCache::new(4096, 2).with_capacity(Some(pool.tenant("foreground")))?);
+        let foreground = Arc::new(
+            BlockCache::new(4096, 2)
+                .with_capacity(Some((pool.tenant("foreground"), pool.tenant("foreground"))))?,
+        );
         assert!(Arc::ptr_eq(&BlockCache::cursor(foreground.clone()), &foreground));
         let scan = BlockCache::scan(foreground.clone());
         assert!(foreground.capacity.is_some());
-        assert!(scan.capacity.is_none());
-        assert!(scan.ranges.capacity.is_none());
+        assert!(scan.capacity.is_some());
+        assert!(scan.ranges.capacity.is_some());
         assert!(Arc::ptr_eq(&scan.points, &foreground.points));
         assert!(Arc::ptr_eq(&scan.filters, &foreground.filters));
         assert!(!Arc::ptr_eq(&scan.index, &foreground.index));
@@ -574,12 +585,14 @@ mod tests {
     #[test]
     fn disabled_cursors_share_decoded_state_and_keep_private_scan_ranges() -> Result<()> {
         let pool = crate::engine::capacity::Pool::new(1024 * 1024, 1024 * 1024)?;
-        let disabled =
-            Arc::new(BlockCache::new(0, 0).with_capacity(Some(pool.tenant("foreground")))?);
+        let disabled = Arc::new(
+            BlockCache::new(0, 0)
+                .with_capacity(Some((pool.tenant("foreground"), pool.tenant("foreground"))))?,
+        );
         let cursor = BlockCache::cursor(disabled.clone());
         assert!(disabled.capacity.is_some());
-        assert!(cursor.capacity.is_none());
-        assert!(cursor.ranges.capacity.is_none());
+        assert!(cursor.capacity.is_some());
+        assert!(cursor.ranges.capacity.is_some());
         assert!(Arc::ptr_eq(&cursor.state, &disabled.state));
         assert!(Arc::ptr_eq(&cursor.index, &disabled.index));
         assert!(Arc::ptr_eq(&cursor.points, &disabled.points));

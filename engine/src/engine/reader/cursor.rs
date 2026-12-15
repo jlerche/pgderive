@@ -58,7 +58,7 @@ impl Indexed {
         }
         cache.record_decode(0, count)?;
         let rows = Arc::new(rows);
-        cache.pin(rows.clone(), bytes + rows.capacity() * std::mem::size_of::<Entry<K, V>>())?;
+        cache.pin(&rows, bytes + rows.capacity() * std::mem::size_of::<Entry<K, V>>())?;
         Ok(rows)
     }
 }

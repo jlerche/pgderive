@@ -29,8 +29,8 @@ physical root for another manifest/tenant is intentionally unsupported. Existing
 or nonempty unbound roots are rejected: provision fresh owned namespaces.
 
 `--resources` reads strict process-level TOML. Defaults are 64 configured queries,
-64 per tenant and separate pools of 128 MiB each for retained cache, memtables
-and encoded uploads.
+64 per tenant and separate pools of 128 MiB each for retained cache, memtables,
+decoded cursor pins and encoded uploads.
 Each tenant may borrow up to the whole pool by default. Set smaller tenant ceilings
 for a shared SaaS process. Query cache and memtable settings remain additional
 local ceilings. Unused shared capacity can be borrowed by another query or tenant.
@@ -52,6 +52,18 @@ process capacity can request peers to release capacity. A blocked complete epoch
 is retried without consuming more source transactions. Recovery is serialized and
 can checkpoint reconstructed published prefixes before continuing WAL replay.
 An intrinsically oversized input fails with a capacity error.
+
+Decoded cursor allocations require credit even with local retention disabled.
+Cached pages keep their cache credit through the last reader, including after
+eviction. Private scan windows, retained navigation nodes and prefetch guards
+also use cache credits. The separate `pin_bytes` and `pin_bytes_per_tenant`
+limits cover uncached full pages, verified raw pages with offsets and selected
+rows. This ensures a prefetch guard cannot consume the workspace required to
+decode its own window. Diagnostics expose the pool in `capacity.pins`.
+Size it for simultaneously pinned pages across overlapping runs and the next
+page while a cursor advances. A required pin above the tenant ceiling fails
+permanently. Shared contention uses bounded worker retries. Decompression
+and deserialization scratch space remain outside this accounting.
 
 The process pool `upload_bytes` and its tenant ceiling
 `upload_bytes_per_tenant` cover encoded data packs, packed index buffers and
