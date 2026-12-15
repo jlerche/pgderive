@@ -264,7 +264,7 @@ async fn run(
             let before = query.cache_stats()?;
             let reads = store.reads.load(Ordering::SeqCst);
             let puts = store.puts.load(Ordering::SeqCst);
-            let cpu_started = lifecycle::process_cpu_ticks()?;
+            let cpu_started = lifecycle::process_cpu_ns()?;
             let started = Instant::now();
             let work =
                 prepare_tick(&mut query, &changes, compiled.relational(), limits, &mut lifecycle)

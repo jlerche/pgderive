@@ -108,7 +108,7 @@ class EnduranceTests(unittest.TestCase):
             samples.append(dict(source_rows=index*1000, prepare_ns=1000, gets=index,
                                 read_bytes=index*100, puts=index, put_bytes=index*100,
                                 maintenance_ns=index*1000,
-                                cpu_ticks=index*2, installed_checkpoints=index//4,
+                                cpu_ns=index*2, installed_checkpoints=index//4,
                                 upload_pending=False,
                                 cache=dict(bytes=1, entries=1, live_bytes=1, index_bytes=1,
                                            filter_bytes=1, pins=0, merges=[index//8],

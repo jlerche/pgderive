@@ -1,5 +1,4 @@
 """Compare installed natural-compaction intervals, retaining strict trend failures."""
-import os
 
 
 def window(samples):
@@ -38,8 +37,7 @@ def interval(samples, first, last):
     result = window(selected)
     before, after = selected[0], selected[-1]
     work = after['source_rows'] - before['source_rows']
-    result['cpu_ns_per_row'] = ((after['cpu_ticks'] - before['cpu_ticks'])
-                                * 1e9 / os.sysconf('SC_CLK_TCK') / work)
+    result['cpu_ns_per_row'] = (after['cpu_ns'] - before['cpu_ns']) / work
     for key in ('misses', 'hits', 'decoded_bytes', 'decoded_rows', 'index_reads',
                 'index_read_bytes', 'index_requested_bytes'):
         result[key + '_per_row'] = (after['cache'][key] - before['cache'][key]) / work

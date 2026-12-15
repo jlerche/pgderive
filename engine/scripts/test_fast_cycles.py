@@ -16,7 +16,7 @@ class CycleTests(unittest.TestCase):
             result.append(dict(source_rows=index*1000, prepare_ns=10000, gets=index,
                                read_bytes=index*100, puts=index, put_bytes=index*50,
                                maintenance_ns=index*1000, installed_checkpoints=index//5,
-                               upload_pending=False, cpu_ticks=index*2, cache=cache))
+                               upload_pending=False, cpu_ns=index*2, cache=cache))
         return result
 
     def test_compares_complete_natural_intervals_without_preload(self):
@@ -27,6 +27,7 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(result['late']['natural_merges'], 4)
         self.assertLessEqual(result['early']['last_epoch'], result['late']['first_epoch'])
         self.assertEqual(result['early']['metrics']['gets_per_row'], .001)
+        self.assertEqual(result['early']['metrics']['cpu_ns_per_row'], .002)
         self.assertFalse(result['pending_upload_at_last_boundary'])
         self.assertTrue(result['largest_tier_repeat_coverage'])
 
@@ -72,7 +73,7 @@ class CycleTests(unittest.TestCase):
     def test_worsening_cpu_and_io_remain_failed(self):
         samples = self.samples()
         for index in range(110,160):
-            samples[index]['cpu_ticks'] += (index-109)*3
+            samples[index]['cpu_ns'] += (index-109)*3
             samples[index]['gets'] += (index-109)*2
         result = assess_cycles(dict(case='worse', lifecycle={'samples':samples}))
         self.assertFalse(result['trends_passed'])

@@ -26,7 +26,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def report(self):
         samples = self.samples()
-        final = dict.fromkeys(('gets', 'read_bytes', 'puts', 'put_bytes', 'cpu_ticks',
+        final = dict.fromkeys(('gets', 'read_bytes', 'puts', 'put_bytes', 'cpu_ns',
                                'elapsed_ns', 'checkpoint_lag_rows'), 0)
         return dict(case='synthetic-assessment-only', cold_reopen_equal=True,
                     stored_bytes=100, stored_objects=2, object_puts=samples[-1]['puts'],

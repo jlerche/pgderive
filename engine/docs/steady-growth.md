@@ -880,8 +880,10 @@ compilation: CPU changed from 306 to 316 ms per 1k operations and preparation
 from 269 to 279 ms. The contaminated result is retained and excluded from CPU
 attribution. Foreground-I/O and insufficient-tier-coverage failures remained.
 
-CPU ticks cover preparation, output integration and maintenance, excluding
-explicit full-oracle comparisons. Preparation is measured separately; neither
+Process CPU time covers preparation, output integration and maintenance,
+excluding explicit full-oracle comparisons. Current replays report `cpu_ns`
+from the process CPU clock. Historical tick counts below used the coarser
+Linux process counters. The same 1.25× trend bound applies. Preparation is measured separately; neither
 number is source-to-sink freshness. Fixture RSS includes the serialized input,
 expected results and in-memory object store; it is not worker-only RSS. All
 configured cache/resource bounds passed. CDC, PostgreSQL publication, SQL GC

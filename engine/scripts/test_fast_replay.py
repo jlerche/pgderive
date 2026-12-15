@@ -93,7 +93,7 @@ def lifecycle_evidence():
                                'peak_rss_bytes','virtual_io_us','wall_us'), 0)
     retirement.update(installed_checkpoints=1, source_rows=1, logical_ms=1,
                       state_objects=3, state_bytes=128)
-    final = dict.fromkeys(('gets','read_bytes','puts','put_bytes','cpu_ticks','elapsed_ns',
+    final = dict.fromkeys(('gets','read_bytes','puts','put_bytes','cpu_ns','elapsed_ns',
                           'checkpoint_lag_rows'), 0)
     final.update(durable_roots=1, durable_cohorts=1, installed_source_rows=1, merge_input_rows=[])
     return dict(logical_ms=1, source_rows=1, checkpoints=1, rebased_uploads=0,

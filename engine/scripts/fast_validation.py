@@ -139,7 +139,7 @@ def validate_lifecycle(report, steps, inventory):
             raise RuntimeError('Invalid fixture retirement evidence')
         previous_source, previous_time = retirement['source_rows'], retirement['logical_ms']
     final = report.get('final_maintenance')
-    fields = ('gets','read_bytes','puts','put_bytes','cpu_ticks','elapsed_ns',
+    fields = ('gets','read_bytes','puts','put_bytes','cpu_ns','elapsed_ns',
               'durable_roots','durable_cohorts','installed_source_rows','checkpoint_lag_rows')
     if (not nonnegative_fields(final, fields)
             or not merge_events(report.get('final_merge_input_rows'))

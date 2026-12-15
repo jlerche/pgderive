@@ -80,6 +80,9 @@ wildcard_imports = "deny"
 # Namespace bundled xxHash to coexist with pg_query; see vendor/lz4-sys/README.pgderive.md.
 lz4-sys = { path = "vendor/lz4-sys" }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", features = ["time"] }
+
 [dev-dependencies]
 # Paused Tokio time exercises production scheduling and timeout paths without real sleeps.
 tokio = { version = "1", features = ["test-util"] }

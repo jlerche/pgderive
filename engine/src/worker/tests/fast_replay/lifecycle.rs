@@ -15,13 +15,17 @@ struct Pending {
     logical_ms: u64,
 }
 
-pub(super) fn process_cpu_ticks() -> Result<u64> {
-    let text = std::fs::read_to_string("/proc/self/stat")?;
-    let (_, fields) = text.rsplit_once(") ").context("missing process stat fields")?;
-    let mut fields = fields.split_whitespace().skip(11);
-    let user = fields.next().context("missing process user CPU")?.parse::<u64>()?;
-    let system = fields.next().context("missing process system CPU")?.parse::<u64>()?;
-    user.checked_add(system).context("process CPU overflow")
+// Keep the full suite visible on every target. Never substitute wall time.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn process_cpu_ns() -> Result<u64> {
+    anyhow::bail!("replay CPU measurement requires Linux")
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn process_cpu_ns() -> Result<u64> {
+    use rustix::time::{ClockId, clock_gettime};
+    let elapsed = Duration::try_from(clock_gettime(ClockId::ProcessCPUTime))?;
+    u64::try_from(elapsed.as_nanos()).context("process CPU overflow")
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,7 +56,7 @@ pub(super) struct Report {
     pub capacity_flushes: usize,
     pub restarts: usize,
     pub maintenance_ns: u128,
-    pub cpu_ticks: u64,
+    pub cpu_ns: u64,
     pub maximum_runs: usize,
     pub maximum_memtable_bytes: usize,
     pub samples: Vec<serde_json::Value>,
@@ -150,7 +154,7 @@ impl Lifecycle {
             self.store.range_bytes.load(Ordering::SeqCst),
             u64::try_from(self.store.puts.load(Ordering::SeqCst))?,
             u64::try_from(self.store.put_bytes.load(Ordering::SeqCst))?,
-            process_cpu_ticks()?,
+            process_cpu_ns()?,
         ])
     }
     pub(super) async fn drain(&mut self, query: &mut program::relational::Query) -> Result<()> {
@@ -161,10 +165,8 @@ impl Lifecycle {
         let after = self.work_snapshot()?;
         self.report.final_merge_input_rows = self.take_merge_rows(query)?;
         let mut costs = serde_json::Map::new();
-        for ((name, before), after) in ["gets", "read_bytes", "puts", "put_bytes", "cpu_ticks"]
-            .into_iter()
-            .zip(before)
-            .zip(after)
+        for ((name, before), after) in
+            ["gets", "read_bytes", "puts", "put_bytes", "cpu_ns"].into_iter().zip(before).zip(after)
         {
             costs.insert(
                 name.into(),
@@ -250,15 +252,15 @@ impl Lifecycle {
         prepare_ns: u128,
         cpu_started: u64,
     ) -> Result<()> {
-        let elapsed = process_cpu_ticks()?.checked_sub(cpu_started).context("CPU regressed")?;
-        self.report.cpu_ticks =
-            self.report.cpu_ticks.checked_add(elapsed).context("replay CPU overflow")?;
+        let elapsed = process_cpu_ns()?.checked_sub(cpu_started).context("CPU regressed")?;
+        self.report.cpu_ns =
+            self.report.cpu_ns.checked_add(elapsed).context("replay CPU overflow")?;
         let cache = query.cache_stats()?;
         let merge_input_rows = self.take_merge_rows(query)?;
         self.report.samples.push(serde_json::json!({
             "logical_ms":self.report.logical_ms,"source_rows":self.report.source_rows,"prepare_ns":prepare_ns,
             "installed_checkpoints":self.report.retirement.len(),"upload_pending":self.pending.is_some(),
-            "cpu_ticks":self.report.cpu_ticks,
+            "cpu_ns":self.report.cpu_ns,
             "merge_input_rows":merge_input_rows,
             "checkpoint_lag_rows":self.report.source_rows - self.report.installed_source_rows,
             "checkpoint_age_ms":self.pending.as_ref().map_or(0, |task| self.report.logical_ms-task.logical_ms),
