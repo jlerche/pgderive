@@ -44,13 +44,36 @@ struct Tagged<'a> {
     capacity: Option<Value>,
 }
 
-pub fn write(output: &mut impl Write, event: &Value) -> serde_json::Result<()> {
-    IDENTITY
-        .try_with(|identity| write_for(output, event, identity))
-        .unwrap_or_else(|_| serde_json::to_writer(output, event))
+pub fn emit(event: &Value, identity: Option<&Identity>) -> anyhow::Result<()> {
+    #[cfg(not(test))]
+    let mut output = std::io::stdout().lock();
+    // Direct stdout writes bypass libtest capture and can split another test's status.
+    #[cfg(test)]
+    let mut output = Vec::new();
+    write_line(&mut output, event, identity)?;
+    #[cfg(test)]
+    print!("{}", std::str::from_utf8(&output)?);
+    Ok(())
 }
 
-pub fn write_for(
+pub fn write_line(
+    output: &mut impl Write,
+    event: &Value,
+    identity: Option<&Identity>,
+) -> anyhow::Result<()> {
+    if let Some(identity) = identity {
+        write_for(output, event, identity)?;
+    } else {
+        IDENTITY
+            .try_with(|identity| write_for(output, event, identity))
+            .unwrap_or_else(|_| serde_json::to_writer(&mut *output, event))?;
+    }
+    writeln!(output)?;
+    output.flush()?;
+    Ok(())
+}
+
+fn write_for(
     output: &mut impl Write,
     event: &Value,
     identity: &Identity,

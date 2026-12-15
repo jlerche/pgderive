@@ -1,6 +1,6 @@
 use crate::diagnostics::Identity;
 use anyhow::{Context, Result};
-use std::{collections::HashMap, future::Future, io::Write};
+use std::{collections::HashMap, future::Future};
 use tokio::task::{Id, JoinSet};
 
 #[derive(Default)]
@@ -52,14 +52,8 @@ impl Tasks {
                 serde_json::json!({"event":"query_finished","status":"failed","error":format!("{error:#}")})
             }
         };
-        let mut output = std::io::stdout().lock();
-        let logged = (|| -> Result<()> {
-            crate::diagnostics::write_for(&mut output, &event, &identity)?;
-            writeln!(output)?;
-            output.flush()?;
-            Ok(())
-        })();
-        logged.context("terminal query diagnostics failed")?;
+        crate::diagnostics::emit(&event, Some(&identity))
+            .context("terminal query diagnostics failed")?;
         Ok(result)
     }
 }

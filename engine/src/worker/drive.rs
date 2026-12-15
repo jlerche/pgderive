@@ -12,10 +12,7 @@ use super::{
 use crate::{Config, catalog::Progress};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{
-    io::{self, Write},
-    time::Instant,
-};
+use std::time::Instant;
 use tokio::{
     sync::watch,
     time::{Duration, sleep, timeout},
@@ -636,11 +633,7 @@ async fn maintain(open: &mut Open, metrics: &mut Metrics) -> Result<()> {
     Ok(())
 }
 pub(super) fn emit(event: &Value) -> Result<()> {
-    let mut output = io::stdout().lock();
-    crate::diagnostics::write(&mut output, event)?;
-    writeln!(output)?;
-    output.flush()?;
-    Ok(())
+    crate::diagnostics::emit(event, None)
 }
 
 struct Pressure(watch::Receiver<u64>, bool);
