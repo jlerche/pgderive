@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**60/100 at engine revision `d149baa`.** This is a
+**60/100 at engine revision `a2981dd`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -434,3 +434,60 @@ dumps remain under `seeded-growth/candidate/`.
 | Peak RSS (bytes) | 269,025,280 | 317,009,920 | 312,705,024 |
 | Class B requests per million changes | 459.4 | 693.2 | 580.9 |
 | Response bytes per change | 23.91 | 46.13 | 35.87 |
+
+## Read-ahead reservations at `a2981dd` (2026-12-14)
+
+The full gate passed 1,028 Rust tests and 968 worker checks with 96.87%
+engine line coverage. Evidence under `engine/artifacts/` includes
+`plan-keys-full.log`, `worker/run-SAxqOA7y` and `fast-validation/reserved-*`.
+Optimized correctness and storage growth passed. Fixed-work probes still
+required 14 → 42 reads and 2,841,347 → 10,187,476 bytes as state doubled.
+The coalescing control passed. The growth limits failed.
+
+Keeping key filters after decoded output fills reduced total reads including
+drain from 8,651 to 8,587 in large fixed maintenance and 8,888 to 8,835 in
+large growing maintenance versus `packed-maint`. All three repeats agreed
+on these counts. The fixed case now passed the miss and decoding checks,
+but failed total reads, foreground reads and index bytes per row. Growing
+still failed traffic and maintenance time limits. Small fixed failed CPU
+once in three runs. A sorted 16-bit fingerprint trial increased both large
+read counts and was removed.
+
+All three default live profiles used binary SHA-256 prefix `041626bf48e4`.
+Each processed 600,127 changes in 600 seconds and matched native PostgreSQL
+with safe acknowledgement and an empty journal. See
+`performance/reserved-{churn,growth,recovery}/`. The failed growth database
+and object store are preserved under `reserved-growth/candidate/`.
+
+- **Churn passed** with zero collection reads and peak RSS of 55,762,944
+  bytes. Checkpoint and publication reached 5,612.
+- **Recovery passed** with catch-up in 4.02 seconds after the ingestion
+  crash and 5.93 seconds after the checkpoint PUT crash. Both preserved the
+  slot and unchanged sink rows. The final boundary was 5,161.
+- **Growth failed** eight checks across 19 steady windows with 2.20× source
+  growth and four qualifying large checkpoints. Peak retained WAL was
+  24,467,608 bytes. Checkpoint and publication reached 5,238.
+
+| Failed growth metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 28 | 56 | 43 |
+| CPU (µs/change) | 67.10 | 109.89 | 83.97 |
+| Pending changes | 0 | 1,001 | 1,000 |
+| Preparation including object I/O (µs/change) | 35.56 | 66.42 | 44.56 |
+| Peak RSS (bytes) | 282,849,280 | 335,060,992 | 327,911,424 |
+| Class B requests per million changes | 452.7 | 639.9 | 572.6 |
+| Request bytes per change | 24.89 | 37.65 | 37.33 |
+| Response bytes per change | 23.85 | 47.70 | 35.78 |
+
+The [read-ahead reservation](compressed-range-cache.md) covers planned
+responses and pins. It leaves upload workspace and whole-process memory
+open. A late sample in `reserved-growth-rss.log` recorded 315,244 KiB RSS
+with 26,413,935 cache bytes and 1,053,424 memtable bytes charged. The
+32 anonymous mappings aligned to 64 MiB accounted for 207,672 KiB RSS.
+Mapping alignment alone cannot attribute those bytes to live allocations.
+
+An exploratory rerun with `TOKIO_WORKER_THREADS=8` peaked at 309,710,848
+RSS bytes. Six checks still failed, including sink visibility. This single
+run earns no credit and runtime defaults remain unchanged. See
+`experimental-slots-growth-diagnostic.log` and
+`performance/experimental-slots-growth/`.
