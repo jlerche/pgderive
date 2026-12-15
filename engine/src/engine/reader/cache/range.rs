@@ -162,8 +162,6 @@ impl Ranges {
             let requested = position..range.end;
             let (start, bytes) = if let Some(cached) = self.cached(pack, &requested)? {
                 cached
-            } else if let Some(pinned) = self.pinned(pack, &requested)? {
-                pinned
             } else {
                 let maximum = u64::try_from(
                     self.state
@@ -345,7 +343,10 @@ impl Ranges {
                 return Ok(Some((start, bytes)));
             }
         }
-        Ok(None)
+        // Prefetch has already attempted admission. A live guard owns its
+        // windows independently, so consuming an evicted one should not evict
+        // another useful window or charge the same allocation again.
+        Ok(state.pinned_window(pack, requested, false)?.map(|(key, window)| (key.1, window.bytes)))
     }
     async fn fetch(
         &self,

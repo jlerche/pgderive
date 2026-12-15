@@ -329,6 +329,8 @@ async fn scoped_pins_survive_eviction_release_and_invalidate() -> Result<()> {
     }
     let before = store.reads.load(Ordering::SeqCst);
     assert_eq!(ranges.read(&remote, &pack, 0..1).await?, vec![0]);
+    // Consuming the evicted pin must not displace the last resident window.
+    ranges.read(&remote, &pack, 7 * width..7 * width + 1).await?;
     assert_eq!(store.reads.load(Ordering::SeqCst), before);
     assert_eq!(ranges.take_diagnostics()?["active_batches"], 1);
     ranges.invalidate(&pack, &(0..1))?;

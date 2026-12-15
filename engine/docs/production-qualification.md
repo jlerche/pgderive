@@ -39,11 +39,15 @@ ignored benchmark directories retain binaries, source hashes and raw results.
 
 ## Release evidence (2026-12-14)
 
-The full gate passed on the v5 engine with 968 worker results, six commit
-faults, five witnessed process kills, restart and 424 native-oracle histories.
-The offline-source test now checks that healthy writes leave less than half
-of a shared pack live before releasing the physical collection lock. After the
-full run, the assertion was tightened to require relocation from that same pack.
+The full v6 gate passed 1,021 Rust tests, 968 worker results, six COMMIT
+faults, a producer burst, five witnessed process kills and restart. Engine
+line coverage was 96.85%. See `engine/artifacts/v6-release-final.log`.
+
+The publication guard test now holds the fixture's lifecycle lock and witnesses
+the worker waiting at publication before mutating the catalog. The original
+race could stop the worker during its initial checkpoint check instead.
+The test still requires the expected rejection and unchanged sink, progress
+and acknowledgement.
 
 ## Maintenance evidence (2026-12-14)
 
@@ -55,31 +59,63 @@ component requests, not cloud invoices.
 | Starting rows | Workload | v5 reads | v6 reads | v5 PUTs | v6 PUTs / limit | v6 PUT bytes / limit |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
 | 512 | Fixed | 1,779 | 1,265 | 992 | 992 / 1,028 | 1,469,673 / 2,114,565 |
-| 8,192 | Fixed | 11,273 | 9,542 | 1,062 | 1,054 / 1,054 | 3,817,655 / 4,772,791 |
-| 8,192 | Growing | 11,935 | 9,586 | 739 | 723 / 726 | 3,270,599 / 4,038,000 |
+| 8,192 | Fixed | 11,273 | 9,618 | 1,062 | 1,054 / 1,054 | 3,817,655 / 4,772,791 |
+| 8,192 | Growing | 11,935 | 9,744 | 739 | 723 / 726 | 3,270,599 / 4,038,000 |
 
-Three optimized v6 replays passed all absolute PUT ceilings, cold-root
-locality and the small fixed case. Both larger cases still failed growth
-checks. Fixed-state total and foreground requests per change and index bytes
-grew too quickly. Growing-state read and write bytes, maintenance time,
-index requests and bytes, and comparable-merge foreground requests remained
-over budget. The two larger cases merged exactly the same 454,364 and
-386,934 input rows as v5. The growing case's early window merged 24,564 rows
-for 2,193 changes. Its late window merged 60,006 for 2,011 changes, including
-two 19,006-row merges. Both windows count in full.
+Three optimized v6 replays had identical I/O counts and passed the absolute
+PUT ceilings, cold reopen and result checks. None passed overall.
+
+- Small fixed missed a short-window CPU limit in each run, twice for comparable
+  merges and once for largest-tier merges.
+- Large fixed exceeded growth limits on total and foreground reads, cache
+  misses, decoded rows and bytes, and index bytes. Maintenance time also
+  failed in one run.
+- Growing exceeded limits on read and write bytes, maintenance time, index
+  requests and bytes, and foreground requests and index demand in both
+  largest-tier and comparable merges.
+
+The two larger cases merged exactly the same 454,364 and 386,934 input rows
+as v5. The growing case's early window merged 24,564 rows for 2,193 changes.
+Its late window merged 60,006 for 2,011 changes, including two 19,006-row
+merges. That is 2.66 times as much merge work per change. Both windows
+count in full.
 
 The separate storage-growth gate passed. For 256 single-row appends against
 2,000 through 128,000 retained rows, all four sizes required 248 reads and
 518 PUTs, peaked at 18 roots and passed the weighted-bag oracle after reopen.
-The steady workload with mixed probes still failed. At 524,288 rows v6
-needed 655 reads and 50,381,495 bytes versus v5's 650 reads and 48,837,144
-bytes across two cycles. Of the second cycle's 40,088,865 foreground data
-bytes, 34,651,962 were repeated range reads.
+The steady workload with mixed probes still failed. At 524,288 rows,
+a read-ahead guard could pin a prefetched range after cache eviction.
+Reading that range tried to insert it again, displacing other useful data.
+Serving the pin directly avoids this cycle. No cache budgets changed.
 
-Evidence is in the ignored fast-validation directories `readiness-v5`,
-`v6-maint`, `v6-maint-2`, `v6-maint-3`, `v6-growth` and `v6-steady`.
-The v6 core gate passed 1,020 Rust tests, 191 live worker results plus rebuild
-and 424 native-oracle histories with 96.85% engine line coverage. The first
-gate caught an obsolete assertion that counted an extra HEAD. GC now has to
-mark all three objects with exactly two requests. Full v6 release testing,
-memory plateau and sustained end-to-end growth and recovery remain open.
+| Two probe cycles at 524,288 rows | Reads | Read bytes | Repeated foreground bytes in second cycle |
+| --- | ---: | ---: | ---: |
+| v5 | 650 | 48,837,144 | 30,511,314 |
+| v6 before direct pin reads | 655 | 50,381,495 | 34,651,962 |
+| v6 final | 508 | 22,012,847 | 8,903,296 |
+
+All four smaller sizes through 262,144 rows had unchanged request counts
+and bytes versus the first v6 build. Doubling to 524,288
+rows multiplied reads by 6.43, bytes by 7.31 and simulated I/O time by
+6.30 for equal changes. Only decoded bytes (1.01 times) met the 1.25 limit.
+At the larger size, 500 of 508 reads were foreground data requests. Index
+reads were zero. The table excludes the separate forced compactions,
+which still required 3,244 reads and 100,939,114 bytes at the largest size.
+Within each cycle we counted bytes fetched more than once. Across the two
+cycles those rereads cost 92,289,967 bytes. Data accounted for 75,436,516 of the repeated bytes.
+
+Page filters now receive a second chance in admission order. Previously
+content hashes could put a new entry directly in front of the eviction hand.
+The queue's additional identity is charged to the same budget. At 128,000
+and 262,144 rows, sparse reads decoded 35.00% and 30.79% of control bytes,
+down from 74.35% and 84.59% for the frozen v5 binary. Both now meet the
+unchanged 70% ceiling. This trades off against 75 and 158 extra reads in
+the two larger maintenance cases compared with direct pin reads alone.
+The separate S3-FIFO trial increased maintenance reads and was discarded.
+
+Local evidence under `engine/artifacts/fast-validation` includes
+`readiness-v5`, `v6-steady`, `v6-pins-maint`, `final-correctness`,
+`final-storage-growth`, `final-steady` and `final-maint` with repeats
+`final-maint-2` and `final-maint-3`. The frozen v5 probe logs are
+`engine/artifacts/v5-reference-{steady,sparse}.log`. Memory plateau and
+sustained end-to-end growth and recovery remain open.

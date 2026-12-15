@@ -1,6 +1,6 @@
 //! Scoped read-ahead ownership, separate from long-lived cache admission.
 use super::{Identity, Pack, Ranges, State, Window};
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use std::{
     collections::BTreeMap,
     ops::Range,
@@ -26,27 +26,6 @@ impl Ranges {
         state.pins.push(Arc::downgrade(&pin));
         drop(state);
         Ok(pin)
-    }
-    pub(super) fn pinned(
-        &self,
-        pack: &Pack,
-        requested: &Range<u64>,
-    ) -> Result<Option<super::CachedRange>> {
-        let found = {
-            let mut state =
-                self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
-            state.pins.retain(|pin| pin.strong_count() > 0);
-            state.pinned_window(pack, requested, false)?
-        };
-        let Some((identity, window)) = found else { return Ok(None) };
-        self.retain(identity.clone(), window)?;
-        let bytes = self
-            .state
-            .lock()
-            .map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?
-            .get_or_cover(&identity)?
-            .context("pinned read was not admitted")?;
-        Ok(Some((identity.1, bytes)))
     }
 }
 impl State {

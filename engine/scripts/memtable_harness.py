@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prove retained-WAL replay rebuilds state without repeating sink DML."""
+from contextlib import contextmanager
 import json
 import pathlib
 import subprocess
@@ -136,6 +137,20 @@ def memory_pressure(output, command):
         (output/'result.json').write_text(json.dumps({'passed':True,'cap':cap,'checkpoints':sum(row['event']=='maintenance' for row in events)})+'\n')
 
 
+@contextmanager
+def blocked_publication(fixture, directory):
+    """Witness this fixture's publication transaction waiting before its guard."""
+    scope = f'pgderive-object-lifecycle:{fixture.name}'
+    lock = f"SELECT 'held' FROM pg_advisory_xact_lock(hashtextextended('{scope}',0))"
+    with held_transaction(fixture, directory/'lifecycle.stderr', lock) as holder:
+        fixture.sql(f'UPDATE {fixture.name}.bid SET price=price+1 WHERE id=1')
+        wait_sql(fixture, f"""SELECT count(*) FROM pg_stat_activity w
+            JOIN pg_stat_activity h ON h.pid = ANY(pg_blocking_pids(w.pid))
+            WHERE w.wait_event='advisory' AND w.query LIKE '%synchronous_commit%'
+            AND h.query LIKE '%{scope}%'""")
+        yield holder
+
+
 def publication_guards(output, command):
     """Reject each altered boundary before sink/progress writes or slot feedback."""
     mutations = json.loads((pathlib.Path(__file__).parent/'publication_mutations.json').read_text())
@@ -156,10 +171,11 @@ def publication_guards(output, command):
             audit = fixture.sql(audit_sql)
             ack_sql = f"SELECT confirmed_flush_lsn FROM pg_replication_slots WHERE slot_name='{ready['slot']}'"
             ack = fixture.sql(ack_sql)
-            fixture.sql(mutation.replace('{s}', fixture.name))
-            progress_sql = f'SELECT json_agg(to_jsonb(p)) FROM {fixture.name}.pgderive_progress p'
-            progress = fixture.sql(progress_sql)
-            fixture.sql(f'UPDATE {fixture.name}.bid SET price=price+1 WHERE id=1')
+            with blocked_publication(fixture, directory) as holder:
+                fixture.sql(mutation.replace('{s}', fixture.name))
+                progress_sql = f'SELECT json_agg(to_jsonb(p)) FROM {fixture.name}.pgderive_progress p'
+                progress = fixture.sql(progress_sql)
+                finish_transaction(holder)
             worker.process.wait(timeout=60)
             worker.abort()
             assert worker.process.returncode != 0, mode+' was accepted'
@@ -270,10 +286,7 @@ def publication_barrier(output, command):
         progress = fixture.sql(progress_sql)
         ack_sql = f"SELECT confirmed_flush_lsn FROM pg_replication_slots WHERE slot_name='{ready['slot']}'"
         ack = fixture.sql(ack_sql)
-        lock = f"SELECT 'held' FROM pg_advisory_xact_lock(hashtextextended('pgderive-object-lifecycle:{fixture.name}',0))"
-        with held_transaction(fixture, output/'barrier.stderr', lock) as holder:
-            fixture.sql(f'UPDATE {fixture.name}.bid SET price=price+1 WHERE id=1')
-            wait_sql(fixture, "SELECT count(*) FROM pg_stat_activity WHERE wait_event='advisory' AND query LIKE '%synchronous_commit%'")
+        with blocked_publication(fixture, output) as holder:
             fixture.sql(f'BEGIN; SELECT query_id FROM {fixture.name}.pgderive_queries FOR UPDATE NOWAIT; SELECT query_id FROM {fixture.name}.pgderive_progress FOR UPDATE NOWAIT; ROLLBACK')
             finish_transaction(holder, f'DELETE FROM {fixture.name}.pgderive_source_slots; COMMIT')
             worker.process.wait(timeout=30)
@@ -301,10 +314,7 @@ def concurrent_ddl(output, command):
             progress = fixture.sql(progress_sql)
             ack_sql = f"SELECT confirmed_flush_lsn FROM pg_replication_slots WHERE slot_name='{ready['slot']}'"
             ack = fixture.sql(ack_sql)
-            lifecycle = f"SELECT 'held' FROM pg_advisory_xact_lock(hashtextextended('pgderive-object-lifecycle:{fixture.name}',0))"
-            with held_transaction(fixture, directory/'lifecycle.stderr', lifecycle) as barrier:
-                fixture.sql(f'UPDATE {fixture.name}.bid SET price=price+1 WHERE id=1')
-                wait_sql(fixture, "SELECT count(*) FROM pg_stat_activity WHERE wait_event='advisory' AND query LIKE '%synchronous_commit%'")
+            with blocked_publication(fixture, directory) as barrier:
                 lock = f"LOCK TABLE {fixture.name}.bid IN ACCESS EXCLUSIVE MODE; SELECT 'held'"
                 with held_transaction(fixture, directory/'ddl.stderr', lock) as ddl:
                     finish_transaction(barrier)

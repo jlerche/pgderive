@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result};
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     hash::{Hash, Hasher},
     sync::Mutex,
 };
@@ -71,7 +71,7 @@ struct Cached {
 #[derive(Debug, Default)]
 struct State {
     entries: BTreeMap<Identity, Cached>,
-    hand: Option<Identity>,
+    clock: VecDeque<Identity>,
     bytes: usize,
     rejected: u64,
     eviction_steps: u64,
@@ -139,7 +139,7 @@ impl Filters {
         self.insert_shared(identity, Arc::new(bloom))
     }
     fn insert_shared(&self, identity: Identity, bloom: Arc<Bloom>) -> Result<()> {
-        let charge = std::mem::size_of::<(Identity, Cached)>()
+        let charge = std::mem::size_of::<(Identity, Identity, Cached)>()
             .checked_add(std::mem::size_of::<Bloom>() + 2 * std::mem::size_of::<usize>())
             .and_then(|n| n.checked_add(bloom.bits.capacity().checked_mul(8)?))
             .context("filter cache charge overflow")?;
@@ -152,29 +152,27 @@ impl Filters {
             return Ok(());
         }
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
-        if let Some((key, old)) = state.entries.remove_entry(&identity) {
-            if state.hand.as_ref().is_some_and(|hand| hand == &key) {
-                state.hand = None;
-            }
-            state.bytes -= old.charge;
+        if state.entries.contains_key(&identity) {
+            return Ok(());
         }
         while state.bytes > self.bytes - charge || state.entries.len() >= self.entries {
             evict(&mut state)?;
         }
+        state.clock.push_back(identity);
         state.entries.insert(identity, Cached { bloom, charge, referenced: false });
         state.bytes += charge;
         drop(state);
         Ok(())
     }
     pub(super) fn promote(&self, parent: &Self) -> Result<()> {
-        let entries = {
+        let (clock, mut entries) = {
             let mut state =
                 self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
             state.bytes = 0;
-            state.hand = None;
-            std::mem::take(&mut state.entries)
+            (std::mem::take(&mut state.clock), std::mem::take(&mut state.entries))
         };
-        for (identity, entry) in entries {
+        for identity in clock {
+            let entry = entries.remove(&identity).context("filter promotion lost entry")?;
             parent.insert_shared(identity, entry.bloom)?;
         }
         Ok(())
@@ -185,34 +183,21 @@ impl Filters {
     }
 }
 
-// CLOCK gives a hit a second chance without scanning the complete cache for
-// every eviction or maintaining a separate recency tree on every key probe.
+// Sweep in admission order. Ordering the clock by content hash lets a
+// newly admitted page jump directly in front of the eviction hand.
 fn evict(state: &mut State) -> Result<()> {
-    use std::ops::Bound::{Excluded, Unbounded};
     loop {
         state.eviction_steps = state.eviction_steps.saturating_add(1);
-        let next = state.hand.as_ref().and_then(|hand| {
-            state.entries.range::<Identity, _>((Excluded(hand), Unbounded)).next()
-        });
-        let key = next
-            .or_else(|| state.entries.first_key_value())
-            .map(|(key, _)| *key)
-            .context("filter eviction without entries")?;
-        state.hand = Some(key);
+        let key = state.clock.pop_front().context("filter eviction without entries")?;
         let entry = state.entries.get_mut(&key).context("filter eviction lost entry")?;
         if entry.referenced {
             entry.referenced = false;
-            continue;
+            state.clock.push_back(key);
+        } else {
+            state.bytes -= entry.charge;
+            state.entries.remove(&key);
+            return Ok(());
         }
-        let old = state.entries.remove(&key).context("filter eviction lost entry")?;
-        state.bytes -= old.charge;
-        state.hand = state
-            .entries
-            .range(..key)
-            .next_back()
-            .or_else(|| state.entries.last_key_value())
-            .map(|(key, _)| *key);
-        return Ok(());
     }
 }
 
@@ -224,7 +209,7 @@ impl Filters {
         if let Ok(mut state) = self.state.try_lock() {
             state.entries.clear();
             state.bytes = 0;
-            state.hand = None;
+            state.clock = VecDeque::new();
         }
     }
 }

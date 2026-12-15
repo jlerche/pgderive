@@ -186,7 +186,7 @@ async fn attempt(
     initial: (Initial, &super::health::attempts::Ticket),
 ) -> Result<(u64, String)> {
     let ticket = initial.1;
-    let mut startup = crate::timing::Clock::new(settings.phase_metrics);
+    let startup = crate::timing::Clock::new(settings.phase_metrics);
     let startup::Opened { mut open, mut stream, durable, running } =
         startup::open(config, settings, initial.0, (stop, &mut metrics.source)).await?;
     if !running {
@@ -198,13 +198,10 @@ async fn attempt(
         ticket.record(&open.session.client, settings, "running", (metrics.failures, None)).await?,
         "worker attempt ownership changed"
     );
-    let result = async {
-        ready(&open, &durable, &mut startup)?;
-        tokio::select! {
-            result = consume(&mut open, &mut stream, settings, stop, (metrics, &reporter)) => result,
-            result = health.failed() => result,
-        }
-    }.await;
+    let result = tokio::select! {
+        result = consume(&mut open, &mut stream, settings, (stop, startup), (metrics, &reporter)) => result,
+        result = health.failed() => result,
+    };
     let cancelled = super::checkpoint::cancel(&mut open).await;
     let result = crate::outcome::combine(result, cancelled, "checkpoint upload cancellation");
     let shutdown = timeout(Duration::from_secs(10), stream.shutdown())
@@ -255,7 +252,7 @@ async fn record_finished(
 fn ready(
     open: &Open,
     durable: &crate::catalog::Durable,
-    startup: &mut crate::timing::Clock,
+    mut startup: crate::timing::Clock,
 ) -> Result<()> {
     let mut event = json!({"event":"ready","time":open.query.time(),"end_lsn":durable.end.to_string(),"checkpoint_lsn":durable.checkpoint_end.to_string(),"epoch":durable.stored.epoch,"slot":open.replication.replication.slot});
     if open.settings.phase_metrics {
@@ -268,9 +265,10 @@ async fn consume(
     open: &mut Open,
     stream: &mut crate::acknowledged::Stream,
     settings: &Settings,
-    stop: &mut watch::Receiver<bool>,
+    control: (&mut watch::Receiver<bool>, crate::timing::Clock),
     count: (&mut Metrics, &super::health::Reporter),
 ) -> Result<()> {
+    let (stop, startup) = control;
     let mut epochs = Epochs {
         collector: super::epoch::Collector::new(open.source_keys.clone()),
         scheduler: super::epoch::Controller::new(settings.epoch.clone()),
@@ -278,9 +276,9 @@ async fn consume(
     let interval = Duration::from_millis(settings.checkpoint_interval_ms);
     let mut deadline = tokio::time::Instant::now() + interval;
     let mut pressure = Pressure::new(open)?;
+    let mut startup = Some(startup);
     loop {
-        start_collector(open, settings)?;
-        let durable = open.writer.confirmed(&mut open.session.client, open.query.plan()).await?;
+        let durable = confirmed_boundary(open, &mut startup).await?;
         let pending = durable.checkpoint_end < durable.end;
         let stopping = count.0.stopping(settings, *stop.borrow());
         let pooled_pressure = pressure.requested()?;
@@ -348,13 +346,23 @@ async fn consume(
     }
 }
 
-fn start_collector(open: &mut Open, settings: &Settings) -> Result<()> {
+async fn confirmed_boundary(
+    open: &mut Open,
+    startup: &mut Option<crate::timing::Clock>,
+) -> Result<crate::catalog::Durable> {
+    let settings = &open.settings;
     open.collector.start(
         open.catalog.clone(),
         open.store.clone(),
         (settings.health.operation_timeout_secs, settings.gc_interval_ms),
         open.query.workspaces(),
-    )
+    )?;
+    let durable = open.writer.confirmed(&mut open.session.client, open.query.plan()).await?;
+    // The loop must verify its first boundary before announcing readiness.
+    if let Some(clock) = startup.take() {
+        ready(open, &durable, clock)?;
+    }
+    Ok(durable)
 }
 
 enum Pending {

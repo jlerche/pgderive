@@ -398,6 +398,24 @@ fn clock_eviction_work_is_amortized_and_replacements_remain_bounded() -> Result<
     Ok(())
 }
 
+#[test]
+fn promotion_preserves_admission_order_across_duplicate_pages() -> Result<()> {
+    let staged = Filters::new(64 * 1024, 1);
+    let mut parent = Filters::new(64 * 1024, 1);
+    parent.entries = 2;
+    let id = |key| (std::any::TypeId::of::<i64>(), [key; 32]);
+    for key in [3, 1, 3, 2] {
+        staged.remember(id(key), &[((key, ()), 1)])?;
+    }
+    staged.promote(&parent)?;
+    assert_eq!(staged.stats()?.1, 0);
+    let state = parent.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+    assert_eq!(state.clock, [id(1), id(2)]);
+    assert_eq!(state.entries.len(), 2);
+    drop(state);
+    Ok(())
+}
+
 mod growth;
 
 #[tokio::test]

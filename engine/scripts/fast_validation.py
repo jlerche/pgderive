@@ -398,7 +398,7 @@ def main():
                 'engine::reader::cache::filter::tests::growth::stratified_keys_cover_the_full_relation_and_reject_overflow',
                 'engine::reader::cache::filter::tests::growth::compaction_range_kinds_use_authenticated_identity_not_shared_pack_prefix',
                 'engine::reader::cache::filter::tests::failed_and_cancelled_prefetch_preserve_heads_and_retry',
-                'engine::reader::cache::range::tests::sparse_pressure_reduces_unused_prefetch_without_increasing_gets',
+                'engine::reader::cache::range::tests::sparse_pressure_keeps_request_geometry_and_bounded_overfetch',
                 'engine::reader::cache::range::tests::dense_pressure_retains_coalescing_and_read_origin_accounting',
                 'engine::reader::cache::range::tests::changing_width_never_retains_duplicate_compressed_covers',
                 'engine::reader::cache::range::tests::charged_windows_fit_small_cache_budgets',
@@ -427,10 +427,13 @@ def main():
                 'engine::trace::weight_bound_tests::uncertain_bounds_preserve_duplicates_cancellation_minimum_and_overflow'})
             report['steps'].append(execute([binary,'engine::reader::object::tests::','--nocapture'],output,'object-format'))
             validate_tests(output/'object-format.log', {
+                'engine::reader::object::tests::gc_rejects_trailing_bytes_after_an_authenticated_index_pack',
+                'engine::reader::object::tests::typed_and_gc_readers_reject_plain_and_oversized_roots',
                 'engine::reader::object::tests::sole_format_rejects_old_layouts_and_plain_json',
                 'engine::reader::object::tests::declared_weight_bound_is_rechecked_for_cold_and_cached_rows'})
             report['steps'].append(execute([binary,'engine::reader::index_page_tests::','--nocapture'],output,'index-paging'))
             validate_tests(output/'index-paging.log', {
+                'engine::reader::index_page_tests::navigation_fanout_boundaries_preserve_signed_cold_scans',
                 'engine::reader::index_page_tests::growing_indexes_keep_only_bounded_metadata_and_preserve_navigation',
                 'engine::reader::index_page_tests::authenticated_index_frames_reject_corruption_and_retry_safely',
                 'engine::reader::index_page_tests::failed_index_page_load_preserves_cursor_position',
@@ -438,7 +441,7 @@ def main():
                 'engine::reader::index_page_tests::foreign_selected_metadata_cannot_bypass_validation_through_head_reuse',
                 'engine::reader::index_page_tests::opaque_gc_and_typed_readers_agree_on_inline_struct_field_order',
                 'engine::reader::index_page_tests::coarse_fences_exclude_unrelated_runs_without_index_io',
-                'engine::reader::index_page_tests::generated_index_frames_are_reused_across_namespaces_and_cold_reopen_is_independent',
+                'engine::reader::index_page_tests::generated_index_frames_authenticate_qualified_locations_and_cold_reopen_is_independent',
                 'engine::reader::index_page_tests::full_scans_leave_foreground_index_admission_and_geometry_unchanged',
                 'engine::reader::index_page_tests::warmed_typed_nodes_do_not_accept_a_wrong_authenticated_frame_length',
                 'engine::reader::index_page_tests::prepared_pages_recheck_synopses_learned_after_metadata_selection'})
