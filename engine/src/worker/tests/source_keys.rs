@@ -11,14 +11,9 @@ fn authoritative_linear_plan_omits_input_and_changes_physical_identity() -> Resu
     let strict = relational::plan(&native, &compiled, compiled.relational())?;
     let committed = relational::committed_plan(&native, &compiled)?;
     assert_eq!(strict.definition().arrangements.len(), 3);
-    assert_eq!(committed.definition().arrangements.len(), 2);
+    assert_eq!(committed.definition().arrangements.len(), 1);
+    assert_eq!(committed.definition().arrangements[0].node, "statistics");
     assert_ne!(strict.definition().revision, committed.definition().revision);
-    let minimum =
-        compile("SELECT b.auction,MIN(b.price) FROM source.bid b GROUP BY b.auction", &native)?;
-    assert_eq!(
-        relational::plan(&native, &minimum, minimum.relational())?.definition().revision,
-        relational::committed_plan(&native, &minimum)?.definition().revision
-    );
     let joined = compile(
         "SELECT a.category,SUM(b.price) FROM source.auction a JOIN source.bid b ON a.id=b.auction GROUP BY a.category",
         &native,
@@ -28,9 +23,41 @@ fn authoritative_linear_plan_omits_input_and_changes_physical_identity() -> Resu
     assert_ne!(strict.definition().revision, committed.definition().revision);
     assert_eq!(
         strict.definition().arrangements.len(),
-        committed.definition().arrangements.len() + 1
+        committed.definition().arrangements.len() + 2
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn derived_output_rejects_a_checkpoint_with_the_same_operator_revision() -> Result<()> {
+    let native = contract();
+    let compiled =
+        compile("SELECT b.auction,MIN(b.price) FROM source.bid b GROUP BY b.auction", &native)?;
+    let options = settings();
+    let strict = relational::build(&native, &compiled, &options)?;
+    let mut committed = relational::build_committed(&native, &compiled, &options)?;
+    assert_eq!(strict.plan().definition().revision, committed.plan().definition().revision);
+    assert_ne!(strict.plan().identity(), committed.plan().identity());
+    assert!(committed.plan().definition().arrangements.iter().all(|a| a.id != "output"));
+    assert!(committed.restore_checkpoint(strict.checkpoint()?).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn projecting_away_the_group_key_retains_colliding_output_weights() -> Result<()> {
+    let native = contract();
+    let compiled = compile("SELECT COUNT(*) AS n FROM source.bid b GROUP BY b.auction", &native)?;
+    let options = settings();
+    let mut query = relational::build_committed(&native, &compiled, &options)?;
+    let bid = |id| row(&[("id", Some(id)), ("auction", Some(id)), ("price", None)]);
+    let rows = batch(vec![("bid", bid("1"), 1), ("bid", bid("2"), 1)]);
+    let work = query.prepare(relational::inputs(&rows, compiled.relational(), 1)?).await?;
+    query.commit(work)?;
+    let mut restored = relational::build_committed(&native, &compiled, &options)?;
+    restored.restore_checkpoint(query.checkpoint()?).await?;
+    let output = restored.snapshot().trace("output")?.materialize().await?;
+    assert_eq!(output.iter().map(|(_, weight)| *weight).collect::<Vec<_>>(), [2]);
     Ok(())
 }
 
@@ -64,6 +91,7 @@ async fn source_statistics_match_strict_execution_across_moves_deletes_and_resta
         let mut restored = relational::build_committed(&native, &compiled, &options)?;
         restored.restore_checkpoint(checkpoint.clone()).await?;
         assert!(strict.restore_checkpoint(checkpoint).await.is_err());
+        assert_eq!(restored.materialize_output().await?, strict.materialize_output().await?);
         committed = restored;
     }
     let before = serde_json::to_vec(&committed.checkpoint()?)?;
@@ -298,6 +326,7 @@ async fn joined_statistics_match_strict_cross_terms_and_cold_restart() -> Result
         let checkpoint = committed.checkpoint()?;
         let mut restored = relational::build_committed(&native, &compiled, &options)?;
         restored.restore_checkpoint(checkpoint).await?;
+        assert_eq!(restored.materialize_output().await?, strict.materialize_output().await?);
         committed = restored;
     }
     Ok(())

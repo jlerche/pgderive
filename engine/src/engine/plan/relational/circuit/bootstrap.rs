@@ -26,6 +26,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
         let plan = execution.plan.definition();
         let mut required =
             plan.arrangements.iter().map(|a| a.node.clone()).collect::<BTreeSet<_>>();
+        required.extend(plan.outputs.iter().cloned());
         let nonlinear = plan
             .nodes
             .iter()
@@ -189,6 +190,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
         for arrangement in &plan.arrangements {
             self.seal(&arrangement.node)?;
         }
+        self.seal(&plan.outputs[0])?;
         let values = ValidatedValues {
             batches: self.completed,
             bags: BTreeMap::new(),
@@ -197,13 +199,7 @@ impl<K: BatchData, V: BatchData> Bootstrap<K, V> {
         drop(workspace);
         let state = self.execution.stage_all(&self.prior, &values, 1, staging).await?;
         let _workspace = self.execution.workspaces.acquire().await?;
-        let output = values
-            .batches
-            .get(&self.execution.plan.definition().outputs[0])
-            .context("missing snapshot result")?
-            .materialize(self.execution.limits)
-            .await?;
-        Ok((state, output))
+        Ok((state, self.execution.visible_output(&values.batches).await?))
     }
 
     async fn seed_constants(&mut self, nodes: &[Node]) -> Result<()> {

@@ -174,7 +174,9 @@ Filter, Map and Output nodes as needed. Complete source tuples remain the input
 identity, including rows with NULL projected columns. Signed contributions use
 the same operators. Final output collisions consolidate full projected tuples,
 preserving SQL bag multiplicity without source primary keys as output identity.
-The output arrangement supports cold restore and fenced compaction/GC. Complete
+A [proven unique output](source-key-statistics.md#derived-output) can share
+the state of a retained ancestor through stateless projections. Other plans
+retain the output arrangement for cold restore and coefficient validation. Complete
 transactions on unrelated source relations advance the query with empty deltas.
 
 The owned destination is an ordinary native-column PostgreSQL table. The engine

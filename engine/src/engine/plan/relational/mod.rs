@@ -138,6 +138,11 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     /// # Errors
     /// Rejects unsupported shapes, missing callbacks/state, and invalid resources.
     pub fn new(plan: Plan, operators: Operators<K, V>, settings: &Settings) -> Result<Self> {
+        // Arbitrary weighted callers have no proof of output uniqueness.
+        ensure!(
+            plan.definition().output_path().is_some_and(|(_, path)| path.is_empty()),
+            "missing relational output state"
+        );
         Self::from_source_keys(plan, operators, settings, BTreeSet::new())
     }
     /// Internal capability boundary: the worker compiler proves complete source
@@ -282,6 +287,17 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     #[must_use]
     pub fn snapshot(&self) -> Arc<RelationalState<K, V>> {
         self.engine.snapshot()
+    }
+    #[cfg(test)]
+    pub(crate) async fn materialize_output(&self) -> Result<Batch<K, V>> {
+        let (member, path) =
+            self.plan().definition().output_path().context("missing output state")?;
+        let snapshot = self.snapshot();
+        let mut rows = Sealed::from(snapshot.trace(&member.id)?.materialize().await?);
+        for node in path {
+            rows = self.execution.unary_sealed(node, &snapshot, &rows, self.time()).await?;
+        }
+        rows.materialize(self.execution.limits).await
     }
     /// Stage one synchronized delta tick without changing visibility.
     ///

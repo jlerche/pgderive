@@ -72,6 +72,28 @@ pub struct Definition {
     /// Visible output node identifiers.
     pub outputs: Vec<String>,
 }
+impl Definition {
+    // A single output can be reconstructed from the last retained ancestor
+    // only when every remaining edge is a unary projection of its predecessor.
+    pub(crate) fn output_path(&self) -> Option<(&Arrangement, &[Node])> {
+        let [output] = self.outputs.as_slice() else { return None };
+        let mut current = output;
+        for (index, node) in self.nodes.iter().enumerate().rev() {
+            if &node.id != current {
+                return None;
+            }
+            if let Some(member) = self.arrangements.iter().find(|a| &a.node == current) {
+                return Some((member, &self.nodes[index + 1..]));
+            }
+            let [input] = node.inputs.as_slice() else { return None };
+            if node.kind != Kind::Project {
+                return None;
+            }
+            current = input;
+        }
+        None
+    }
+}
 /// Immutable validated declaration and content-derived identity.
 #[derive(Debug, Clone)]
 pub struct Plan {

@@ -19,7 +19,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 pub(in crate::worker) type Key = crate::engine::value::Value<Vec<String>>;
 pub(in crate::worker) type Inputs = TimedBatch<Vec<crate::engine::execution::Sealed<Key, Row>>>;
 pub(in crate::worker) type Query = Circuit<Key, Row>;
@@ -40,23 +40,19 @@ pub(in crate::worker) fn build_committed(
     settings: &Settings,
 ) -> Result<Query> {
     let ir = compiled.relational();
-    let certified =
-        crate::compiler::properties::Analysis::infer(contract, ir)?.committed_statistics(ir)?;
-    Query::from_source_keys(
-        declared_plan(contract, compiled, ir, &certified)?,
-        operators(ir, settings)?,
-        settings,
-        certified,
-    )
+    let (plan, certified) = committed_layout(contract, compiled)?;
+    Query::from_source_keys(plan, operators(ir, settings)?, settings, certified)
 }
 pub(in crate::worker) fn committed_plan(contract: &Contract, compiled: &Compiled) -> Result<Plan> {
+    Ok(committed_layout(contract, compiled)?.0)
+}
+fn committed_layout(contract: &Contract, compiled: &Compiled) -> Result<(Plan, BTreeSet<String>)> {
     let ir = compiled.relational();
-    declared_plan(
-        contract,
-        compiled,
-        ir,
-        &crate::compiler::properties::Analysis::infer(contract, ir)?.committed_statistics(ir)?,
-    )
+    let facts = crate::compiler::properties::Analysis::infer(contract, ir)?;
+    let certified = facts.committed_statistics(ir)?;
+    let output = ir.nodes.last().context("missing output")?;
+    let unique = facts.edge(output.id())?.unique_rows();
+    Ok((declared_plan(contract, compiled, ir, &certified, unique)?, certified))
 }
 fn operators(ir: &Relational, settings: &Settings) -> Result<Operators<Key, Row>> {
     let native = crate::engine::value::NativeBudget::with_capacity(
@@ -310,13 +306,14 @@ pub(in crate::worker) fn plan(
     compiled: &Compiled,
     ir: &Relational,
 ) -> Result<Plan> {
-    declared_plan(contract, compiled, ir, &BTreeSet::new())
+    declared_plan(contract, compiled, ir, &BTreeSet::new(), false)
 }
 fn declared_plan(
     contract: &Contract,
     compiled: &Compiled,
     ir: &Relational,
     certified: &BTreeSet<String>,
+    unique_output: bool,
 ) -> Result<Plan> {
     contract.validate()?;
     let identity =
@@ -340,36 +337,48 @@ fn declared_plan(
             _ => None,
         })
         .collect();
-    let mut maintained = BTreeMap::new();
+    let mut maintained = BTreeSet::new();
     for node in &nodes {
         let inputs = match node.kind {
             plan::Kind::Join | plan::Kind::Window => node.inputs.as_slice(),
             plan::Kind::Statistics if certified.contains(&node.id) => {
-                maintained.insert(node.id.clone(), node.id.clone());
+                maintained.insert(&node.id);
                 &[]
             }
             plan::Kind::Statistics | plan::Kind::Ordered | plan::Kind::Aggregate => {
-                maintained.insert(node.id.clone(), node.id.clone());
+                maintained.insert(&node.id);
                 node.inputs.as_slice()
             }
             _ => continue,
         };
-        for id in inputs {
-            maintained.insert(id.clone(), id.clone());
-        }
+        maintained.extend(inputs);
     }
-    maintained.insert("output".into(), output.clone());
     let arrangements = maintained
         .into_iter()
-        .map(|(id, node)| plan::Arrangement { id, schema: schema(&node), node })
+        .map(|node| plan::Arrangement {
+            id: node.clone(),
+            schema: schema(node),
+            node: node.clone(),
+        })
         .collect();
-    Plan::new(plan::Definition {
+    let mut definition = plan::Definition {
         revision: format!("{revision}:{identity}"),
         sources,
         nodes,
         arrangements,
         outputs: vec![output.clone()],
-    })
+    };
+    // A proven unit result cannot accumulate overflowing bag coefficients.
+    // The sink still receives every projected delta, including retractions.
+    if !unique_output || definition.output_path().is_none() {
+        definition.arrangements.push(plan::Arrangement {
+            id: "output".into(),
+            schema: schema(output),
+            node: output.clone(),
+        });
+        definition.arrangements.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    }
+    Plan::new(definition)
 }
 fn visit_sources(
     batch: &weighted::Batch,
@@ -547,7 +556,7 @@ pub(in crate::worker) fn scan_prefix(compiled: &Compiled) -> Compiled {
                 None
             }
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect::<std::collections::BTreeMap<_, _>>();
     baseline.relational.nodes = baseline
         .relational
         .nodes

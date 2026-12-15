@@ -51,7 +51,13 @@ pub(super) fn validate<K: BatchData, V: BatchData>(
             .context("missing state node")?;
         ensure!(node.kind != Kind::Source, "source state requires a project node");
     }
-    ensure!(maintained.contains(&definition.outputs[0]), "missing relational output state");
+    let (_, projections) = definition.output_path().context("missing relational output state")?;
+    ensure!(
+        projections
+            .iter()
+            .all(|node| matches!(operators.get(&node.id), Some(Operator::Project(_)))),
+        "output must be reconstructible from retained state"
+    );
     for id in source_statistics {
         ensure!(
             matches!(operators.get(id), Some(Operator::Statistics(_))),
@@ -156,11 +162,19 @@ impl<K: BatchData, V: BatchData> Execution<K, V> {
         drop(workspace);
         let candidate = self.stage_all(&prior, &values, input.time, staging).await?;
         profile.mark("stage_arrangements");
-        let output =
-            values.batches.remove(&self.plan.definition().outputs[0]).context("missing output")?;
         let workspace = self.workspaces.acquire().await?;
         profile.admitted(&workspace);
-        Ok((candidate, output.materialize(self.limits).await?))
+        Ok((candidate, self.visible_output(&values.batches).await?))
+    }
+    async fn visible_output(&self, batches: &Values<K, V>) -> Result<Batch<K, V>> {
+        let plan = self.plan.definition();
+        let id = &plan.outputs[0];
+        let output = batches.get(id).context("missing output")?.materialize(self.limits).await?;
+        ensure!(
+            output.max_weight() <= 1 || plan.arrangements.iter().any(|a| &a.node == id),
+            "certified output requires unit tuple deltas"
+        );
+        Ok(output)
     }
     async fn binary_sealed(
         &self,

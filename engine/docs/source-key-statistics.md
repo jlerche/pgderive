@@ -26,12 +26,27 @@ Generic weighted execution retains strict historical validation. Other consumers
 can still require an input arrangement; requirements combine across all consumers.
 When retained, its append proof stays tied to the exact immutable trace and batch.
 
-The physical revisions `source-key-statistics-v3` and `relational-additive-v3`
-include the source contract and certified node set in plan identity. Existing
-registrations require an explicit `query rebuild` before using the new binary;
-there is no state migration or progress reset fallback. Object publication,
-atomic PostgreSQL result/membership/progress publication, transaction ordering
-and post-publication acknowledgement are unchanged.
+## Derived output
+
+The worker omits the final output arrangement when both conditions hold.
+
+- The compiler proves uniqueness of complete projected rows under committed SQL
+  semantics, including null grouping keys.
+- The output follows an already maintained arrangement through a chain of
+  stateless unary projections. Cold verification applies the same operators
+  to that arrangement.
+
+Snapshot bootstrap still consolidates the full output. Every transaction
+produces the full signed output delta, and the executor rejects nonunit
+weights on derived output. Projecting away the grouping key can collapse
+distinct groups into one weighted row. Without a uniqueness proof, the
+worker keeps the output arrangement for coefficient validation. Generic
+weighted callers also require a maintained output.
+
+The registered plan identity includes the arrangement list. Queries whose
+layout changes require an explicit `query rebuild`. Object PUT, atomic
+PostgreSQL publication of state, results and progress, then acknowledgement
+remain in that order.
 
 Preparation metrics now record `input_bag_validation` separately from aggregate
 operator computation. Overall processing time still includes preparation and

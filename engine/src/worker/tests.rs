@@ -290,7 +290,7 @@ async fn projected_output(
     query: &program::relational::Query,
     compiled: &crate::compiler::Compiled,
 ) -> Result<ProjectedBag> {
-    projected_batch(&query.snapshot().trace("output")?.materialize().await?, compiled)
+    projected_batch(&query.materialize_output().await?, compiled)
 }
 type GroupedBag = Batch<Option<String>, (i64, Option<i64>)>;
 async fn grouped_output(

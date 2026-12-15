@@ -234,7 +234,7 @@ async fn derived_join_uses_common_computed_grouping() -> Result<()> {
             .await?;
         query.commit(prepared)?;
         super::restart_relational(&mut query, &native, &compiled, &options).await?;
-        let output = query.snapshot().trace("output")?.materialize().await?;
+        let output = query.materialize_output().await?;
         let rows = output
             .iter()
             .map(|((_, row), weight)| Ok((compiled.relational().output.row(row)?, *weight)))
