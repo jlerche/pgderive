@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**80/100 at revision `8bc41ce`.** This is a
+**90/100 at revision `b79e62e`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -27,7 +27,7 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Full release | 10 | 10 | `./scripts/check.sh --full` on the candidate, including fault, health and restart scenarios |
 | Garbage collection | 10 | 10 | Paged, cohort and collection live scenarios plus partial DELETE retry and mark integrity |
 | Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
-| Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
+| Natural maintenance | 10 | 10 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 10 | Optimized `steady` passes both controls and all fixed-work growth limits |
 | Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
 | Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
@@ -40,6 +40,42 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `b79e62e` (2026-12-15)
+
+The full gate passed 1,047 active engine tests and 968 worker checks at
+96.84% line coverage. See `leaf-full.log` and `worker/run-2gG8cGD2` under
+`engine/artifacts/`. Optimized correctness, storage growth and steady passed
+with the same test binary as all three passing maintenance runs
+(`fast-validation/lazy-leaf-{correctness,storage-growth,steady,maint,maint-2,maint-3}`).
+
+Large fixed and growing workloads witnessed six and five comparable merges.
+Across comparable growing merges, decoded rows per input row rose from
+11.43 to 11.51 (limit 14.28). Overall this ratio fell from 13.31 to 11.31.
+Compared with `marked-maint`, growing merge input fell from 193,467 to 147,684
+rows and uploaded bytes from 1,102,075 to 907,600. GETs rose from 3,832
+to 3,995 while read bytes fell from 32,052,831 to 30,271,558.
+
+All three default live runs processed 600,127 changes with native equality,
+safe acknowledgement and empty journals. See `performance/leaf-{growth,churn,recovery}`.
+
+- Growth reached time 5,463 at 2.20× source growth. Preparation increased
+  from 11.99 to 15.03 µs/change, close to the 15.09 limit. Three collection
+  turns removed 235 objects with zero dependency GETs.
+- Churn reached time 5,613 and peak RSS of 48,152,576 bytes. Recovery reached
+  time 5,424. The source committed 1,001 and 1,000 changes during ingestion
+  and checkpoint PUT outages. Catch-up took 1.89 and 2.69 seconds respectively.
+- All 16,497 published observations stayed within process and tenant limits
+  for cache, memtable, pins and uploads. Growth peaked at 28,970,432 bytes
+  of cursor credits and 1,589,360 bytes of upload credits. Growth peak RSS
+  increased from 56,672,256 to 69,685,248 bytes between comparison windows.
+  The ten-minute test does not establish a plateau.
+
+The previous reader at `5e08d6d` failed three default growth runs on pending
+changes or preparation (`performance/cohort-{growth,repeat1,repeat2}`). Its
+40-minute diagnostic (`performance/cohort-long`) failed preparation, RSS,
+Class B and response-byte trends. RSS reached 125,837,312 bytes. The capacity
+and freshness results above apply only to the measured default workload.
 
 ## Qualification at `8bc41ce` (2026-12-15)
 
