@@ -1,6 +1,6 @@
 //! Bounded compressed windows amortize reads without pinning decoded pages.
 use crate::engine::reader::format::Pack;
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use object_store::{ObjectStore, ObjectStoreExt as _, path::Path};
 use std::{
     collections::BTreeMap,
@@ -359,19 +359,12 @@ impl Ranges {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         state.pins.retain(|pin| pin.strong_count() > 0);
-        for width in self.widths().into_iter().rev() {
-            let width = u64::try_from(width)?;
-            let start = requested.start / width * width;
-            let identity = (pack.clone(), start, width);
+        let end = if promote { requested.start + 1 } else { requested.end };
+        if let Some((key, window)) = state.resident(pack, requested.start, end)? {
             if promote {
-                if let Some(bytes) = state.get(&identity) {
-                    return Ok(Some((start, bytes)));
-                }
-            } else if requested.end <= start.saturating_add(width)
-                && let Some(window) = state.windows.get(&identity)
-            {
-                return Ok(Some((start, window.bytes.clone())));
+                drop(state.policy.get(key));
             }
+            return Ok(Some((key.1, window.bytes.clone())));
         }
         if !promote {
             return Ok(None);
@@ -423,15 +416,14 @@ impl Ranges {
         }
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
-        if state.windows.contains_key(&identity) {
+        let end = identity
+            .1
+            .checked_add(u64::try_from(window.bytes.len())?)
+            .context("range end overflow")?;
+        if state.resident(&identity.0, identity.1, end)?.is_some() {
             return Ok(());
         }
-        // Budget-fitting planning may slice a resident wider window. Retain its
-        // coverage once; charging both copies can evict useful bytes at the cap.
-        if state.covered(&identity, &window)? {
-            return Ok(());
-        }
-        state.remove_contained(&identity, window.bytes.len())?;
+        state.remove_contained(&identity, end);
         drop(state.policy.insert(identity.clone(), window.bytes.len()));
         state.bytes += window.bytes.len();
         state.windows.insert(identity, window);
@@ -507,61 +499,36 @@ impl State {
             flight_stripes: 0,
         }
     }
-    fn covered(&self, identity: &Identity, window: &Window) -> Result<bool> {
-        let end = identity.1 + u64::try_from(window.bytes.len())?;
-        for (key, existing) in &self.windows {
-            if key.0 == identity.0
-                && key.1 <= identity.1
-                && key.1 + u64::try_from(existing.bytes.len())? >= end
-            {
-                return Ok(true);
-            }
+    // Admission removes contained windows, so end offsets increase with start
+    // offsets within each pack. Only the last start at or before the requested
+    // byte can cover the range if any resident window does.
+    fn resident(&self, pack: &Pack, start: u64, end: u64) -> Result<Option<(&Identity, &Window)>> {
+        let Some((key, window)) =
+            self.windows.range(..=(pack.clone(), start, u64::MAX)).next_back()
+        else {
+            return Ok(None);
+        };
+        Ok((key.0 == *pack && end - key.1 <= u64::try_from(window.bytes.len())?)
+            .then_some((key, window)))
+    }
+    fn remove_contained(&mut self, identity: &Identity, end: u64) {
+        let keys = (identity.0.clone(), identity.1, 0)..(identity.0.clone(), end, 0);
+        for (key, window) in self.windows.extract_if(keys, |key, window| {
+            u64::try_from(window.bytes.len()).is_ok_and(|length| length <= end - key.1)
+        }) {
+            self.bytes -= window.bytes.len();
+            drop(self.policy.remove(&key));
         }
-        Ok(false)
-    }
-    fn remove_contained(&mut self, identity: &Identity, length: usize) -> Result<()> {
-        let end = identity.1 + u64::try_from(length)?;
-        let mut removed = 0;
-        let policy = self.policy.clone();
-        self.windows.retain(|key, window| {
-            let keep = !(key.0 == identity.0
-                && key.1 >= identity.1
-                && u64::try_from(window.bytes.len()).is_ok_and(|length| key.1 + length <= end));
-            if !keep {
-                removed += window.bytes.len();
-                drop(policy.remove(key));
-            }
-            keep
-        });
-        self.bytes -= removed;
-        Ok(())
-    }
-    fn get(&self, identity: &Identity) -> Option<Arc<Vec<u8>>> {
-        drop(self.policy.get(identity));
-        self.windows.get(identity).map(|entry| entry.bytes.clone())
     }
     fn get_or_cover(&self, identity: &Identity) -> Result<Option<Arc<Vec<u8>>>> {
-        if let Some(bytes) = self.get(identity) {
-            return Ok(Some(bytes));
-        }
-
         let end = identity.1.saturating_add(identity.2).min(identity.0.bytes);
-
-        if let Some((key, window)) = self.pinned_window(&identity.0, &(identity.1..end), true)? {
-            return Ok(Some(covered_bytes(key.1, identity.1..end, window.bytes)?));
+        if let Some((key, entry)) = self.resident(&identity.0, identity.1, end)? {
+            drop(self.policy.get(key));
+            return Ok(Some(covered_bytes(key.1, identity.1..end, entry.bytes.clone())?));
         }
-        for (key, entry) in &self.windows {
-            if key.0 == identity.0
-                && key.1 <= identity.1
-                && key.1 + u64::try_from(entry.bytes.len())? >= end
-            {
-                drop(self.policy.get(key));
-                // A wider cover may arrive while a narrow request waits on its
-                // flight stripe. Return its slice instead of fetching it again.
-                return Ok(Some(covered_bytes(key.1, identity.1..end, entry.bytes.clone())?));
-            }
-        }
-        Ok(None)
+        self.pinned_window(&identity.0, &(identity.1..end), true)?
+            .map(|(key, window)| covered_bytes(key.1, identity.1..end, window.bytes))
+            .transpose()
     }
 }
 

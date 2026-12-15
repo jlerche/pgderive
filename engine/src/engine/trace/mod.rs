@@ -1,7 +1,6 @@
 //! Immutable trace generations, weighted merging and pinned membership.
 mod budget;
 mod cache;
-mod coefficient;
 mod flush;
 mod manifest;
 mod memory;
@@ -243,34 +242,35 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
         self.validate_coefficients(delta, true).await
     }
     async fn validate_coefficients(&self, delta: &Batch<K, V>, nonnegative: bool) -> Result<()> {
-        use futures_util::{StreamExt as _, TryStreamExt as _, stream};
-        let mut totals = vec![num_bigint::BigInt::from(0); delta.iter().count()];
+        use futures_util::{TryStreamExt as _, stream::FuturesUnordered};
         let tuples = delta.iter().map(|(tuple, _)| tuple).collect::<Vec<_>>();
+        let mut totals = vec![num_bigint::BigInt::from(0); tuples.len()];
+        let mut reads = FuturesUnordered::new();
         for run in &self.runs {
-            if let Run::Memory(batch) = run {
-                batch.accumulate_weights(delta, &mut totals);
+            let batch = match run {
+                Run::Memory(batch) => {
+                    batch.accumulate_weights(delta, &mut totals);
+                    continue;
+                }
+                Run::Object(batch) => batch,
+            };
+            let mut position = 0;
+            while let Some(page) = batch.next_weight_page(&tuples, &mut position).await? {
+                reads.push(async move {
+                    Ok::<_, anyhow::Error>((page.range, batch.read_page(&page.selected).await?))
+                });
+                // Pending reads can hold every store permit. Finish the entire
+                // batch before seeking another index page on the same store.
+                if reads.len() < crate::engine::reader::READ_CONCURRENCY {
+                    continue;
+                }
+                while let Some((range, rows)) = reads.try_next().await? {
+                    accumulate(&rows, range, &tuples, &mut totals);
+                }
             }
         }
-        let mut pages = coefficient::Pages::new(&self.runs, &tuples);
-        loop {
-            let mut jobs = Vec::new();
-            while jobs.len() < crate::engine::reader::READ_CONCURRENCY {
-                let Some(page) = pages.next().await else {
-                    break;
-                };
-                jobs.push(page?);
-            }
-            if jobs.is_empty() {
-                break;
-            }
-            let mut reads = stream::iter(jobs)
-                .map(|page| async move {
-                    Ok::<_, anyhow::Error>((page.range, page.batch.read(page.ordinal).await?))
-                })
-                .buffered(crate::engine::reader::READ_CONCURRENCY);
-            while let Some((range, rows)) = reads.try_next().await? {
-                coefficient::accumulate(&rows, range, &tuples, &mut totals);
-            }
+        while let Some((range, rows)) = reads.try_next().await? {
+            accumulate(&rows, range, &tuples, &mut totals);
         }
         for ((_, weight), total) in delta.iter().zip(totals) {
             let prior = i64::try_from(total).context("final trace coefficient overflow")?;
@@ -412,3 +412,16 @@ mod logical_cache_tests;
 #[cfg(test)]
 #[path = "tests/windows.rs"]
 mod window_tests;
+
+fn accumulate<K: BatchData, V: BatchData>(
+    rows: &[crate::engine::reader::Entry<K, V>],
+    range: std::ops::Range<usize>,
+    tuples: &[&(K, V)],
+    totals: &mut [num_bigint::BigInt],
+) {
+    for position in range {
+        if let Ok(index) = rows.binary_search_by(|row| row.0.cmp(tuples[position])) {
+            totals[position] += rows[index].1;
+        }
+    }
+}

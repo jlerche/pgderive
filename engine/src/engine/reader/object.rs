@@ -7,7 +7,6 @@ use anyhow::{Context, Result, ensure};
 use object_store::{ObjectStore, path::Path};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-type IndexLeaf<K, V> = (usize, Arc<Node<(K, V)>>);
 
 /// Coarse immutable-object reference suitable for a trusted membership catalog.
 /// Key/value fences stay in the object's index, not in `PostgreSQL`.
@@ -114,7 +113,7 @@ pub struct ObjectBatch<K: BatchData, V: BatchData> {
 pub struct SelectedBlock<K: BatchData, V: BatchData> {
     pub(crate) ordinal: usize,
     owner: Arc<Root<(K, V)>>,
-    leaf: Leaf<(K, V)>,
+    pub(super) leaf: Leaf<(K, V)>,
 }
 
 impl<K: BatchData, V: BatchData> SelectedBlock<K, V> {
@@ -126,8 +125,8 @@ impl<K: BatchData, V: BatchData> SelectedBlock<K, V> {
     }
 }
 
-pub struct WeightPage {
-    pub(crate) ordinal: usize,
+pub struct WeightPage<K: BatchData, V: BatchData> {
+    pub(crate) selected: SelectedBlock<K, V>,
     pub(crate) range: std::ops::Range<usize>,
 }
 impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
@@ -354,41 +353,6 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             node = self.node(&address).await?;
         }
     }
-    pub(super) async fn seek_block(
-        &self,
-        before: impl Fn(&(K, V)) -> bool + Send + Sync,
-    ) -> Result<usize> {
-        if let Some(pages) = self.span.as_ref().and_then(|span| span.pages.as_ref()) {
-            return Ok(pages.partition_point(|leaf| before(&leaf.block.last)));
-        }
-        let Some((ordinal, node)) = self.seek_leaf(&before).await? else {
-            return Ok(self.block_count());
-        };
-        let Node::Leaf(leaves) = node.as_ref() else { anyhow::bail!("expected index leaf") };
-        Ok(self.relative_block(ordinal + leaves.partition_point(|leaf| before(&leaf.block.last))))
-    }
-    async fn seek_leaf(
-        &self,
-        before: &(impl Fn(&(K, V)) -> bool + Sync),
-    ) -> Result<Option<IndexLeaf<K, V>>> {
-        let Some(root) = self.index.node.as_ref() else { return Ok(None) };
-        if before(&root.last) {
-            return Ok(None);
-        }
-        let mut ordinal = 0;
-        let mut node = self.node(root).await?;
-        loop {
-            let Node::Branch(children) = node.as_ref() else {
-                return Ok(Some((ordinal, node)));
-            };
-            let Some(address) = super::index::seek_child(children, before, &mut ordinal) else {
-                return Ok(None);
-            };
-            drop(node);
-            node = self.node(&address).await?;
-        }
-    }
-
     /// Object path and exact compressed byte range containing a selected block.
     ///
     /// # Errors
@@ -408,28 +372,18 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
 
     #[cfg(test)]
     pub(crate) async fn tuple_weight(&self, tuple: &(K, V)) -> Result<i64> {
-        if self.index.node.as_ref().is_none_or(|root| tuple < &root.first || tuple > &root.last) {
+        let mut position = 0;
+        let Some(page) = self.next_weight_page(&[tuple], &mut position).await? else {
             return Ok(0);
-        }
-        let ordinal = self.seek_block(|last| last < tuple).await?;
-        if ordinal >= self.block_count() {
-            return Ok(0);
-        }
-        let leaf = self.leaf(ordinal).await?;
-        if leaf.block.first > *tuple {
-            return Ok(0);
-        }
-        if !self.cache.may_contain_key(&self.reference.schema, &leaf.block, &tuple.0)? {
-            return Ok(0);
-        }
-        let rows = self.read_leaf(&leaf, true).await?;
+        };
+        let rows = self.read_page(&page.selected).await?;
         Ok(rows.binary_search_by(|row| row.0.cmp(tuple)).ok().map_or(0, |index| rows[index].1))
     }
     pub(crate) async fn next_weight_page(
         &self,
         tuples: &[&(K, V)],
         position: &mut usize,
-    ) -> Result<Option<WeightPage>> {
+    ) -> Result<Option<WeightPage<K, V>>> {
         let Some(root) = self.index.node.as_ref() else {
             return Ok(None);
         };
@@ -439,28 +393,21 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             if tuples[*position] > &root.last {
                 return Ok(None);
             }
-            let ordinal = self.seek_block(|last| last < tuples[*position]).await?;
-            if ordinal >= self.block_count() {
+            let Some(selected) = self.select_page(|last| last < tuples[*position]).await? else {
                 return Ok(None);
-            }
-            let leaf = self.leaf(ordinal).await?;
-            let block = &leaf.block;
-            if block.first > *tuples[*position]
-                || !self.cache.may_contain_key(
-                    &self.reference.schema,
-                    block,
-                    &tuples[*position].0,
-                )?
-            {
+            };
+            let block = &selected.leaf.block;
+            let remaining = &tuples[*position..];
+            let end = *position + remaining.partition_point(|tuple| *tuple <= &block.last);
+            *position += remaining.partition_point(|tuple| *tuple < &block.first);
+            while *position < end {
+                let start = *position;
                 *position += 1;
-                continue;
+                if self.cache.may_contain_key(&self.reference.schema, block, &tuples[start].0)? {
+                    *position = end;
+                    return Ok(Some(WeightPage { selected, range: start..end }));
+                }
             }
-            let start = *position;
-            *position += 1;
-            while *position < tuples.len() && *tuples[*position] <= block.last {
-                *position += 1;
-            }
-            return Ok(Some(WeightPage { ordinal, range: start..*position }));
         }
         Ok(None)
     }
@@ -468,28 +415,49 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         &self.cache
     }
     pub(crate) async fn key_page(&self, key: &K) -> Result<Option<SelectedBlock<K, V>>> {
-        if let Some(span) = &self.span
-            && let Some(pages) = &span.pages
-        {
-            return self.key_leaf(pages, span.range.start, key).await;
-        }
         if self.index.node.as_ref().is_none_or(|root| key < &root.first.0 || key > &root.last.0) {
             return Ok(None);
         }
-        let Some((ordinal, node)) = self.seek_leaf(&|last| last.0 < *key).await? else {
+        Ok(self
+            .select_page(|last| last.0 < *key)
+            .await?
+            .filter(|page| page.leaf.block.first.0 <= *key))
+    }
+    pub(super) async fn select_page(
+        &self,
+        before: impl Fn(&(K, V)) -> bool + Send + Sync,
+    ) -> Result<Option<SelectedBlock<K, V>>> {
+        if let Some(span) = &self.span
+            && let Some(pages) = &span.pages
+        {
+            return self.select_leaf(pages, span.range.start, &before).await;
+        }
+        let Some(root) = self.index.node.as_ref() else { return Ok(None) };
+        if before(&root.last) {
             return Ok(None);
-        };
-        let Node::Leaf(leaves) = node.as_ref() else { anyhow::bail!("expected index leaf") };
-        self.key_leaf(leaves, ordinal, key).await
+        }
+        let mut ordinal = 0;
+        let mut node = self.node(root).await?;
+        loop {
+            let children = match node.as_ref() {
+                Node::Leaf(leaves) => return self.select_leaf(leaves, ordinal, &before).await,
+                Node::Branch(children) => children,
+            };
+            let Some(address) = super::index::seek_child(children, &before, &mut ordinal) else {
+                return Ok(None);
+            };
+            drop(node);
+            node = self.node(&address).await?;
+        }
     }
 
-    async fn key_leaf(
+    async fn select_leaf(
         &self,
         leaves: &[Leaf<(K, V)>],
         ordinal: usize,
-        key: &K,
+        before: &(impl Fn(&(K, V)) -> bool + Sync),
     ) -> Result<Option<SelectedBlock<K, V>>> {
-        let position = leaves.partition_point(|leaf| leaf.block.last.0 < *key);
+        let position = leaves.partition_point(|leaf| before(&leaf.block.last));
         let absolute = ordinal + position;
         let relative = self.relative_block(absolute);
         if relative >= self.block_count() {
@@ -501,11 +469,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             let Some(leaf) = leaves.get(position) else { return Ok(None) };
             leaf.clone()
         };
-        Ok((leaf.block.first.0 <= *key && *key <= leaf.block.last.0).then(|| SelectedBlock {
-            ordinal: relative,
-            owner: self.index.clone(),
-            leaf,
-        }))
+        Ok(Some(SelectedBlock { ordinal: relative, owner: self.index.clone(), leaf }))
     }
     pub(crate) fn validate_page(&self, page: &SelectedBlock<K, V>) -> Result<()> {
         ensure!(

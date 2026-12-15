@@ -109,7 +109,6 @@ impl ReadAhead {
         pack: &Pack,
         position: u64,
     ) -> Result<Option<(Identity, Planned)>> {
-        let mut identities = Vec::new();
         for width in self.ranges.widths().into_iter().rev() {
             let width = u64::try_from(width)?;
             let identity = (pack.clone(), position / width * width, width);
@@ -123,14 +122,11 @@ impl ReadAhead {
                     },
                 )));
             }
-            identities.push(identity);
         }
         let state =
             self.ranges.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
-        for identity in identities {
-            if let Some(window) = state.windows.get(&identity) {
-                return self.cached_cover(store, position, identity, window).map(Some);
-            }
+        if let Some((identity, window)) = state.resident(pack, position, position + 1)? {
+            return self.cached_cover(store, position, identity.clone(), window).map(Some);
         }
         drop(state);
         let Some(width) = self.ranges.fitting_width(pack, position, self.width)? else {

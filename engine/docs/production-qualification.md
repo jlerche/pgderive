@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**50/100 at engine revision `58d7a09`.** This is a
+**50/100 for the ordered reader below.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -226,3 +226,26 @@ rejected.
 The current core gate passed 1,021 Rust tests, 424 native-oracle histories,
 191 focused worker results plus rebuild and 96.86% engine line coverage.
 See `engine/artifacts/scan-final-core.log`.
+
+## Ordered reader qualification (2026-12-14)
+
+Tuple validation, range cursors and merge boundaries now reuse selected
+index leaves. The cold reader test checks one root-to-leaf descent through
+multiple gaps and the payload read with index retention disabled. A delayed
+one-permit store reproduced a deadlock in the draft concurrency change.
+The final reader drains each batch before continuing navigation. The regression
+passed after the fix. Both logs are under `engine/artifacts/ordered-deadlock-*`.
+
+The optimized correctness and storage-growth profiles passed. The steady
+control comparisons passed, but doubling state from 262,144 to 524,288 rows
+still took reads from 76 to 503 and bytes from 2,983,404 to 21,965,790.
+The first maintenance run passed small fixed and failed both large cases.
+Cumulative requested index bytes fell by only 9,589 (large fixed) and 10,595
+(growing) against `scan-final-maint`. Including final drain, GET totals
+were unchanged at 991, 9,590 and 9,718. No storage savings are claimed.
+See `engine/artifacts/fast-validation/ordered2-*` for individual checks.
+
+The full gate passed 1,023 Rust tests with 96.86% line coverage and 968
+worker results including COMMIT faults, process kills and restart. See
+`engine/artifacts/ordered2-full.log` and `worker/run-GbO0i05A`. The earlier
+live growth failure remains open. No live soak points are credited.

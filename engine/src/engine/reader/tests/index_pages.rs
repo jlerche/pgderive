@@ -26,6 +26,15 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     let before = cache.stats()?.index_reads;
     let page = object.key_page(&2).await?.context("missing spanning key")?;
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
+    let before = cache.stats()?.index_reads;
+    let mut position = 0;
+    let weight = object
+        .next_weight_page(&[&(1, 70), &(1, 79), &(2, 80)], &mut position)
+        .await?
+        .context("missing weight page")?;
+    assert_eq!(weight.range, 2..3);
+    assert_eq!(object.read_page(&weight.selected).await?[0], ((2, 80), 2));
+    assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
     let mut cursor =
         Cursor::object_key_page(Arc::new(object.clone()), &KeyIdentity::new(&2)?, &page, None)
             .await?
@@ -436,7 +445,10 @@ async fn prepared_extents_keep_bounded_fences_across_cache_rebinding() -> Result
     extent.share_cache(Arc::new(BlockCache::new(1, 1)));
     let before = store.reads.load(std::sync::atomic::Ordering::SeqCst);
     assert!(extent.key_page(&36).await?.is_some());
-    assert_eq!(extent.seek_block(|last| last.0 < 36).await?, 4);
+    assert_eq!(
+        extent.select_page(|last| last.0 < 36).await?.context("missing extent page")?.ordinal,
+        4
+    );
     for ordinal in 0..8 {
         assert_eq!(extent.leaf(ordinal).await?.block.first.0, 32 + i64::try_from(ordinal)?);
     }

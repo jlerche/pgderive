@@ -425,3 +425,16 @@ async fn complete_key_reuse_preserves_page_boundaries_signed_values_and_run_mult
     assert_eq!(rows(probes.cursor(&4).await?).await?, Batch::from_updates([((4, 99), 1)])?);
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn coefficient_reads_release_the_store_before_the_next_index_lookup() -> Result<()> {
+    use std::time::Duration;
+    let mut store = crate::engine::tests::store::Store::unpaced();
+    store.read_delay = Duration::from_millis(1);
+    let store = Arc::new(object_store::limit::LimitStore::new(store, 1));
+    let batch = Batch::from_updates((0..256).map(|key| ((key, key), 1)))?;
+    let data = object(store, Arc::new(BlockCache::new(1, 1)), &batch, 1).await?;
+    let trace = TraceSnapshot::from_runs(vec![Run::Object(data)], 1, 1)?;
+    tokio::time::timeout(Duration::from_secs(10), trace.validate_bag_delta(&batch)).await??;
+    Ok(())
+}

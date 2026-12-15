@@ -427,3 +427,24 @@ async fn fractional_budget_keeps_prefetch_and_cached_cover_on_the_same_ladder() 
     }
     Ok(())
 }
+
+#[test]
+fn resident_lookup_handles_crossing_windows_and_pack_boundaries() -> Result<()> {
+    let ranges = Ranges::new(64 * 1024, 16);
+    let pack = Pack { path: "a".into(), bytes: 100 };
+    for (start, length) in [(0, 32), (24, 24), (36, 20), (24, 32), (32, 12)] {
+        ranges.retain(
+            (pack.clone(), start, length),
+            super::Window::new(Arc::new(vec![0; usize::try_from(length)?])),
+        )?;
+    }
+    let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+    assert_eq!(state.windows.len(), 2);
+    assert!(state.resident(&pack, 16, 33)?.is_none());
+    assert!(state.resident(&pack, 24, 56)?.is_some());
+    assert!(state.resident(&pack, 56, 57)?.is_none());
+    let other = Pack { path: "b".into(), bytes: 100 };
+    assert!(state.resident(&other, 25, 26)?.is_none());
+    drop(state);
+    Ok(())
+}

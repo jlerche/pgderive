@@ -107,11 +107,14 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
         lower: &K,
         upper: &K,
     ) -> Result<Option<Self>> {
-        let block = batch.seek_block(|last| last.0 < *lower).await?;
-        if block >= batch.block_count() || batch.leaf(block).await?.block.first.0 > *upper {
+        let Some(page) = batch.select_page(|last| last.0 < *lower).await? else {
+            return Ok(None);
+        };
+        if page.leaf.block.first.0 > *upper {
             return Ok(None);
         }
-        let rows = batch.read(block).await?;
+        let block = page.ordinal;
+        let rows = batch.read_page(&page).await?;
         let position = rows.partition_point(|row| row.0.0 < *lower);
         Ok(Some(Self {
             source: Source::Object(Arc::new(batch)),
@@ -195,15 +198,10 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
     pub async fn seek_key(&mut self, key: &K) -> Result<()> {
         let (block, rows) = match &self.source {
             Source::Memory(rows) => (0, rows.clone()),
-            Source::Object(batch) => {
-                let block = batch.seek_block(|last| last.0 < *key).await?;
-                let rows = if block < batch.block_count() {
-                    batch.read(block).await?
-                } else {
-                    Arc::new(Vec::new())
-                };
-                (block, rows)
-            }
+            Source::Object(batch) => match batch.select_page(|last| last.0 < *key).await? {
+                Some(page) => (page.ordinal, batch.read_page(&page).await?),
+                None => (batch.block_count(), Arc::new(Vec::new())),
+            },
         };
         let position = rows.partition_point(|row| row.0.0 < *key);
         self.rows = rows;
