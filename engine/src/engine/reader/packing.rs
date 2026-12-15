@@ -9,9 +9,12 @@ use object_store::ObjectStore;
 use std::{future::Future, sync::Arc};
 use tokio::sync::{mpsc, oneshot};
 
+mod payload;
+pub(super) use payload::Payload;
+
 type Address = (Pack, u64, bytes::Bytes);
 struct Request {
-    bytes: Vec<u8>,
+    bytes: Payload,
     reply: oneshot::Sender<Result<Address, UploadFailure>>,
 }
 #[derive(Debug, Clone)]
@@ -39,13 +42,13 @@ pub async fn scope<T>(
     let (sender, receiver) = mpsc::channel(capacity.max(1));
     let store = super::object::scoped_store(&store, namespace);
     let (result, uploaded) =
-        tokio::join!(biased; QUEUE.scope(sender, work), drive(store, receiver));
+        tokio::join!(biased; QUEUE.scope(sender, work), Box::pin(drive(store, receiver)));
     uploaded?;
     result
 }
 
 /// All data uploads use this address boundary, including standalone writers.
-pub(super) async fn put(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<Address> {
+pub(super) async fn put(store: &Arc<dyn ObjectStore>, bytes: Payload) -> Result<Address> {
     if let Ok(sender) = QUEUE.try_with(Clone::clone) {
         let (reply, result) = oneshot::channel();
         sender.send(Request { bytes, reply }).await.context("pack upload queue closed")?;
@@ -55,7 +58,8 @@ pub(super) async fn put(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<
     Ok((pack, 0, bytes))
 }
 
-async fn upload(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<(Pack, bytes::Bytes)> {
+async fn upload(store: &Arc<dyn ObjectStore>, bytes: Payload) -> Result<(Pack, bytes::Bytes)> {
+    let bytes = bytes::Bytes::from_owner(bytes);
     let digest = hash(&bytes);
     let pack = Pack { path: format!("pgderive/pack/{digest}"), bytes: u64::try_from(bytes.len())? };
     let bytes = bounded::put(store, &pack.path, bytes).await?;
@@ -75,12 +79,13 @@ async fn drive(store: Arc<dyn ObjectStore>, mut queue: mpsc::Receiver<Request>) 
         // The work future is polled before the driver by join!, so every admitted
         // writer can enqueue its next bounded payload before this queue is drained.
         while let Ok(request) = queue.try_recv() {
-            if bytes.len().saturating_add(request.bytes.len()) > TARGET_OBJECT_BYTES {
+            let offset = u64::try_from(bytes.len())?;
+            if bytes.len().saturating_add(request.bytes.len()) > TARGET_OBJECT_BYTES
+                || !bytes.try_append(&request.bytes)?
+            {
                 carry = Some(request);
                 break;
             }
-            let offset = u64::try_from(bytes.len())?;
-            bytes.extend_from_slice(&request.bytes);
             replies.push((request.reply, offset));
         }
         let mut result =

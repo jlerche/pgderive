@@ -68,7 +68,7 @@ struct Writer<K: BatchData, V: BatchData> {
     blocks: Vec<Block<(K, V)>>,
     fence_bytes: usize,
     header_bytes: usize,
-    payload: Vec<u8>,
+    payload: super::packing::Payload,
     payload_pack: Option<usize>,
     reused: Vec<usize>,
     packs: Vec<Pack>,
@@ -122,6 +122,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         Ok(Self {
             store: super::object::scoped_store(store, namespace),
             namespace: namespace.map(str::to_owned),
+            payload: super::packing::Payload::new(cache.upload.clone()),
             cache,
             schema: schema.into(),
             limits: limits.validate()?,
@@ -131,7 +132,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             blocks: Vec::new(),
             fence_bytes: 0,
             header_bytes: header_bytes(schema)?,
-            payload: Vec::new(),
+
             payload_pack: None,
             reused: Vec::new(),
             packs: Vec::new(),
@@ -197,6 +198,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         ensure!(decoded.len() <= self.limits.block_bytes, "streaming block exceeds budget");
         super::work::spend(decoded.len()).await;
         let (mut block, encoded) = super::format::encode_block(&self.rows, decoded)?;
+        let encoded = super::packing::Payload::encoded(self.cache.upload.clone(), encoded)?;
         let first_fence = self.fence_charge(&block)?;
         let next =
             self.payload.len().checked_add(encoded.len()).context("packed object size overflow")?;
@@ -219,9 +221,14 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                 path: self.data_pack_path(&digest),
                 bytes: u64::try_from(bounded::MAX_BYTES)?,
             };
-            let (root, packed) =
-                super::index::build(&self.schema, self.limits.index_bytes, &[pack], &[single])
-                    .await?;
+            let (root, packed) = super::index::build(
+                &self.schema,
+                self.limits.index_bytes,
+                &[pack],
+                &[single],
+                self.cache.upload.clone(),
+            )
+            .await?;
             ensure!(
                 bounded::encoded_len(&root)? <= self.limits.index_bytes
                     && packed.len() <= self.limits.index_bytes,
@@ -247,7 +254,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             self.packs.push(self.placeholder_pack()?);
         }
         block.pack = self.payload_pack.context("missing pending data pack")?;
-        self.payload.extend_from_slice(&encoded);
+        self.payload.merge(encoded)?;
         // The completed pack supplies the compressed cache. Keep only
         // the verified synopsis and the order boundary while streaming.
         self.cache.remember_keys(&self.schema, &block.hash, &self.rows)?;
@@ -288,7 +295,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             return Ok(());
         }
         super::work::spend(self.payload.len()).await;
-        let bytes = std::mem::take(&mut self.payload);
+        let bytes = self.payload.take();
         let (mut pack, offset, uploaded) = super::packing::put(&self.store, bytes).await?;
         let index = self.payload_pack.take().context("missing pending data pack")?;
         for block in &mut self.blocks {
@@ -378,19 +385,22 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                 && live[block.pack]
                     <= pack.bytes - pack.bytes.div_ceil(u64::try_from(MAX_AMPLIFICATION)?)
                 && usize::try_from(block.length)? <= limit.saturating_sub(self.payload.len())
-                && let Some(bytes) = self.cache.ranges.resident_block(pack, &range)?
+                && let Some(data) = self.cache.ranges.resident_block(pack, &range)?
+                && let Some(bytes) = self.payload.resident(data)?
             {
                 super::work::spend(bytes.len()).await;
                 if !super::format::hash_matches(&bytes, &block.hash) {
                     self.cache.invalidate_block(pack, &range)?;
                     anyhow::bail!("repack checksum mismatch");
                 }
-                block.pack = target;
-                block.offset = u64::try_from(self.payload.len())?;
-                self.payload.extend_from_slice(&bytes);
-            } else {
-                crate::engine::execution::service::retained(block.length);
+                let offset = u64::try_from(self.payload.len())?;
+                if self.payload.try_append(&bytes)? {
+                    block.pack = target;
+                    block.offset = offset;
+                    continue;
+                }
             }
+            crate::engine::execution::service::retained(block.length);
         }
         Ok(())
     }

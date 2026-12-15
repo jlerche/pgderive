@@ -93,9 +93,8 @@ pub(super) async fn get(store: &Arc<dyn ObjectStore>, path: &Path, length: u64) 
     Ok(bytes)
 }
 
-pub(super) async fn put(store: &Arc<dyn ObjectStore>, path: &str, bytes: Vec<u8>) -> Result<Bytes> {
+pub(super) async fn put(store: &Arc<dyn ObjectStore>, path: &str, bytes: Bytes) -> Result<Bytes> {
     let path = Path::from(path);
-    let bytes = Bytes::from(bytes);
     let options = PutOptions { mode: PutMode::Create, ..PutOptions::default() };
     match store.put_opts(&path, bytes.clone().into(), options).await {
         Ok(_) => Ok(bytes),
@@ -148,12 +147,12 @@ mod tests {
     async fn repeated_put_requires_exact_existing_payload() -> Result<()> {
         let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
         let expected = vec![42; 8192];
-        put(&store, "immutable", expected.clone()).await?;
-        put(&store, "immutable", expected.clone()).await?;
+        put(&store, "immutable", expected.clone().into()).await?;
+        put(&store, "immutable", expected.clone().into()).await?;
         let mut corrupted = expected.clone();
         corrupted[4096] = 43;
-        assert!(put(&store, "immutable", corrupted).await.is_err());
-        assert!(put(&store, "immutable", vec![42; 8191]).await.is_err());
+        assert!(put(&store, "immutable", corrupted.into()).await.is_err());
+        assert!(put(&store, "immutable", vec![42; 8191].into()).await.is_err());
         let retained = store.get(&Path::from("immutable")).await?.bytes().await?;
         assert_eq!(retained.as_ref(), expected);
         Ok(())

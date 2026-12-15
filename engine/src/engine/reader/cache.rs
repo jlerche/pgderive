@@ -18,6 +18,7 @@ type Identity = (String, String, TypeId);
 #[derive(Debug)]
 pub struct BlockCache {
     pub(crate) capacity: Option<crate::engine::capacity::Admission>,
+    pub(crate) upload: Option<crate::engine::capacity::Admission>,
     bytes: usize,
     entries: usize,
     pub(super) ranges: Arc<range::Ranges>,
@@ -152,6 +153,7 @@ impl BlockCache {
     pub fn new(bytes: usize, entries: usize) -> Self {
         Self {
             capacity: None,
+            upload: None,
             bytes,
             entries,
             index: Arc::new(super::index::Cache::new(
@@ -181,6 +183,7 @@ impl BlockCache {
         let parent = parent.parent.clone().unwrap_or(parent);
         Arc::new(Self {
             capacity: None,
+            upload: parent.upload.clone(),
             bytes: 0,
             entries: 0,
             index: Arc::new(super::index::Cache::scan(parent.index.clone())),
@@ -204,6 +207,7 @@ impl BlockCache {
         // Preserve its encoded admission policy; ordinary scans can warm Foyer.
         Arc::new(Self {
             capacity: None,
+            upload: parent.upload.clone(),
             bytes: 0,
             entries: 0,
             index: parent.index.clone(),

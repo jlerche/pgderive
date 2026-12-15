@@ -22,8 +22,10 @@ use serde_json::Value;
 pub async fn rebuild(config: &Config, request: Option<i64>) -> Result<Value> {
     ensure!(request.is_none_or(|id| id > 0), "invalid rebuild request");
     let mut config = config.clone();
-    let runtime = std::sync::Arc::new(crate::storage::tenant::Registry::default());
-    config.storage_runtime = std::sync::Arc::downgrade(&runtime);
+    let runtime = crate::worker::resources::install(
+        std::slice::from_mut(&mut config),
+        &crate::worker::ProcessLimits::default(),
+    )?;
     let result = Box::pin(rebuild_owned(&config, request)).await;
     drop(config);
     crate::outcome::combine(result, runtime.close().await, "tenant storage administrative drain")

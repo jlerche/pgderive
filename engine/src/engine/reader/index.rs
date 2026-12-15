@@ -2,6 +2,7 @@
 use super::{
     BatchData, bounded,
     format::{Block, Pack, hash, hash_matches},
+    packing::Payload,
 };
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -219,7 +220,7 @@ impl<T: Ord + Clone> Node<T> {
 
 async fn append<T: Ord + Clone + Serialize + Send + Sync>(
     node: &Node<T>,
-    bytes: &mut Vec<u8>,
+    bytes: &mut Payload,
 ) -> Result<Address<T>> {
     super::work::spend(0).await;
     let decoded = bounded::encode(node)?;
@@ -238,7 +239,7 @@ async fn append<T: Ord + Clone + Serialize + Send + Sync>(
         bytes.len().checked_add(encoded.len()).is_some_and(|n| n <= bounded::MAX_BYTES),
         crate::engine::execution::CapacityExceeded("index pack exceeds byte limit")
     );
-    bytes.extend(encoded);
+    bytes.append_frame(encoded)?;
     Ok(address)
 }
 
@@ -264,22 +265,20 @@ fn dense_packs<T>(packs: &[Pack], blocks: &[Block<T>]) -> Result<Vec<bool>> {
         .collect())
 }
 
-type PackedIndex<K, V> = (Root<(K, V)>, Vec<u8>);
+type PackedIndex<K, V> = (Root<(K, V)>, Payload);
 
 pub(super) async fn build<K: BatchData, V: BatchData>(
     schema: &str,
     limit: usize,
     packs: &[Pack],
     blocks: &[Block<(K, V)>],
+    pool: Option<crate::engine::capacity::Admission>,
 ) -> Result<PackedIndex<K, V>> {
+    let mut bytes = Payload::new(pool);
     if blocks.is_empty() {
-        return Ok((
-            Root { schema: schema.into(), pack: None, node: None, inline: None },
-            Vec::new(),
-        ));
+        return Ok((Root { schema: schema.into(), pack: None, node: None, inline: None }, bytes));
     }
     let dense = dense_packs(packs, blocks)?;
-    let mut bytes = Vec::new();
     let mut layer = Vec::new();
     let leaf = |block: &Block<(K, V)>| -> Result<_> {
         Ok(Leaf {
@@ -310,7 +309,7 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
             let candidate =
                 Root { schema: schema.into(), pack: None, node: Some(address), inline: Some(node) };
             if bounded::encoded_len(&candidate)? <= limit {
-                return Ok((candidate, Vec::new()));
+                return Ok((candidate, bytes));
             }
         }
     }
@@ -657,7 +656,7 @@ pub(super) fn seek_child<T: Clone>(
 
 async fn append_level<T: Ord + Clone + Serialize + Send + Sync>(
     layer: &[Address<T>],
-    bytes: &mut Vec<u8>,
+    bytes: &mut Payload,
 ) -> Result<Vec<Address<T>>> {
     let groups = layer.len().div_ceil(FANOUT);
     let width = layer.len() / groups;
@@ -750,7 +749,7 @@ mod tests {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let mut bytes = vec![0; count];
+            let mut bytes = super::Payload::encoded(None, vec![0; count])?;
             let parents = append_level(&layer, &mut bytes).await?;
             assert_eq!(parents.iter().map(|parent| parent.blocks).sum::<usize>(), count);
             assert!(parents.iter().all(|parent| (2..=FANOUT).contains(&parent.blocks)));

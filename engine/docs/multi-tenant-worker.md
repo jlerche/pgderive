@@ -29,8 +29,9 @@ physical root for another manifest/tenant is intentionally unsupported. Existing
 or nonempty unbound roots are rejected: provision fresh owned namespaces.
 
 `--resources` reads strict process-level TOML. Defaults are 64 configured queries,
-64 per tenant, 128 MiB shared retained cache and 128 MiB shared memtable capacity;
-each tenant may borrow up to the whole pool by default. Set smaller tenant ceilings
+64 per tenant and separate pools of 128 MiB each for retained cache, memtables
+and encoded uploads.
+Each tenant may borrow up to the whole pool by default. Set smaller tenant ceilings
 for a shared SaaS process. Query cache and memtable settings remain additional
 local ceilings. Unused shared capacity can be borrowed by another query or tenant.
 No decoded cache entries or logical state are shared between tenants. Encoded
@@ -51,6 +52,22 @@ process capacity can request peers to release capacity. A blocked complete epoch
 is retried without consuming more source transactions. Recovery is serialized and
 can checkpoint reconstructed published prefixes before continuing WAL replay.
 An intrinsically oversized input fails with a capacity error.
+
+The process pool `upload_bytes` and its tenant ceiling
+`upload_bytes_per_tenant` cover encoded data packs, packed index buffers and
+compressed roots. Charges include vector spare capacity and both allocations
+during buffer growth. Queued sibling payloads remain charged until consumed.
+If the combined allocation cannot fit, siblings upload separately and optional
+relocation leaves the original block in place. The last owner of the uploaded
+bytes releases the reservation, including
+when a PUT fails or a checkpoint is cancelled. Diagnostics report these
+charges in `capacity.upload`. A single allocation exceeding its tenant limit
+fails permanently. Contention uses the bounded worker retry policy. Size
+the pool for simultaneous inputs and replacement buffers during coalescing.
+
+Codec scratch buffers, temporary block encoding, object-store adapter copies
+and transport buffers are outside this pool. Tenant storage batching has its
+own [buffer limit](tenant-storage.md).
 
 These are retained-allocation limits, not RSS or full heap limits. Runtime stacks,
 connections, CDC buffers, bounded operator workspaces, metadata and allocator

@@ -74,7 +74,7 @@ def qualify(output, command):
         # Exercise the production scoped disk-cache open and fixed pool reservation.
         paths[0].write_text(paths[0].read_text()+f'\n[encoded_cache]\ndirectory={json.dumps(str((output/"encoded-cache").resolve()))}\nmemory_bytes=1048576\ndisk_bytes=67108864\n')
         limits = output/'process.toml'
-        limits.write_text('max_queries=6\nmax_queries_per_tenant=2\ncache_bytes=8388608\ncache_bytes_per_tenant=4194304\nmemtable_bytes=3145728\nmemtable_bytes_per_tenant=2097152\n')
+        limits.write_text('max_queries=6\nmax_queries_per_tenant=2\ncache_bytes=8388608\ncache_bytes_per_tenant=4194304\nmemtable_bytes=3145728\nmemtable_bytes_per_tenant=2097152\nupload_bytes=33554432\nupload_bytes_per_tenant=16777216\n')
         pooled = command+['--resources', str(limits)]
         workers = start(pooled, fixtures, paths, output, 'shared', 'worker')
         check(fixtures)
@@ -95,6 +95,10 @@ def qualify(output, command):
         assert any(row['event']=='checkpoint_backpressure' and row.get('reason')=='shared_memtable' for row in events), 'shared memtable pressure was not exercised'
         identities = {row['worker']['tenant_id'] for row in events if 'worker' in row}
         assert identities == {'tenant-0', 'tenant-1', 'tenant-2'}, identities
+        uploads = [row['capacity']['upload'] for row in events if 'capacity' in row]
+        assert any(stats['peak'] > 0 for stats in uploads), 'no upload reservations observed'
+        assert all(stats['limit'] == 33554432 and stats['tenant_limit'] == 16777216
+                   for stats in uploads), 'worker ignored configured upload limits'
         for event in events:
             if 'capacity' in event:
                 for stats in event['capacity'].values():

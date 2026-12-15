@@ -159,3 +159,104 @@ async fn shared_upload_warms_both_offsets_only_in_its_namespace() -> Result<()> 
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
     Ok(())
 }
+
+#[test]
+fn upload_charges_follow_capacity_and_survive_partial_byte_clones() -> Result<()> {
+    use crate::engine::capacity::Pool;
+    let pool = Pool::new(32, 24)?;
+    let alice = pool.tenant("a");
+    let mut data = Vec::with_capacity(16);
+    data.extend_from_slice(&[1, 2]);
+    let held = bytes::Bytes::from_owner(packing::Payload::encoded(Some(alice.clone()), data)?);
+    let slice = held.slice(..1);
+    drop(held);
+    assert_eq!(pool.stats()?.used, 16);
+    assert!(packing::Payload::encoded(Some(alice.clone()), vec![0; 9]).is_err());
+    let second = packing::Payload::encoded(Some(pool.tenant("b")), vec![0; 16])?;
+    assert!(packing::Payload::encoded(Some(alice.clone()), vec![0; 1]).is_err());
+    assert_eq!(pool.stats()?.peak, 32);
+    drop((slice, second));
+    let mut pack = packing::Payload::new(Some(alice));
+    assert!(pack.try_append(&[0; 8])?);
+    assert!(pack.try_append(&[1; 5])?);
+    assert_eq!(pool.stats()?.used, 16);
+    assert!(!pack.try_append(&[2; 4])?);
+    assert_eq!(pack.len(), 13);
+    drop(pack);
+    assert_eq!(pool.stats()?.used, 0);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn shared_upload_pressure_or_cancellation_releases_sibling_charges() -> Result<()> {
+    use crate::engine::capacity::Pool;
+    for limit in [15, 16] {
+        let store = Arc::new(Store::new(None));
+        let remote: Arc<dyn object_store::ObjectStore> = store.clone();
+        let pool = Pool::new(limit, limit)?;
+        let make = || packing::Payload::encoded(Some(pool.tenant("a")), vec![0; 4]);
+        let upload = packing::scope(remote.clone(), None, 2, async {
+            tokio::try_join!(packing::put(&remote, make()?), packing::put(&remote, make()?))
+        });
+        if limit == 15 {
+            let (left, right) = upload.await?;
+            assert_eq!((left.1, right.1), (0, 0));
+            assert_eq!(store.puts.load(Ordering::SeqCst), 2);
+            drop((left, right));
+        } else {
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(1), upload).await.is_err()
+            );
+            assert_eq!(store.puts.load(Ordering::SeqCst), 1);
+            assert_eq!(pool.stats()?.peak, 16);
+        }
+        // The in-memory store may retain successful PUT bodies.
+        drop((remote, store));
+        assert_eq!(pool.stats()?.used, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_upload_fails_before_data_or_empty_root_put() -> Result<()> {
+    use crate::engine::{capacity::Pool, execution::CapacityExceeded};
+    let store = Arc::new(Store::unpaced());
+    let pool = Pool::new(1, 1)?;
+    let mut cache = BlockCache::new(4096, 1);
+    cache.upload = Some(pool.tenant("small"));
+    let output = BlockCache::output(Arc::new(cache));
+    for batch in [Batch::default(), Batch::from_updates([((1_i64, 2_i64), 1)])?] {
+        let err = ObjectBatch::write_resident(
+            store.clone(),
+            &batch,
+            "budget",
+            (None, 16),
+            output.clone(),
+        )
+        .await
+        .err()
+        .context("expected upload rejection")?;
+        assert!(err.is::<CapacityExceeded>());
+        assert_eq!(store.puts.load(Ordering::SeqCst), 0);
+        assert_eq!(pool.stats()?.used, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn required_growth_distinguishes_oversize_from_contention() -> Result<()> {
+    use crate::engine::{capacity::Pool, execution::CapacityExceeded};
+    for limit in [12, 24] {
+        let pool = Pool::new(limit, limit)?;
+        let frame = || packing::Payload::encoded(Some(pool.tenant("a")), vec![0; 5]);
+        let mut first = frame()?;
+        let second = frame()?;
+        // Ten bytes of inputs need a sixteen-byte replacement.
+        assert!(!first.try_append(&second)?);
+        let error = first.merge(second).err().context("expected pressure")?;
+        assert_eq!(error.is::<CapacityExceeded>(), limit < 16);
+        assert_eq!(first.len(), 5);
+        assert_eq!(pool.stats()?.used, 5);
+    }
+    Ok(())
+}

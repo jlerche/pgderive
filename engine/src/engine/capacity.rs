@@ -85,13 +85,15 @@ pub struct Admission {
     tenant: Arc<str>,
 }
 
-/// Tenant-bound cache and memtable capacity for one independently owned query.
+/// Tenant-bound cache, upload and memtable capacity for one independently owned query.
 #[derive(Clone, Debug)]
 pub struct Query {
     /// Shared retained-cache allocation accounting.
     pub cache: Admission,
     /// Shared live immutable memory-run accounting.
     pub memtable: Admission,
+    /// Encoded upload buffers shared by this tenant’s writers.
+    pub upload: Admission,
 }
 
 impl Pool {
@@ -155,6 +157,16 @@ impl Pool {
 }
 
 impl Admission {
+    pub(crate) fn reserve_upload(&self, bytes: usize) -> Result<()> {
+        ensure!(
+            bytes <= self.pool.tenant_limit,
+            super::execution::CapacityExceeded("immutable upload exceeds tenant byte limit")
+        );
+        // Concurrent owners can release credits. Use the ordinary bounded
+        // worker retry path without waiting while holding sibling buffers.
+        ensure!(self.reserve(bytes)?, "shared upload pressure reserving {bytes} bytes");
+        Ok(())
+    }
     pub(crate) fn reserve(&self, bytes: usize) -> Result<bool> {
         let mut state = self.pool.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
         state.check()?;

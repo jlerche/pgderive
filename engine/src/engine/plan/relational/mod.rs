@@ -156,11 +156,11 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     ) -> Result<Self> {
         circuit::validate(&plan, &operators, &source_statistics)?;
         let limits = settings.limits.validate()?;
-        let cache = Arc::new(
-            BlockCache::new(limits.cache_bytes, limits.cache_entries)
-                .with_encoded(settings.encoded_cache.clone())
-                .with_capacity(settings.capacity.as_ref().map(|capacity| capacity.cache.clone()))?,
-        );
+        let mut cache = BlockCache::new(limits.cache_bytes, limits.cache_entries)
+            .with_encoded(settings.encoded_cache.clone())
+            .with_capacity(settings.capacity.as_ref().map(|capacity| capacity.cache.clone()))?;
+        cache.upload = settings.capacity.as_ref().map(|capacity| capacity.upload.clone());
+        let cache = Arc::new(cache);
         if let Some(capacity) = &settings.capacity {
             let owner: Arc<dyn crate::engine::capacity::Reclaim> = cache.clone();
             capacity.cache.register(&owner)?;

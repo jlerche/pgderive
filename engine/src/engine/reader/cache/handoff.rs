@@ -14,6 +14,7 @@ impl BlockCache {
         filters.capacity.clone_from(&parent.capacity);
         Arc::new(Self {
             capacity: parent.capacity.clone(),
+            upload: parent.upload.clone(),
             index: parent.index.clone(),
             bytes: parent.bytes,
             entries: parent.entries,

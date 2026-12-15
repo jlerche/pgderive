@@ -138,12 +138,17 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         cache: &BlockCache,
     ) -> Result<IndexUpload<K, V>> {
         let (packs, blocks) = data;
-        let (mut root, packed) = super::index::build(schema, limit, &packs, &blocks).await?;
+        let (mut root, packed) =
+            super::index::build(schema, limit, &packs, &blocks, cache.upload.clone()).await?;
         super::work::spend(0).await;
         let decoded = super::bounded::encode(&root)?;
         ensure!(decoded.len() <= limit, "streaming index exceeds byte budget");
         super::work::spend(decoded.len()).await;
-        let index = super::compression::compress(&decoded)?;
+        let index = super::packing::Payload::encoded(
+            cache.upload.clone(),
+            super::compression::compress(&decoded)?,
+        )?;
+        drop(decoded);
         ensure!(index.len() <= limit, "compressed index exceeds byte budget");
         let head = root
             .inline
@@ -155,7 +160,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             .transpose()?;
         super::index::warm(&cache.index, &root, &packed).await?;
         if let Some(pack) = &root.pack {
-            super::bounded::put(store, &pack.path, packed).await?;
+            super::bounded::put(store, &pack.path, bytes::Bytes::from_owner(packed)).await?;
         }
         super::work::spend(index.len()).await;
         let digest = hash(&index);
@@ -167,7 +172,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             namespace: None,
             blocks: None,
         };
-        super::bounded::put(store, &reference.path, index).await?;
+        super::bounded::put(store, &reference.path, bytes::Bytes::from_owner(index)).await?;
         Ok((reference, root, head))
     }
 
