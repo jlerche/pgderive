@@ -16,6 +16,7 @@ async-trait = "0.1"
 anyhow = "1"
 bytes = "1"
 futures-util = "0.3"
+memchr = "2"
 litemap = "0.8.3"
 config = { version = "0.15", default-features = false, features = ["toml"] }
 num-bigint = { version = "0.4", features = ["serde"] }
@@ -27,7 +28,7 @@ postgres-replication = { git = "https://github.com/supabase/rust-postgres", rev 
 replication-control = { package = "tokio-postgres", git = "https://github.com/supabase/rust-postgres", rev = "8086f1fd19bd9abc0da86ba80f8b7dbdd676cb3e", default-features = false, features = ["runtime"] }
 replication-control-tls = { package = "postgres-native-tls", git = "https://github.com/supabase/rust-postgres", rev = "8086f1fd19bd9abc0da86ba80f8b7dbdd676cb3e" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "signal", "sync", "time"] }

@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(super) const MAX_BLOCK_ROWS: usize = 65_536;
 pub(super) const TARGET_OBJECT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -59,6 +60,25 @@ pub(super) fn valid_hash(hash: &str) -> bool {
     hash.len() == 64
         && hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
+// Raw ASCII RS is illegal both inside JSON strings and between tokens.
+// A literal separator in a user value is always escaped by the encoder.
+pub(super) const RECORD: u8 = 0x1e;
+
+pub(super) fn record_offsets(decoded: &[u8], count: usize) -> Result<Vec<usize>> {
+    ensure!(
+        (1..=MAX_BLOCK_ROWS).contains(&count)
+            && decoded.first() == Some(&RECORD)
+            && decoded.last() == Some(&b'\n'),
+        "invalid row framing"
+    );
+    let mut offsets = Vec::with_capacity(count + 1);
+    offsets.extend(memchr::memchr_iter(RECORD, decoded).take(count + 1));
+    ensure!(offsets.len() == count, "immutable record count changed");
+    offsets.push(decoded.len() - 1);
+    ensure!(offsets.windows(2).all(|pair| pair[0] + 1 < pair[1]), "empty immutable record");
+    Ok(offsets)
+}
+
 pub(super) fn validate<K: BatchData, V: BatchData>(rows: &[Entry<K, V>]) -> Result<()> {
     ensure!(rows.iter().all(|(_, weight)| *weight != 0), "zero weight in immutable batch");
     ensure!(
@@ -75,7 +95,7 @@ impl<T> Block<T> {
     pub(super) fn validate_address(&self) -> Result<()> {
         ensure!(
             self.rows > 0
-                && self.rows <= 65_536
+                && self.rows <= MAX_BLOCK_ROWS
                 && self.length > 0
                 && self.length <= u64::try_from(super::compression::STORED_LIMIT)?,
             "invalid immutable block size"

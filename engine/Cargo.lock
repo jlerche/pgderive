@@ -1600,6 +1600,7 @@ dependencies = [
  "foyer",
  "futures-util",
  "litemap",
+ "memchr",
  "native-tls",
  "num-bigint",
  "object_store",

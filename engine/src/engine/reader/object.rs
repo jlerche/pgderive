@@ -601,7 +601,10 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             self.cache.pin(page.clone(), page.charge())?;
             return Ok(Page::Indexed(page));
         }
-        let mut rows: Vec<Entry<K, V>> = serde_json::from_slice(&decoded)?;
+        let mut rows: Vec<Entry<K, V>> = super::format::record_offsets(&decoded, block.rows)?
+            .windows(2)
+            .map(|pair| serde_json::from_slice(&decoded[pair[0] + 1..pair[1]]))
+            .collect::<serde_json::Result<_>>()?;
         validate(&rows)?;
         Self::check_rows(&rows, block)?;
         self.cache.record_decode(decoded.len(), rows.len())?;

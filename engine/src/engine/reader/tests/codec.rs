@@ -230,3 +230,45 @@ async fn declared_weight_bound_is_rechecked_for_cold_and_cached_rows() -> Result
     assert!(object.read(0).await.is_err());
     Ok(())
 }
+
+#[test]
+fn framed_records_reject_arrays_missing_boundaries_and_wrong_counts() -> Result<()> {
+    use super::super::format::record_offsets;
+    let valid = b"\x1e[[1,2],1]\x1e[[2,3],-1]\n";
+    let offsets = record_offsets(valid, 2)?;
+    assert_eq!(&valid[offsets[1] + 1..offsets[2]], b"[[2,3],-1]");
+    for (bytes, count) in [
+        (&b"[[[1,2],1]]"[..], 1),
+        (&valid[1..], 2),
+        (&valid[..valid.len() - 1], 2),
+        (valid, 1),
+        (valid, 3),
+        (valid, usize::MAX),
+        (b"\x1e\x1e[]\n", 2),
+        (b"\x1e[]\x1e\n", 2),
+    ] {
+        assert!(record_offsets(bytes, count).is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn escaped_record_separators_round_trip_in_point_and_full_reads() -> Result<()> {
+    use crate::engine::trace::{Run, TraceSnapshot};
+    use crate::engine::{Batch, reader::BlockCache};
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let cache = Arc::new(BlockCache::new(64 * 1024, 4));
+    let key = "a\u{1e}\n雪".to_owned();
+    let value = "x\\\"\n\u{1e}".to_owned();
+    let rows = [((key.clone(), value.clone()), -3), (("b".into(), String::new()), 2)];
+    let batch = Batch::from_updates(rows.clone())?;
+    let object =
+        ObjectBatch::write_resident(store, &batch, "framed", (None, 2), cache.clone()).await?;
+    let trace =
+        TraceSnapshot::empty().append_runs_validated(vec![Run::Object(object.clone())], 1)?;
+    let cursor = trace.key_cursor(&key).await?;
+    assert_eq!(cursor.current(), Some((&key, &value, -3)));
+    assert_eq!(cache.stats()?.entries, 0);
+    assert_eq!(object.read(0).await?.as_slice(), rows);
+    Ok(())
+}

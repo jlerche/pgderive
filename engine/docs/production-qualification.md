@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**70/100 at revision `858cb72`.** This is a
+**70/100 at revision `f0f2c6f`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -28,8 +28,8 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Garbage collection | 10 | 10 | Paged, cohort and collection live scenarios plus partial DELETE retry and mark integrity |
 | Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
-| Growing-state probes | 10 | 0 | Optimized `steady` passes both controls and all fixed-work growth limits |
-| Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
+| Growing-state probes | 10 | 10 | Optimized `steady` passes both controls and all fixed-work growth limits |
+| Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
 | Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
 | Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
@@ -44,6 +44,44 @@ defines the live rate, latency, state, WAL and cost limits.
 Baseline evidence is under `engine/artifacts/` in `scan-final-core.log`,
 `worker/run-vY8IluRy/replication-{paged,cohort,collection}` and
 `fast-validation/scan-final-*`. Raw traces and failed attempts stay local.
+
+## Qualification at `f0f2c6f` (2026-12-15)
+
+**70/100.** The full gate passed 1,033 active engine tests and 968 worker
+results with 96.86% Rust line coverage (`demand2-full.log` and
+`worker/run-QPu74rWH`). The independent review caught missing live-byte
+accounting when a full decoded page could not obtain pool credit. Regression
+tests now hold and release both foreground and staged reads under pressure.
+
+Compressed upload warming and bounded relocation at `ca4170a` passed optimized
+correctness, storage growth and fixed-work probes. Across both cycles at
+524,288 rows, total GET and PUT bytes including forced maintenance fell from
+17,999,253 to 10,599,514 versus `858cb72`. Compaction uploads rose from
+6,006,869 to 8,817,892 bytes. The improvement in foreground traffic comes at
+a write cost. All three `window-maint*` profiles failed. Live churn and recovery
+passed. Growth failed preparation and peak RSS (153,751,552 bytes).
+
+Removing the second decoded cache at `f0f2c6f` preserved all three passing
+component profiles. The two largest fixed-work sizes both used zero foreground
+GETs across two cycles each. Decoded bytes increased from 63,895,226 to
+64,578,632 as rows doubled. At 32,000 rows, first-use decoding increased
+from about 31 MB to 66 MB versus `ca4170a`. All three `demand-maint*` runs
+still failed both large cases. Growing used 5,051 reads (32,181,717 bytes)
+and 352 PUTs (1,100,157 bytes), up from 5,000 reads with the same PUT cost.
+See `fast-validation/{window,demand}-*` under `engine/artifacts/`.
+
+All three 600-second runs processed 600,127 changes and drained with safe
+acknowledgement, native equality and empty journals. See
+`performance/demand-{growth,churn,recovery}`.
+
+- Growth failed on 1,001 pending changes against a 1,000 limit and preparation
+  of 16.697 µs/change against 16.679. Early and late response bytes were
+  both zero. Peak RSS rose from 60,813,312 to 69,787,648 bytes within the
+  83,671,859-byte limit. This does not establish a process memory budget.
+- Churn passed with peak RSS of 48,721,920 bytes.
+- Recovery passed. Ingestion and checkpoint PUT crashes saw 1,001 and 256
+  further source changes, respectively. Catch-up took 1.79 and 2.19 seconds
+  with preserved sink identities and the same slot.
 
 ## Qualification at `858cb72` (2026-12-15)
 

@@ -457,3 +457,50 @@ async fn cached_groups_do_not_block_later_independent_misses() -> Result<()> {
     assert_eq!(start.elapsed(), Duration::from_millis(20));
     Ok(())
 }
+
+#[tokio::test]
+async fn balanced_upload_windows_survive_eviction_during_planning() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let size = MIN_WINDOW_BYTES * 2 + 1;
+    let pack = packed(&remote, size).await?;
+    let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 5, 16));
+    let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
+    ranges.warm(&pack, &data).await?;
+    let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
+    assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
+    assert_eq!(plan.windows.len(), 3);
+    assert!(plan.windows.values().all(|w| w.length.abs_diff(size / 3) <= 1));
+    ranges.reclaim();
+    assert!(plan.reserve(&remote, &pack, 1..pack.bytes)?);
+    assert_eq!(plan.bytes, size);
+    let _guard = ReadAhead::load(vec![plan]).await?;
+    assert_eq!(ranges.read(&remote, &pack, 0..pack.bytes).await?, data);
+    assert_eq!(store.reads.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn aligned_misses_overlap_both_warm_neighbors_without_losing_pins() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let size = MIN_WINDOW_BYTES * 2 + 1;
+    let pack = packed(&remote, size).await?;
+    let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 5, 16));
+    let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
+    ranges.warm(&pack, &data).await?;
+    let middle = pack.bytes / 2;
+    ranges.invalidate(&pack, &(middle..middle + 1))?;
+    let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
+    assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
+    assert_eq!(plan.bytes, 2 * MIN_WINDOW_BYTES + 2 * (size / 3));
+    assert!(plan.bytes <= ranges.bytes);
+    ranges.reclaim();
+    let _guard = ReadAhead::load(vec![plan]).await?;
+    let reads = store.reads.load(Ordering::SeqCst);
+    assert_eq!(reads, 1);
+    ranges.reclaim();
+    assert_eq!(ranges.read(&remote, &pack, 0..pack.bytes).await?, data);
+    assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    Ok(())
+}

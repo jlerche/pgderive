@@ -415,6 +415,9 @@ impl Ranges {
         }
         let width =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?.width;
+        // Distribute uploaded bytes across the minimum number of windows.
+        // A short tail should not compete with a full window for admission.
+        let width = bytes.len().div_ceil(bytes.len().div_ceil(width));
         let key = (pack.clone(), 0, u64::try_from(width)?);
         // Skip packs whose own windows would evict one another.
         let minimum = self.bytes.div_ceil(self.entries);

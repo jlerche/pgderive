@@ -47,7 +47,7 @@ impl WriteLimits {
             self.block_bytes > 2
                 && self.block_bytes <= bounded::MAX_BYTES
                 && self.block_rows > 0
-                && self.block_rows <= 65_536
+                && self.block_rows <= super::format::MAX_BLOCK_ROWS
                 && self.index_bytes > 2
                 && self.index_bytes <= bounded::MAX_BYTES
                 && self.index_blocks > 0
@@ -63,7 +63,8 @@ struct Writer<K: BatchData, V: BatchData> {
     schema: String,
     limits: WriteLimits,
     rows: Vec<Entry<K, V>>,
-    row_bytes: usize,
+    row: Vec<u8>,
+    decoded: Vec<u8>,
     blocks: Vec<Block<(K, V)>>,
     fence_bytes: usize,
     header_bytes: usize,
@@ -125,7 +126,8 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             schema: schema.into(),
             limits: limits.validate()?,
             rows: Vec::new(),
-            row_bytes: 2,
+            row: Vec::new(),
+            decoded: Vec::new(),
             blocks: Vec::new(),
             fence_bytes: 0,
             header_bytes: header_bytes(schema)?,
@@ -156,28 +158,28 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             row.1 != 0 && self.previous().is_none_or(|previous| previous < &row.0),
             "noncanonical streaming input"
         );
-        let bytes = bounded::encoded_len(&row)?;
+        self.row.clear();
+        self.row.push(super::format::RECORD);
+        bounded::append(&mut self.row, &row)?;
+        // One record separator per row and one final newline. Both buffers
+        // are bounded by MAX_BYTES, so adding their lengths cannot overflow.
+        let bytes = self.row.len() + 1;
         ensure!(
-            bytes.checked_add(2).is_some_and(|bytes| bytes <= self.limits.block_bytes),
+            bytes <= self.limits.block_bytes,
             crate::engine::execution::CapacityExceeded("streaming row exceeds block byte limit")
         );
         super::work::spend(bytes).await;
-        let comma = usize::from(!self.rows.is_empty());
-        let next = self
-            .row_bytes
-            .checked_add(bytes)
-            .and_then(|bytes| bytes.checked_add(comma))
-            .context("streaming block size overflow")?;
         if self.rows.len() == self.limits.block_rows
-            || (!self.rows.is_empty() && next > self.limits.block_bytes.min(TARGET_BLOCK_BYTES))
+            || (!self.rows.is_empty()
+                && self.decoded.len() + bytes > self.limits.block_bytes.min(TARGET_BLOCK_BYTES))
         {
             self.flush_block().await?;
         }
-        self.row_bytes = self
-            .row_bytes
-            .checked_add(bytes)
-            .and_then(|bytes| bytes.checked_add(usize::from(!self.rows.is_empty())))
-            .context("streaming block size overflow")?;
+        if self.decoded.is_empty() {
+            std::mem::swap(&mut self.decoded, &mut self.row);
+        } else {
+            self.decoded.extend_from_slice(&self.row);
+        }
         self.previous = None;
         self.rows.push(row);
         Ok(())
@@ -190,10 +192,11 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             return Ok(());
         }
         super::work::spend(0).await;
-        let decoded = bounded::encode(&self.rows)?;
+        self.decoded.push(b'\n');
+        let decoded = &self.decoded;
         ensure!(decoded.len() <= self.limits.block_bytes, "streaming block exceeds budget");
         super::work::spend(decoded.len()).await;
-        let (mut block, encoded) = super::format::encode_block(&self.rows, &decoded)?;
+        let (mut block, encoded) = super::format::encode_block(&self.rows, decoded)?;
         let first_fence = self.fence_charge(&block)?;
         let next =
             self.payload.len().checked_add(encoded.len()).context("packed object size overflow")?;
@@ -253,7 +256,8 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         self.fence_bytes =
             self.fence_bytes.checked_add(bytes).context("streaming fence bytes overflow")?;
         self.blocks.push(block);
-        self.row_bytes = 2;
+        self.decoded.clear();
+        self.decoded.shrink_to(TARGET_BLOCK_BYTES);
         Ok(())
     }
     fn fence_charge(&self, block: &Block<(K, V)>) -> Result<usize> {

@@ -314,9 +314,9 @@ fn declared_plan(
     contract.validate()?;
     let identity =
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(contract, compiled, certified))?));
-    // v7 stores one vector per group or prefix. Older registrations must rebuild.
+    // v8 frames each immutable block as a sequence of JSON rows. Older registrations must rebuild.
     let revision =
-        if certified.is_empty() { "relational-additive-v7" } else { "source-key-statistics-v7" };
+        if certified.is_empty() { "relational-additive-v8" } else { "source-key-statistics-v8" };
     let Some(Node::Output { id: output, .. }) = ir.nodes.last() else {
         anyhow::bail!("relational program must end in an output node");
     };

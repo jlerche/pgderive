@@ -125,11 +125,13 @@ impl ReadAhead {
         pack: &Pack,
         position: u64,
     ) -> Result<Option<(Identity, Planned)>> {
-        for width in self.ranges.widths().into_iter().rev() {
-            let width = u64::try_from(width)?;
-            let identity = (pack.clone(), position / width * width, width);
-            if let Some(window) = self.windows.get(&identity) {
-                return Ok(Some((identity, window.clone())));
+        // Uploaded windows can be shorter than the aligned fetch width.
+        // Reuse planned covers even if the resident copy has been evicted.
+        let start = position.saturating_sub(u64::try_from(super::WINDOW_BYTES)?);
+        let keys = (pack.clone(), start, 0)..=(pack.clone(), position, u64::MAX);
+        for (identity, window) in self.windows.range(keys).rev() {
+            if position - identity.1 < u64::try_from(window.length)? {
+                return Ok(Some((identity.clone(), window.clone())));
             }
         }
         let state =

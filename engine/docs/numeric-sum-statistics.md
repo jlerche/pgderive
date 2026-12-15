@@ -30,7 +30,7 @@ raw group state for numeric statistics. Generic weighted callers still retain
 full-tuple validation. Durability remains immutable PUT, atomic PostgreSQL
 membership/result/progress publication, then slot acknowledgement.
 
-SQL plan revision v7 stores one space-separated vector per group or prefix.
+The statistics layout introduced in SQL plan v7 stores one space-separated vector per group or prefix.
 Exact decimal integers and compact numeric summary JSON contain no raw spaces.
 The decoder checks the vector width and canonical spelling of each scalar.
 Group columns come from the retained key during finalization, including after

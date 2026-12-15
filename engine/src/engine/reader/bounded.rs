@@ -10,9 +10,9 @@ use std::{
 
 pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
 
-struct Buffer(Vec<u8>);
+struct Buffer<'a>(&'a mut Vec<u8>);
 
-impl Write for Buffer {
+impl Write for Buffer<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         check_length(self.0.len(), bytes.len())?;
         self.0.extend_from_slice(bytes);
@@ -50,9 +50,14 @@ pub(super) fn encoded_len(value: &impl Serialize) -> Result<usize> {
 }
 
 pub(super) fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
-    let mut buffer = Buffer(Vec::new());
-    serde_json::to_writer(&mut buffer, value)?;
-    Ok(buffer.0)
+    let mut bytes = Vec::new();
+    append(&mut bytes, value)?;
+    Ok(bytes)
+}
+
+pub(super) fn append(bytes: &mut Vec<u8>, value: &impl Serialize) -> Result<()> {
+    serde_json::to_writer(Buffer(bytes), value)?;
+    Ok(())
 }
 
 struct HashWriter {

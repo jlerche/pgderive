@@ -1,34 +1,26 @@
 use super::cache::SharedRows;
 use super::object::Page;
 use super::{BatchData, BlockCache, Entry, ObjectBatch, SelectedBlock};
-use anyhow::{Result, ensure};
-use std::{ops::Range, sync::Arc};
+use anyhow::Result;
+use std::sync::Arc;
 
 // A previously validated page can be searched without materializing every
 // application value. Keep its offsets with the reusable head, never in the
 // filter cache, so they disappear when the probe moves to another page.
 pub(super) struct Indexed {
     decoded: Vec<u8>,
-    spans: Vec<Range<usize>>,
+    offsets: Vec<usize>,
 }
 impl Indexed {
     pub(super) fn new(decoded: Vec<u8>, count: usize) -> Result<Self> {
-        let raw: Vec<&serde_json::value::RawValue> = serde_json::from_slice(&decoded)?;
-        ensure!(raw.len() == count, "point page row count changed");
-        let spans = raw
-            .into_iter()
-            .map(|row| {
-                let start = row.get().as_ptr().addr() - decoded.as_ptr().addr();
-                start..start + row.get().len()
-            })
-            .collect();
-        Ok(Self { decoded, spans })
+        let offsets = super::format::record_offsets(&decoded, count)?;
+        Ok(Self { decoded, offsets })
     }
     pub(super) const fn len(&self) -> usize {
         self.decoded.len()
     }
     pub(super) const fn charge(&self) -> usize {
-        self.decoded.capacity() + self.spans.capacity() * std::mem::size_of::<Range<usize>>()
+        self.decoded.capacity() + self.offsets.capacity() * std::mem::size_of::<usize>()
     }
     fn select<K: BatchData, V: BatchData>(
         &self,
@@ -36,9 +28,9 @@ impl Indexed {
         cache: &BlockCache,
     ) -> Result<SharedRows<K, V>> {
         let mut count = 0;
-        let raw = |index: usize| &self.decoded[self.spans[index].clone()];
+        let raw = |index: usize| &self.decoded[self.offsets[index] + 1..self.offsets[index + 1]];
         let mut low = 0;
-        let mut high = self.spans.len();
+        let mut high = self.offsets.len() - 1;
         while low < high {
             let mid = low.midpoint(high);
             let ((candidate, _), _): Entry<K, serde::de::IgnoredAny> =
@@ -52,13 +44,13 @@ impl Indexed {
         }
         let mut rows = Vec::new();
         let mut bytes = 0;
-        for i in low..self.spans.len() {
+        for i in low..self.offsets.len() - 1 {
             let row: Entry<K, V> = serde_json::from_slice(raw(i))?;
             count += 1;
             // Keep the first greater tuple as the ordinary cursor stop.
             // Reaching the physical end can require continuing on the next page.
             let done = row.0.0 != *key;
-            bytes += self.spans[i].len();
+            bytes += raw(i).len();
             rows.push(row);
             if done {
                 break;

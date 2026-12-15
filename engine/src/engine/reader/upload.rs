@@ -90,7 +90,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     ) -> Result<Self> {
         // This API returns one root; reject overflow rather than discard membership.
         let limits = WriteLimits {
-            block_rows: target.1.min(65_536),
+            block_rows: target.1.min(super::format::MAX_BLOCK_ROWS),
             output_roots: 1,
             ..WriteLimits::default()
         };
