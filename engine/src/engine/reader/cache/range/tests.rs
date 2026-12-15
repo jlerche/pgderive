@@ -234,27 +234,45 @@ async fn cold_full_scan_coalesces_pages_without_foreground_admission() -> Result
 
 #[tokio::test]
 async fn scan_corruption_keeps_cursor_position_and_invalidates_private_window() -> Result<()> {
-    let store = Arc::new(crate::engine::tests::store::Store::unpaced());
-    let remote: Arc<dyn ObjectStore> = store.clone();
-    let batch = Batch::from_updates((0..10).map(|k| ((k, k), 1)))?;
-    let reference = ObjectBatch::write(remote.clone(), &batch, "scan-corruption", 1).await?;
-    let object =
-        ObjectBatch::<i64, i64>::open(remote.clone(), reference, "scan-corruption").await?;
-    let pack = object.test_packs().await?.first().cloned().context("missing pack")?;
-    let path = Path::from(pack.path.clone());
-    let original = remote.get(&path).await?.bytes().await?;
-    let mut corrupt = original.to_vec();
-    corrupt[usize::try_from(object.leaf(1).await?.block.offset)?] ^= 1;
-    remote.put(&path, corrupt.into()).await?;
-    let mut cursor = object.cursor().await?;
-    assert_eq!(cursor.current(), Some((&0, &0, 1)));
-    assert!(cursor.advance().await.is_err());
-    assert_eq!(cursor.current(), Some((&0, &0, 1)));
-    remote.put(&path, original.into()).await?;
-    let before = object.cache.stats()?.scan_io.gets;
-    cursor.advance().await?;
-    assert_eq!(cursor.current(), Some((&1, &1, 1)));
-    assert_eq!(object.cache.stats()?.scan_io.gets, before + 1);
+    for (warm, overlap) in [(false, false), (true, false), (false, true)] {
+        let store = Arc::new(crate::engine::tests::store::Store::unpaced());
+        let remote: Arc<dyn ObjectStore> = store.clone();
+        let batch = Batch::from_updates((0..10).map(|k| ((k, k), 1)))?;
+        let reference = ObjectBatch::write(remote.clone(), &batch, "scan", 1).await?;
+        let mut object = ObjectBatch::<i64, i64>::open(remote.clone(), reference, "scan").await?;
+        let pack = object.leaf(1).await?.pack;
+        let path = Path::from(pack.path.clone());
+        let original = remote.get(&path).await?.bytes().await?;
+        let mut corrupt = original.to_vec();
+        corrupt[usize::try_from(object.leaf(1).await?.block.offset)?] ^= 1;
+        remote.put(&path, corrupt.into()).await?;
+        let parent = Arc::new(BlockCache::new(16 * 1024, 1));
+        if warm {
+            parent.ranges.read(&remote, &pack, 0..1).await?;
+        }
+        if warm || overlap {
+            object.cache = BlockCache::scan(parent.clone());
+        }
+        let before = store.reads.load(Ordering::SeqCst);
+        let mut cursor = object.cursor().await?;
+        assert_eq!(cursor.current(), Some((&0, &0, 1)));
+        if overlap {
+            parent.ranges.read(&remote, &pack, 0..1).await?;
+        }
+        assert!(cursor.advance().await.is_err());
+        assert_eq!(cursor.current(), Some((&0, &0, 1)));
+        assert_eq!(
+            store.reads.load(Ordering::SeqCst) - before,
+            usize::from(!warm) + usize::from(overlap)
+        );
+        assert_eq!(parent.ranges.snapshot()?.1, 0);
+        remote.put(&path, original.into()).await?;
+        let before = object.cache.stats()?.scan_io.gets;
+        cursor.advance().await?;
+        assert_eq!(cursor.current(), Some((&1, &1, 1)));
+        assert_eq!(object.cache.stats()?.scan_io.gets, before + 1);
+        assert_eq!(parent.stats()?.entries, 0);
+    }
     Ok(())
 }
 

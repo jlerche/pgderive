@@ -15,7 +15,7 @@ pub use pins::ReadGuard;
 mod prefetch;
 pub use prefetch::ReadAhead;
 
-const WINDOW_BYTES: usize = 256 * 1024;
+pub(in crate::engine::reader) const WINDOW_BYTES: usize = 256 * 1024;
 const STRIPES: usize = 256;
 pub(super) const MIN_WINDOW_BYTES: usize = 4 * 1024;
 const WIDTH_LEVELS: usize = 7;
@@ -65,6 +65,45 @@ impl std::fmt::Debug for Ranges {
             .finish_non_exhaustive()
     }
 }
+impl super::BlockCache {
+    pub(in crate::engine::reader) fn invalidate_block(
+        &self,
+        pack: &Pack,
+        range: &Range<u64>,
+    ) -> Result<()> {
+        // A private scan and a foreground read can cover the same corrupt
+        // neighbor. Neither copy can serve the retry.
+        self.ranges.invalidate(pack, range)?;
+        if self.ranges.scan
+            && let Some(parent) = &self.parent
+        {
+            parent.ranges.invalidate(pack, range)?;
+        }
+        Ok(())
+    }
+    // Only borrow complete blocks. A miss leaves the private read-ahead
+    // window in charge of the entire request.
+    pub(in crate::engine::reader) fn scan_cover(
+        &self,
+        pack: &Pack,
+        range: &Range<u64>,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some(parent) = self.parent.as_ref().filter(|_| self.ranges.scan) else {
+            return Ok(None);
+        };
+        let ranges = &parent.ranges;
+        if ranges.bytes == 0 || range.start >= range.end || range.end > pack.bytes {
+            return Ok(None);
+        }
+        let Some((start, bytes)) = ranges.cached(pack, range, false)? else {
+            return Ok(None);
+        };
+        let first = usize::try_from(range.start - start)?;
+        let last = usize::try_from(range.end - start)?;
+        self.ranges.metrics.requested(true, range.end - range.start);
+        Ok(Some(bytes[first..last].to_vec()))
+    }
+}
 impl Ranges {
     pub(in crate::engine::reader) fn new(bytes: usize, entries: usize) -> Self {
         Self {
@@ -88,20 +127,7 @@ impl Ranges {
         Ok((retained.0, retained.1, self.metrics.snapshot().0))
     }
     pub(in crate::engine::reader) fn scan(metrics: Arc<super::metrics::Metrics>) -> Self {
-        let bytes = WINDOW_BYTES + 4096;
-        Self {
-            capacity: None,
-            bytes,
-            entries: 1,
-            #[cfg(test)]
-            coalesce: true,
-            #[cfg(test)]
-            probe_enabled: std::sync::atomic::AtomicBool::new(false),
-            metrics,
-            scan: true,
-            state: Mutex::new(State::new(bytes, 1)),
-            flights: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
-        }
+        Self { metrics, scan: true, ..Self::new(WINDOW_BYTES + 4096, 1) }
     }
     #[cfg(test)]
     pub(in crate::engine::reader) const fn disable_coalescing(&mut self) {
@@ -124,6 +150,7 @@ impl Ranges {
             true
         }
     }
+    #[cfg(test)]
     pub(in crate::engine::reader) async fn read(
         &self,
         store: &Arc<dyn ObjectStore>,
@@ -132,15 +159,7 @@ impl Ranges {
     ) -> Result<Vec<u8>> {
         self.read_with(store, pack, range, true).await
     }
-    pub(in crate::engine::reader) async fn read_exact(
-        &self,
-        store: &Arc<dyn ObjectStore>,
-        pack: &Pack,
-        range: Range<u64>,
-    ) -> Result<Vec<u8>> {
-        self.read_with(store, pack, range, false).await
-    }
-    async fn read_with(
+    pub(in crate::engine::reader) async fn read_with(
         &self,
         store: &Arc<dyn ObjectStore>,
         pack: &Pack,
@@ -160,7 +179,7 @@ impl Ranges {
         let mut position = range.start;
         while position < range.end {
             let requested = position..range.end;
-            let (start, bytes) = if let Some(cached) = self.cached(pack, &requested)? {
+            let (start, bytes) = if let Some(cached) = self.cached(pack, &requested, true)? {
                 cached
             } else {
                 let maximum = u64::try_from(
@@ -331,7 +350,12 @@ impl Ranges {
         self.metrics.fetched(self.scan, u64::try_from(bytes.len())?);
         Ok(bytes.to_vec())
     }
-    fn cached(&self, pack: &Pack, requested: &Range<u64>) -> Result<Option<CachedRange>> {
+    fn cached(
+        &self,
+        pack: &Pack,
+        requested: &Range<u64>,
+        promote: bool,
+    ) -> Result<Option<CachedRange>> {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         state.pins.retain(|pin| pin.strong_count() > 0);
@@ -339,9 +363,18 @@ impl Ranges {
             let width = u64::try_from(width)?;
             let start = requested.start / width * width;
             let identity = (pack.clone(), start, width);
-            if let Some(bytes) = state.get(&identity) {
-                return Ok(Some((start, bytes)));
+            if promote {
+                if let Some(bytes) = state.get(&identity) {
+                    return Ok(Some((start, bytes)));
+                }
+            } else if requested.end <= start.saturating_add(width)
+                && let Some(window) = state.windows.get(&identity)
+            {
+                return Ok(Some((start, window.bytes.clone())));
             }
+        }
+        if !promote {
+            return Ok(None);
         }
         // Prefetch has already attempted admission. A live guard owns its
         // windows independently, so consuming an evicted one should not evict

@@ -324,23 +324,10 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if let Some(node) = self.cache.index.get(&address.hash, address.length)? {
             return node.checked(address, pack.bytes);
         }
-        address.validate(pack.bytes)?;
         let mut qualified = pack.clone();
         qualified.path = self.reference.child_path(&pack.path);
-        let range = address.offset..address.offset + address.length;
-        let bytes = self
-            .cache
-            .index
-            .read(
-                &self.store,
-                &qualified,
-                super::index::FrameRead {
-                    digest: &address.hash,
-                    range,
-                    read_ahead: self.span.is_none(),
-                },
-            )
-            .await?;
+        let bytes =
+            self.cache.index.read(&self.store, &qualified, address, self.span.is_none()).await?;
         let decoded = super::compression::decode(&bytes)?;
         let node: Arc<Node<(K, V)>> = Arc::new(serde_json::from_slice(&decoded)?);
         let authenticated = Arc::new(Authenticated::new(node.clone(), address, pack.bytes)?);
@@ -435,7 +422,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if !self.cache.may_contain_key(&self.reference.schema, &leaf.block, &tuple.0)? {
             return Ok(0);
         }
-        let rows = self.read_leaf(&leaf).await?;
+        let rows = self.read_leaf(&leaf, true).await?;
         Ok(rows.binary_search_by(|row| row.0.cmp(tuple)).ok().map_or(0, |index| rows[index].1))
     }
     pub(crate) async fn next_weight_page(
@@ -554,7 +541,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         page: &SelectedBlock<K, V>,
     ) -> Result<Arc<Vec<Entry<K, V>>>> {
         self.validate_page(page)?;
-        self.read_leaf(&page.leaf).await
+        self.read_leaf(&page.leaf, true).await
     }
     fn reserve_leaf(&self, leaf: &Leaf<(K, V)>, plans: &mut Vec<super::ReadAhead>) -> Result<bool> {
         let block = &leaf.block;
@@ -601,13 +588,16 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let bytes = if let Some(bytes) = cached {
             bytes
         } else {
-            let bytes = if read_ahead {
-                self.cache.ranges.read(&self.store, &leaf.pack, range.clone()).await?
+            let bytes = if let Some(hit) = self.cache.scan_cover(&leaf.pack, &range)? {
+                hit
             } else {
-                self.cache.ranges.read_exact(&self.store, &leaf.pack, range.clone()).await?
+                self.cache
+                    .ranges
+                    .read_with(&self.store, &leaf.pack, range.clone(), read_ahead)
+                    .await?
             };
             if !hash_matches(&bytes, &block.hash) {
-                self.cache.ranges.invalidate(&leaf.pack, &range)?;
+                self.cache.invalidate_block(&leaf.pack, &range)?;
                 anyhow::bail!("object block checksum mismatch");
             }
             if self.cache.admits_encoded()
@@ -622,47 +612,37 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     }
     pub(crate) async fn read(&self, ordinal: usize) -> Result<Arc<Vec<Entry<K, V>>>> {
         let leaf = self.leaf(ordinal).await?;
-        self.read_leaf(&leaf).await
+        self.read_leaf(&leaf, true).await
     }
-    pub(super) async fn read_leaf(&self, leaf: &Leaf<(K, V)>) -> Result<Arc<Vec<Entry<K, V>>>> {
-        self.read_leaf_with(leaf, self.span.is_none()).await
-    }
-    pub(super) async fn read_leaf_exact(
-        &self,
-        leaf: &Leaf<(K, V)>,
-    ) -> Result<Arc<Vec<Entry<K, V>>>> {
-        self.read_leaf_with(leaf, false).await
-    }
-    async fn read_leaf_with(
+    pub(super) async fn read_leaf(
         &self,
         leaf: &Leaf<(K, V)>,
         read_ahead: bool,
     ) -> Result<Arc<Vec<Entry<K, V>>>> {
         let block = &leaf.block;
 
-        let rows =
-            if let Some(rows) = self.cache.get::<K, V>(&self.reference.schema, &block.hash)? {
-                Self::check_rows(&rows, block)?;
-                rows
-            } else {
-                let bytes = self.encoded(leaf, read_ahead && leaf.dense_pack).await?;
-                let decoded = super::compression::decode(&bytes)?;
-                let mut rows: Vec<Entry<K, V>> = serde_json::from_slice(&decoded)?;
-                validate(&rows)?;
-                Self::check_rows(&rows, block)?;
-                self.cache.record_decode(decoded.len(), rows.len())?;
-                // JSON arrays do not carry a length hint. Do not retain their
-                // geometric deserialization spare capacity in the bounded cache.
-                rows.shrink_to_fit();
-                let rows = Arc::new(rows);
-                self.cache.insert(
-                    &self.reference.schema,
-                    block.hash.clone(),
-                    rows.clone(),
-                    decoded.len(),
-                )?;
-                rows
-            };
+        if let Some(rows) = self.cache.get::<K, V>(&self.reference.schema, &block.hash)? {
+            Self::check_rows(&rows, block)?;
+            return Ok(rows);
+        }
+        let bytes =
+            self.encoded(leaf, read_ahead && self.span.is_none() && leaf.dense_pack).await?;
+        let decoded = super::compression::decode(&bytes)?;
+        let mut rows: Vec<Entry<K, V>> = serde_json::from_slice(&decoded)?;
+        validate(&rows)?;
+        Self::check_rows(&rows, block)?;
+        self.cache.record_decode(decoded.len(), rows.len())?;
+        // JSON arrays do not carry a length hint. Do not retain their
+        // geometric deserialization spare capacity in the bounded cache.
+        rows.shrink_to_fit();
+        let rows = Arc::new(rows);
+        self.cache.insert(
+            &self.reference.schema,
+            block.hash.clone(),
+            rows.clone(),
+            decoded.len(),
+        )?;
+
         Ok(rows)
     }
     fn check_rows(rows: &[Entry<K, V>], block: &Block<(K, V)>) -> Result<()> {

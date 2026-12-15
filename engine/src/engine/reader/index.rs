@@ -356,11 +356,6 @@ pub(super) struct Stats {
     pub(super) read_bytes: u64,
     pub(super) requested_bytes: u64,
 }
-pub(super) struct FrameRead<'a> {
-    pub(super) digest: &'a str,
-    pub(super) range: std::ops::Range<u64>,
-    pub(super) read_ahead: bool,
-}
 impl Cache {
     pub(super) fn new(bytes: usize, entries: usize) -> Self {
         Self {
@@ -413,23 +408,25 @@ impl Cache {
             requested_bytes: io.requested_bytes,
         })
     }
-    pub(super) async fn read(
+    pub(super) async fn read<T: Sync>(
         &self,
         store: &std::sync::Arc<dyn object_store::ObjectStore>,
         pack: &Pack,
-        frame: FrameRead<'_>,
+        address: &Address<T>,
+        full_scan: bool,
     ) -> Result<std::sync::Arc<Vec<u8>>> {
         use object_store::ObjectStoreExt as _;
-        let FrameRead { digest, range, read_ahead } = frame;
-        ensure!(range.start < range.end, "empty index frame range");
-        ensure!(range.end <= pack.bytes, "index frame range exceeds pack");
-        let length = range.end - range.start;
+        address.validate(pack.bytes)?;
+        let digest = &address.hash;
+        let length = address.length;
+        let range = address.offset..address.offset + length;
         if let Some(scan) = &self.scan {
-            let bytes = if read_ahead {
-                scan.read(store, pack, range.clone()).await?
-            } else {
-                scan.read_exact(store, pack, range.clone()).await?
-            };
+            // Branches follow the leaves in a pack. On multi-window scans
+            // read them exactly so they don't evict sequential leaf data.
+            let read_ahead = full_scan
+                && (address.depth == 0
+                    || pack.bytes <= u64::try_from(super::cache::range::WINDOW_BYTES)?);
+            let bytes = scan.read_with(store, pack, range.clone(), read_ahead).await?;
             if u64::try_from(bytes.len())? != length || !hash_matches(&bytes, digest) {
                 scan.invalidate(pack, &range)?;
                 anyhow::bail!("index frame checksum/length mismatch");

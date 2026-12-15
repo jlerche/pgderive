@@ -282,34 +282,12 @@ async fn generated_index_frames_authenticate_qualified_locations_and_cold_reopen
     .await?;
     let before = cache.stats()?.index_reads;
     let root = object.index.node.as_ref().context("missing index address")?;
-    let left = cache
-        .index
-        .read(
-            &object.store,
-            &pack,
-            super::index::FrameRead {
-                digest: &root.hash,
-                range: root.offset..root.offset + root.length,
-                read_ahead: true,
-            },
-        )
-        .await?;
+    let left = cache.index.read(&object.store, &pack, root, true).await?;
     pack = other.index.pack.clone().context("missing other pack")?;
     pack.path = other.reference().child_path(&pack.path);
     let other_root = other.index.node.as_ref().context("missing other address")?;
     assert_ne!(root.hash, other_root.hash);
-    let right = cache
-        .index
-        .read(
-            &other.store,
-            &pack,
-            super::index::FrameRead {
-                digest: &other_root.hash,
-                range: other_root.offset..other_root.offset + other_root.length,
-                read_ahead: true,
-            },
-        )
-        .await?;
+    let right = cache.index.read(&other.store, &pack, other_root, true).await?;
     assert!(!Arc::ptr_eq(&left, &right));
     for key in [0_i64, 31, 128, 255] {
         assert_eq!(object.tuple_weight(&(key, key * 2)).await?, 1);
@@ -365,6 +343,10 @@ async fn full_scans_leave_foreground_index_admission_and_geometry_unchanged() ->
     assert_eq!(after.index_bytes, before.index_bytes);
     assert_eq!(after.index_entries, before.index_entries);
     assert!(after.index_reads > before.index_reads);
+    let pack = object.index.pack.as_ref().context("missing paged index")?;
+    // Each sequential leaf window plus, at most, one separate copy of
+    // branch frames that overlap the final leaf window.
+    assert!(after.index_read_bytes - before.index_read_bytes <= 2 * pack.bytes);
     assert!(
         after.index_reads - before.index_reads < 512,
         "{} metadata reads",

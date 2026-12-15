@@ -67,11 +67,7 @@ impl<K: BatchData, V: BatchData> Input<K, V> {
         {
             let leaf = self.leaf.as_ref().context("missing loaded leaf")?;
             crate::engine::reader::work::spend(usize::try_from(leaf.block.length)?).await;
-            let rows = if read_ahead {
-                object.read_leaf(leaf).await?
-            } else {
-                object.read_leaf_exact(leaf).await?
-            };
+            let rows = object.read_leaf(leaf, read_ahead).await?;
             self.cursor = Some(Cursor::memory(rows));
         }
         Ok(())

@@ -160,13 +160,13 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
     pub async fn advance_span(&mut self) -> Result<()> {
         if let Source::Object(batch) = &self.source
             && self.block + 1 < batch.block_count()
-            && {
-                let first = batch.leaf(self.block + 1).await?.block.first.0;
-                self.end.as_ref().is_none_or(|key| first <= *key)
-            }
         {
-            let rows = batch.read(self.block + 1).await?;
-            self.rows = rows;
+            let leaf = batch.leaf(self.block + 1).await?;
+            if self.end.as_ref().is_some_and(|key| leaf.block.first.0 > *key) {
+                self.position = self.rows.len();
+                return Ok(());
+            }
+            self.rows = batch.read_leaf(&leaf, true).await?;
             self.block += 1;
             self.position = 0;
         } else {

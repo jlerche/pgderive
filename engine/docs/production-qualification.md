@@ -49,7 +49,7 @@ race could stop the worker during its initial checkpoint check instead.
 The test still requires the expected rejection and unchanged sink, progress
 and acknowledgement.
 
-## Maintenance evidence (2026-12-14)
+## Maintenance before scan reuse (2026-12-14)
 
 The unchanged [maintenance-v1 workload](performance-benchmarks.md) compares
 v5 with the [v6 pack format](storage-configuration.md). Counts include
@@ -92,7 +92,7 @@ Serving the pin directly avoids this cycle. No cache budgets changed.
 | --- | ---: | ---: | ---: |
 | v5 | 650 | 48,837,144 | 30,511,314 |
 | v6 before direct pin reads | 655 | 50,381,495 | 34,651,962 |
-| v6 final | 508 | 22,012,847 | 8,903,296 |
+| v6 before scan reuse | 508 | 22,012,847 | 8,903,296 |
 
 All four smaller sizes through 262,144 rows had unchanged request counts
 and bytes versus the first v6 build. Doubling to 524,288
@@ -119,3 +119,52 @@ Local evidence under `engine/artifacts/fast-validation` includes
 `final-maint-2` and `final-maint-3`. The frozen v5 probe logs are
 `engine/artifacts/v5-reference-{steady,sparse}.log`. Memory plateau and
 sustained end-to-end growth and recovery remain open.
+
+## Compaction scan reuse (2026-12-14)
+
+Scans now borrow a complete compressed block from a resident foreground
+window without promoting it. They verify its checksum before decoding.
+A failed check clears overlapping private and foreground copies so the
+first retry can see repaired storage. On multi-window indexes, exact branch
+reads preserve sequential read-ahead for leaves. Cache limits are unchanged.
+
+The same two cycles per size ran against the previous v6 build and this
+revision. These counts cover only the forced compactions.
+
+| Starting rows | Previous reads | Current reads | Previous read bytes | Current read bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 32,000 | 3 | 3 | 108,195 | 108,195 |
+| 64,000 | 131 | 7 | 6,913,899 | 293,812 |
+| 128,000 | 376 | 13 | 32,960,527 | 1,813,203 |
+| 262,144 | 1,250 | 39 | 66,601,188 | 1,418,112 |
+| 524,288 | 3,244 | 261 | 100,939,114 | 4,593,314 |
+
+At the largest size, repeated bytes within each cycle totaled 76,627
+across the two cycles, all metadata. These savings depend on resident
+data. They do not establish cold-start performance.
+
+The separate probe phase still fails. From 262,144 to 524,288 rows,
+reads rose from 76 to 503 (6.62 times), bytes from 2,983,404 to
+21,965,790 (7.36 times), and simulated I/O time by a factor of 6.49.
+The limit is 1.25. All 500 foreground data reads at the largest size
+occurred during evaluation. Of these, 407 fetched less than 1 KiB each,
+totaling just 190,717 bytes. The second cycle still fetched 8,903,296
+repeated data bytes. Small requests dominate the count while larger
+reads account for most of the bytes.
+
+Three isolated maintenance replays gave identical I/O counts. Total reads
+fell from 1,265 to 991 (small fixed), 9,618 to 9,590 (large fixed) and
+9,744 to 9,718 (growing). PUT counts, uploaded bytes and merge input rows
+were unchanged. Large fixed spent one more foreground read and decoded
+2,267 additional rows. Growing spent seven fewer foreground reads.
+Both large cases still failed the growth checks listed above, except
+that large fixed passed the maintenance time check in all three runs.
+Small fixed passed twice and failed comparable CPU per row once.
+
+The optimized correctness and storage-growth profiles passed. Raw evidence
+is in the ignored `engine/artifacts/fast-validation/scan-final-*` directories.
+The earlier `scan-verified-maint` timing run overlapped compilation and was
+rejected. The previous full release result predates this change.
+The current core gate passed 1,021 Rust tests, 424 native-oracle histories,
+191 focused worker results plus rebuild and 96.86% engine line coverage.
+See `engine/artifacts/scan-final-core.log`.
