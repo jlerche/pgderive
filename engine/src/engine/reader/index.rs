@@ -96,7 +96,6 @@ impl<T> Node<T> {
             Self::Leaf(leaves) => {
                 let first = leaves.first().context("empty index leaf")?;
                 let last = leaves.last().context("empty index leaf")?;
-                ensure!(leaves.len() <= FANOUT, "index leaf fanout exceeded");
                 let mut rows = 0_usize;
                 let mut max_weight = 0;
                 for leaf in leaves {
@@ -166,6 +165,9 @@ impl<T> Node<T> {
         pack_bytes: u64,
     ) -> Result<Address<&T>> {
         address.validate(pack_bytes)?;
+        if let Self::Leaf(leaves) = self {
+            ensure!(leaves.len() <= FANOUT, "index leaf fanout exceeded");
+        }
         if let Self::Branch(children) = self {
             let mut end = 0;
             for child in children {
@@ -175,6 +177,9 @@ impl<T> Node<T> {
                     child.offset.checked_add(child.length).context("index child range overflow")?;
             }
         }
+        self.validate_stats(address)
+    }
+    fn validate_stats(&self, address: &Address<T>) -> Result<Address<&T>> {
         let actual = self.summary()?;
         ensure!(
             actual.rows == address.rows
@@ -200,7 +205,9 @@ impl<T: Ord + Clone> Node<T> {
         Ok(())
     }
     pub(super) fn validate(&self, address: &Address<T>, pack_bytes: u64) -> Result<()> {
-        let actual = self.validate_structure(address, pack_bytes)?;
+        self.check_fences(address, &self.validate_structure(address, pack_bytes)?)
+    }
+    fn check_fences(&self, address: &Address<T>, actual: &Address<&T>) -> Result<()> {
         self.validate_fences()?;
         ensure!(
             actual.first == &address.first && actual.last == &address.last,
@@ -269,20 +276,28 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
     let dense = dense_packs(packs, blocks)?;
     let mut bytes = Vec::new();
     let mut layer = Vec::new();
-    for chunk in blocks.chunks(FANOUT) {
-        super::work::spend(0).await;
-        let leaves = chunk
-            .iter()
-            .map(|block| {
-                Ok(Leaf {
-                    dense_pack: *dense.get(block.pack).context("missing pack coverage")?,
-                    block: block.clone(),
-                    pack: packs.get(block.pack).context("missing index data pack")?.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut node = Node::Leaf(leaves);
-        if blocks.len() <= FANOUT && bounded::encoded_len(&node)? <= INLINE_BYTES {
+    let leaf = |block: &Block<(K, V)>| -> Result<_> {
+        Ok(Leaf {
+            dense_pack: *dense.get(block.pack).context("missing pack coverage")?,
+            block: block.clone(),
+            pack: packs.get(block.pack).context("missing index data pack")?.clone(),
+        })
+    };
+    // Inline storage costs no traversal. Stop at the byte budget even for
+    // wide fences, without cloning the entire index to decide if it fits.
+    let mut inline = Vec::new();
+    let mut size = 0;
+    for block in blocks {
+        let entry = leaf(block)?;
+        size += bounded::encoded_len(&entry)?;
+        if size > INLINE_BYTES {
+            break;
+        }
+        inline.push(entry);
+    }
+    if inline.len() == blocks.len() {
+        let node = Node::Leaf(inline);
+        if bounded::encoded_len(&node)? <= INLINE_BYTES {
             node.validate_fences()?;
             let mut address = node.summary()?.into_owned();
             (address.length, address.hash) = inline_identity(&node)?;
@@ -292,8 +307,11 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
             if bounded::encoded_len(&candidate)? <= limit {
                 return Ok((candidate, Vec::new()));
             }
-            node = candidate.inline.context("missing inline leaf")?;
         }
+    }
+    for chunk in blocks.chunks(FANOUT) {
+        super::work::spend(0).await;
+        let node = Node::Leaf(chunk.iter().map(leaf).collect::<Result<_>>()?);
         layer.push(append(&node, &mut bytes).await?);
     }
     while layer.len() > 1 {
@@ -301,11 +319,7 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
     }
     super::work::spend(bytes.len()).await;
     let digest = hash(&bytes);
-    let pack = Pack {
-        path: format!("pgderive/pack/{digest}"),
-        bytes: u64::try_from(bytes.len())?,
-        hash: digest,
-    };
+    let pack = Pack { path: format!("pgderive/pack/{digest}"), bytes: u64::try_from(bytes.len())? };
     Ok((Root { schema: schema.into(), pack: Some(pack), node: layer.pop(), inline: None }, bytes))
 }
 
@@ -540,21 +554,27 @@ impl Cache {
         Ok(())
     }
 }
+impl<T: Serialize> Node<T> {
+    pub(super) fn validate_inline(&self, address: &Address<T>) -> Result<Address<&T>> {
+        address.validate(address.length)?;
+        ensure!(
+            matches!(self, Self::Leaf(_)) && address.length <= u64::try_from(INLINE_BYTES)?,
+            "invalid inline index"
+        );
+        let (length, digest) = inline_identity(self)?;
+        ensure!(
+            length == address.length && digest == address.hash,
+            "inline index checksum mismatch"
+        );
+        self.validate_stats(address)
+    }
+}
 impl<T: Ord + Clone + Serialize> Root<T> {
     pub(super) fn validate(&self) -> Result<()> {
         match (&self.pack, &self.node, &self.inline) {
             (None, None, None) => Ok(()),
             (None, Some(address), Some(node)) => {
-                ensure!(
-                    address.offset == 0 && address.length <= u64::try_from(INLINE_BYTES)?,
-                    "invalid inline index size"
-                );
-                let (length, digest) = inline_identity(node)?;
-                ensure!(
-                    length == address.length && digest == address.hash,
-                    "inline index checksum mismatch"
-                );
-                node.validate(address, address.length)
+                node.check_fences(address, &node.validate_inline(address)?)
             }
             (Some(pack), Some(node), None) => {
                 pack.validate()?;
@@ -651,7 +671,7 @@ async fn append_level<T: Ord + Clone + Serialize + Send + Sync>(
     Ok(next)
 }
 
-pub(super) fn inline_identity(node: &impl Serialize) -> Result<(u64, String)> {
+fn inline_identity(node: &impl Serialize) -> Result<(u64, String)> {
     // GC has no application tuple types. Canonical JSON object order makes the
     // inline identity identical for typed nodes and their opaque JSON views.
     bounded::encoded_identity(&serde_json::to_value(node)?)

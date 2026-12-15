@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::Batch;
-use object_store::memory::InMemory;
+use object_store::{ObjectStoreExt as _, memory::InMemory};
 
 #[tokio::test]
 async fn replacement_root_authenticates_data_in_an_older_upload_namespace() -> Result<()> {

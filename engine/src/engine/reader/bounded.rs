@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use bytes::Bytes;
-use object_store::{ObjectStore, ObjectStoreExt, PutMode, PutOptions, path::Path};
+use object_store::{GetOptions, ObjectStore, PutMode, PutOptions, path::Path};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -78,6 +78,16 @@ pub(super) fn encoded_identity(value: &impl Serialize) -> Result<(u64, String)> 
     Ok((u64::try_from(writer.counter.0)?, format!("{:x}", writer.digest.finalize())))
 }
 
+// A bounded GET already carries the full object size. Verify both against
+// the same response, including when the requested prefix matches a longer file.
+pub(super) async fn get(store: &Arc<dyn ObjectStore>, path: &Path, length: u64) -> Result<Bytes> {
+    let result = store.get_opts(path, GetOptions::new().with_range(Some(0..length))).await?;
+    ensure!(result.meta.size == length && result.range == (0..length), "immutable size mismatch");
+    let bytes = result.bytes().await?;
+    ensure!(u64::try_from(bytes.len())? == length, "short immutable read");
+    Ok(bytes)
+}
+
 pub(super) async fn put(store: &Arc<dyn ObjectStore>, path: &str, bytes: Vec<u8>) -> Result<()> {
     let path = Path::from(path);
     let bytes = Bytes::from(bytes);
@@ -86,12 +96,7 @@ pub(super) async fn put(store: &Arc<dyn ObjectStore>, path: &str, bytes: Vec<u8>
         Ok(_) => Ok(()),
         Err(object_store::Error::AlreadyExists { .. }) => {
             ensure!(
-                store.head(&path).await?.size == u64::try_from(bytes.len())?,
-                "immutable size mismatch"
-            );
-            ensure!(
-                store.get_range(&path, 0..u64::try_from(bytes.len())?).await?.as_ref()
-                    == bytes.as_ref(),
+                get(store, &path, u64::try_from(bytes.len())?).await? == bytes,
                 "immutable object collision or corruption"
             );
             Ok(())

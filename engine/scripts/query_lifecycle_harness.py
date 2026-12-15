@@ -38,7 +38,7 @@ def verify_packed_root(root, get):
             return packs[path]
         data = get(path)
         assert len(data) == pack['bytes']
-        assert hashlib.sha256(data).hexdigest() == pack['hash']
+        assert hashlib.sha256(data).hexdigest() == path.rsplit('/', 1)[-1]
         packs[path] = data
         return data
 

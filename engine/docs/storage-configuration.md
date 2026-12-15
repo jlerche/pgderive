@@ -76,9 +76,15 @@ with block ranges, hashes and tuple fences. Empty batches have neither. Point
 reads fetch and authenticate the selected compressed ranges. Packs can contain multiple blocks, and roots
 can reference multiple packs. PostgreSQL stores coarse root membership.
 
-Worker plans use revision v5. Uncompressed roots are unsupported, including
-old empty roots. Bootstrap into a fresh owned prefix and retire old objects
-separately. The v5 collector cannot traverse old roots.
+Worker plans use revision v6. Pack descriptors contain the canonical path and
+size. The final path component is the SHA-256 digest. A separate digest field
+is rejected. Inline leaves can hold more than 16 blocks within 16 KiB of
+decoded metadata and the configured root limit. External pages retain a
+fanout of 16. A bounded root GET verifies both the full object size and the
+returned range before verifying the checksum.
+
+Bootstrap into a fresh owned prefix and retire old objects separately.
+The v6 collector cannot traverse v5 pack descriptors or uncompressed roots.
 
 Decoded JSON is capped at 8 MiB per block or root,
 stored packs at 8 MiB + 64 KiB, and Zstd frames/windows are checked before rows

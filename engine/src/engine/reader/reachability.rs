@@ -4,7 +4,7 @@ use super::{
     index::{Address, Node, Root},
 };
 use anyhow::{Context as _, Result, ensure};
-use object_store::{ObjectStore, ObjectStoreExt as _, path::Path};
+use object_store::{ObjectStore, path::Path};
 use std::{collections::BTreeSet, sync::Arc};
 
 impl ObjectRef {
@@ -29,17 +29,17 @@ impl ObjectRef {
             _ => anyhow::bail!("incomplete reachability root"),
         };
         pack.validate()?;
-        ensure!(pack.path == format!("pgderive/pack/{}", pack.hash), "qualified index pack path");
+        ensure!(
+            pack.path == format!("pgderive/pack/{}", pack.digest()),
+            "qualified index pack path"
+        );
         ensure!(
             node.offset.checked_add(node.length) == Some(pack.bytes),
             "invalid reachability root range"
         );
         let path = self.child_path(&pack.path);
-        let packed = store.get_range(&Path::from(path.clone()), 0..pack.bytes).await?;
-        ensure!(
-            u64::try_from(packed.len())? == pack.bytes && hash_matches(&packed, &pack.hash),
-            "reachability index pack checksum/length mismatch"
-        );
+        let packed = super::bounded::get(store, &Path::from(path.clone()), pack.bytes).await?;
+        ensure!(hash_matches(&packed, pack.digest()), "reachability index pack checksum mismatch");
         let mut dependencies = BTreeSet::from([path]);
         let mut pending = vec![node];
         let mut examined = 0_u64;
@@ -74,15 +74,7 @@ impl ObjectRef {
         inline: Node<serde_json::Value>,
         address: &Address<serde_json::Value>,
     ) -> Result<Vec<String>> {
-        let (length, digest) = super::index::inline_identity(&inline)?;
-        ensure!(
-            address.offset == 0
-                && address.length <= u64::try_from(super::index::INLINE_BYTES)?
-                && length == address.length
-                && digest == address.hash,
-            "invalid inline index identity"
-        );
-        inline.validate_structure(address, address.length)?;
+        inline.validate_inline(address)?;
         let Node::Leaf(leaves) = inline else {
             anyhow::bail!("inline index is not a leaf");
         };

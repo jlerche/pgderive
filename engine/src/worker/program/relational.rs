@@ -321,10 +321,10 @@ fn declared_plan(
     contract.validate()?;
     let identity =
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(contract, compiled, certified))?));
-    // v5 requires Zstd-framed roots; all older registrations
+    // v6 uses a single content identity per pack; all older registrations
     // must rebuild rather than opening a mixture of physical codecs.
     let revision =
-        if certified.is_empty() { "relational-additive-v5" } else { "source-key-statistics-v5" };
+        if certified.is_empty() { "relational-additive-v6" } else { "source-key-statistics-v6" };
     let Some(Node::Output { id: output, .. }) = ir.nodes.last() else {
         anyhow::bail!("relational program must end in an output node");
     };

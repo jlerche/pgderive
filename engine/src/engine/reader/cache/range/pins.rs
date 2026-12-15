@@ -46,7 +46,7 @@ impl Ranges {
             .map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?
             .get_or_cover(&identity)?
             .context("pinned read was not admitted")?;
-        Ok(Some((identity.2, bytes)))
+        Ok(Some((identity.1, bytes)))
     }
 }
 impl State {
@@ -60,11 +60,9 @@ impl State {
             let windows =
                 pin.windows.lock().map_err(|_| anyhow::anyhow!("pinned range lock poisoned"))?;
             for (identity, window) in windows.iter() {
-                let end = identity.2 + u64::try_from(window.bytes.len())?;
-                if identity.0 == pack.path
-                    && identity.1 == pack.hash
-                    && identity.3 == pack.bytes
-                    && identity.2 <= requested.start
+                let end = identity.1 + u64::try_from(window.bytes.len())?;
+                if identity.0 == *pack
+                    && identity.1 <= requested.start
                     && requested.start < end
                     && (!complete || requested.end <= end)
                 {

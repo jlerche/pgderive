@@ -243,11 +243,7 @@ async fn partial_cancelled_upload_retries_without_publishing_membership() -> Res
 
 async fn index_only(unconstrained: bool) -> Result<(Vec<u8>, Polls)> {
     use super::format::{Block, Pack};
-    let pack = Pack {
-        path: format!("pgderive/pack/{}", "0".repeat(64)),
-        bytes: 4096,
-        hash: "0".repeat(64),
-    };
+    let pack = Pack { path: format!("pgderive/pack/{}", "0".repeat(64)), bytes: 4096 };
     let blocks = (0..4096_i64)
         .map(|key| {
             Ok(Block {

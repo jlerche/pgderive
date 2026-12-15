@@ -21,7 +21,7 @@ pub(super) const MIN_WINDOW_BYTES: usize = 4 * 1024;
 const WIDTH_LEVELS: usize = 7;
 // Keep cells for independent run probes; adjacent cells still share one GET.
 const TARGET_WINDOWS: usize = 16;
-type Identity = (String, String, u64, u64, u64);
+type Identity = (Pack, u64, u64);
 type CachedRange = (u64, Arc<Vec<u8>>);
 #[derive(Clone)]
 struct Window {
@@ -179,7 +179,7 @@ impl Ranges {
                 };
                 let start = position / width * width;
                 let end = start.saturating_add(width).min(pack.bytes);
-                let identity = (pack.path.clone(), pack.hash.clone(), start, pack.bytes, width);
+                let identity = (pack.clone(), start, width);
                 (start, self.fetch(store, identity, end).await?)
             };
             let stop = range.end.min(start + u64::try_from(bytes.len())?);
@@ -201,11 +201,7 @@ impl Ranges {
             .windows
             .keys()
             .filter(|key| {
-                key.0 == pack.path
-                    && key.1 == pack.hash
-                    && key.3 == pack.bytes
-                    && key.2 < range.end
-                    && key.2.saturating_add(key.4) > range.start
+                key.0 == *pack && key.1 < range.end && key.1.saturating_add(key.2) > range.start
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -218,11 +214,9 @@ impl Ranges {
         for pin in state.pins.iter().filter_map(Weak::upgrade) {
             pin.windows.lock().map_err(|_| anyhow::anyhow!("pinned range lock poisoned"))?.retain(
                 |key, _| {
-                    !(key.0 == pack.path
-                        && key.1 == pack.hash
-                        && key.3 == pack.bytes
-                        && key.2 < range.end
-                        && key.2.saturating_add(key.4) > range.start)
+                    !(key.0 == *pack
+                        && key.1 < range.end
+                        && key.1.saturating_add(key.2) > range.start)
                 },
             );
         }
@@ -312,7 +306,7 @@ impl Ranges {
             }
             let start = position / width * width;
             let length = usize::try_from(start.saturating_add(width).min(pack.bytes) - start)?;
-            let identity = (pack.path.clone(), pack.hash.clone(), start, pack.bytes, width);
+            let identity = (pack.clone(), start, width);
             if Window::charge(&identity, length) <= self.bytes {
                 return Ok(Some(width));
             }
@@ -346,7 +340,7 @@ impl Ranges {
         for width in self.widths().into_iter().rev() {
             let width = u64::try_from(width)?;
             let start = requested.start / width * width;
-            let identity = (pack.path.clone(), pack.hash.clone(), start, pack.bytes, width);
+            let identity = (pack.clone(), start, width);
             if let Some(bytes) = state.get(&identity) {
                 return Ok(Some((start, bytes)));
             }
@@ -369,9 +363,9 @@ impl Ranges {
         if let Some(bytes) = cached {
             return Ok(bytes);
         }
-        let bytes = self.load(store, &identity.0, identity.2..end).await?;
+        let bytes = self.load(store, &identity.0.path, identity.1..end).await?;
         ensure!(
-            u64::try_from(bytes.len())? == end - identity.2,
+            u64::try_from(bytes.len())? == end - identity.1,
             "cached pack range length mismatch"
         );
         let bytes = Arc::new(bytes);
@@ -438,9 +432,7 @@ impl Window {
             .saturating_add(std::mem::size_of::<Self>())
             .saturating_add(std::mem::size_of::<Vec<u8>>())
             .saturating_add(std::mem::size_of::<Identity>().saturating_mul(2))
-            .saturating_add(
-                identity.0.capacity().saturating_add(identity.1.capacity()).saturating_mul(2),
-            )
+            .saturating_add(identity.0.path.capacity().saturating_mul(2))
             .saturating_add(256)
     }
     const fn new(bytes: Arc<Vec<u8>>) -> Self {
@@ -482,11 +474,11 @@ impl State {
         }
     }
     fn covered(&self, identity: &Identity, window: &Window) -> Result<bool> {
-        let end = identity.2 + u64::try_from(window.bytes.len())?;
+        let end = identity.1 + u64::try_from(window.bytes.len())?;
         for (key, existing) in &self.windows {
-            if same_pack(key, identity)
-                && key.2 <= identity.2
-                && key.2 + u64::try_from(existing.bytes.len())? >= end
+            if key.0 == identity.0
+                && key.1 <= identity.1
+                && key.1 + u64::try_from(existing.bytes.len())? >= end
             {
                 return Ok(true);
             }
@@ -494,13 +486,13 @@ impl State {
         Ok(false)
     }
     fn remove_contained(&mut self, identity: &Identity, length: usize) -> Result<()> {
-        let end = identity.2 + u64::try_from(length)?;
+        let end = identity.1 + u64::try_from(length)?;
         let mut removed = 0;
         let policy = self.policy.clone();
         self.windows.retain(|key, window| {
-            let keep = !(same_pack(key, identity)
-                && key.2 >= identity.2
-                && u64::try_from(window.bytes.len()).is_ok_and(|length| key.2 + length <= end));
+            let keep = !(key.0 == identity.0
+                && key.1 >= identity.1
+                && u64::try_from(window.bytes.len()).is_ok_and(|length| key.1 + length <= end));
             if !keep {
                 removed += window.bytes.len();
                 drop(policy.remove(key));
@@ -519,20 +511,20 @@ impl State {
             return Ok(Some(bytes));
         }
 
-        let end = identity.2.saturating_add(identity.4).min(identity.3);
-        let pack = Pack { path: identity.0.clone(), hash: identity.1.clone(), bytes: identity.3 };
-        if let Some((key, window)) = self.pinned_window(&pack, &(identity.2..end), true)? {
-            return Ok(Some(covered_bytes(key.2, identity.2..end, window.bytes)?));
+        let end = identity.1.saturating_add(identity.2).min(identity.0.bytes);
+
+        if let Some((key, window)) = self.pinned_window(&identity.0, &(identity.1..end), true)? {
+            return Ok(Some(covered_bytes(key.1, identity.1..end, window.bytes)?));
         }
         for (key, entry) in &self.windows {
-            if same_pack(key, identity)
-                && key.2 <= identity.2
-                && key.2 + u64::try_from(entry.bytes.len())? >= end
+            if key.0 == identity.0
+                && key.1 <= identity.1
+                && key.1 + u64::try_from(entry.bytes.len())? >= end
             {
                 drop(self.policy.get(key));
                 // A wider cover may arrive while a narrow request waits on its
                 // flight stripe. Return its slice instead of fetching it again.
-                return Ok(Some(covered_bytes(key.2, identity.2..end, entry.bytes.clone())?));
+                return Ok(Some(covered_bytes(key.1, identity.1..end, entry.bytes.clone())?));
             }
         }
         Ok(None)
@@ -546,10 +538,6 @@ fn covered_bytes(start: u64, range: Range<u64>, bytes: Arc<Vec<u8>>) -> Result<A
     let first = usize::try_from(range.start - start)?;
     let last = usize::try_from(range.end - start)?;
     Ok(Arc::new(bytes[first..last].to_vec()))
-}
-
-fn same_pack(left: &Identity, right: &Identity) -> bool {
-    left.0 == right.0 && left.1 == right.1 && left.3 == right.3
 }
 
 #[cfg(test)]

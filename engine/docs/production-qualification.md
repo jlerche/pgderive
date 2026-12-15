@@ -48,22 +48,38 @@ full run, the assertion was tightened to require relocation from that same pack.
 ## Maintenance evidence (2026-12-14)
 
 The unchanged [maintenance-v1 workload](performance-benchmarks.md) compares
-`cc7d545` with [v5 compressed roots](storage-configuration.md). Counts include
-bootstrap and final drain. These are component requests, not cloud invoices.
+v5 with the [v6 pack format](storage-configuration.md). Counts include
+bootstrap and final drain. Reads count store calls including HEAD. These are
+component requests, not cloud invoices.
 
-| Starting rows | Workload | Previous bytes | v5 bytes | Byte ceiling | PUTs in both | PUT ceiling |
+| Starting rows | Workload | v5 reads | v6 reads | v5 PUTs | v6 PUTs / limit | v6 PUT bytes / limit |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 512 | Fixed | 2,182,674 | 1,472,677 | 2,114,565 | 992 | 1,028 |
-| 8,192 | Fixed | 4,793,256 | 3,828,948 | 4,772,791 | 1,062 | 1,054 |
-| 8,192 | Growing | 3,960,193 | 3,290,063 | 4,038,000 | 739 | 726 |
+| 512 | Fixed | 1,779 | 1,265 | 992 | 992 / 1,028 | 1,469,673 / 2,114,565 |
+| 8,192 | Fixed | 11,273 | 9,542 | 1,062 | 1,054 / 1,054 | 3,817,655 / 4,772,791 |
+| 8,192 | Growing | 11,935 | 9,586 | 739 | 723 / 726 | 3,270,599 / 4,038,000 |
 
-All three total PUT byte ceilings and cold-root locality passed. Both larger
-cases exceeded their PUT count ceilings and the growth limits for index reads
-and foreground GETs. The growing case also exceeded
-maintenance time and transfer growth limits. All three v5 runs failed the
-small fixed case's largest-tier CPU growth check.
+Three optimized v6 replays passed all absolute PUT ceilings, cold-root
+locality and the small fixed case. Both larger cases still failed growth
+checks. Fixed-state total and foreground requests per change and index bytes
+grew too quickly. Growing-state read and write bytes, maintenance time,
+index requests and bytes, and comparable-merge foreground requests remained
+over budget. The two larger cases merged exactly the same 454,364 and
+386,934 input rows as v5. The growing case's early window merged 24,564 rows
+for 2,193 changes. Its late window merged 60,006 for 2,011 changes, including
+two 19,006-row merges. Both windows count in full.
 
-Keep these thresholds fixed. Measure index frame misses and requests per
-completed merge before changing the layout again. The component replay
-excludes live PostgreSQL and network storage latency. Production still needs
-a measured memory plateau and sustained end-to-end growth and recovery runs.
+The separate storage-growth gate passed. For 256 single-row appends against
+2,000 through 128,000 retained rows, all four sizes required 248 reads and
+518 PUTs, peaked at 18 roots and passed the weighted-bag oracle after reopen.
+The steady workload with mixed probes still failed. At 524,288 rows v6
+needed 655 reads and 50,381,495 bytes versus v5's 650 reads and 48,837,144
+bytes across two cycles. Of the second cycle's 40,088,865 foreground data
+bytes, 34,651,962 were repeated range reads.
+
+Evidence is in the ignored fast-validation directories `readiness-v5`,
+`v6-maint`, `v6-maint-2`, `v6-maint-3`, `v6-growth` and `v6-steady`.
+The v6 core gate passed 1,020 Rust tests, 191 live worker results plus rebuild
+and 424 native-oracle histories with 96.85% engine line coverage. The first
+gate caught an obsolete assertion that counted an extra HEAD. GC now has to
+mark all three objects with exactly two requests. Full v6 release testing,
+memory plateau and sustained end-to-end growth and recovery remain open.

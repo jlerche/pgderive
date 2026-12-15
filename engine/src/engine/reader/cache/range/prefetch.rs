@@ -67,7 +67,7 @@ impl ReadAhead {
                 return Ok(false);
             };
             let end = identity
-                .2
+                .1
                 .checked_add(u64::try_from(window.length)?)
                 .context("prefetch window overflow")?;
             if !self.windows.contains_key(&identity) && !pending.contains_key(&identity) {
@@ -112,8 +112,7 @@ impl ReadAhead {
         let mut identities = Vec::new();
         for width in self.ranges.widths().into_iter().rev() {
             let width = u64::try_from(width)?;
-            let identity =
-                (pack.path.clone(), pack.hash.clone(), position / width * width, pack.bytes, width);
+            let identity = (pack.clone(), position / width * width, width);
             if let Some(window) = self.windows.get(&identity) {
                 return Ok(Some((
                     identity,
@@ -140,7 +139,7 @@ impl ReadAhead {
         let start = position / width * width;
         let end = start.saturating_add(width).min(pack.bytes);
         Ok(Some((
-            (pack.path.clone(), pack.hash.clone(), start, pack.bytes, width),
+            (pack.clone(), start, width),
             Planned { store: store.clone(), bytes: None, length: usize::try_from(end - start)? },
         )))
     }
@@ -152,21 +151,21 @@ impl ReadAhead {
         window: &Window,
     ) -> Result<(Identity, Planned)> {
         let start = position / self.width * self.width;
-        let end = start.saturating_add(self.width).min(identity.3);
-        if self.width < identity.4
-            && start >= identity.2
+        let end = start.saturating_add(self.width).min(identity.0.bytes);
+        if self.width < identity.2
+            && start >= identity.1
             && end
                 <= identity
-                    .2
+                    .1
                     .checked_add(u64::try_from(window.bytes.len())?)
                     .context("cached cover overflow")?
         {
             let bytes = window.bytes
-                [usize::try_from(start - identity.2)?..usize::try_from(end - identity.2)?]
+                [usize::try_from(start - identity.1)?..usize::try_from(end - identity.1)?]
                 .to_vec();
             let length = bytes.len();
             return Ok((
-                (identity.0, identity.1, start, identity.3, self.width),
+                (identity.0, start, self.width),
                 Planned { store: store.clone(), bytes: Some(Arc::new(bytes)), length },
             ));
         }

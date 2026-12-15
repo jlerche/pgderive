@@ -1,7 +1,8 @@
 //! Disposable negative-only key synopses survive decoded page eviction.
-use super::{Identity, Rows};
+pub(super) type Identity = (std::any::TypeId, [u8; 32]);
 use crate::engine::reader::BatchData;
 use anyhow::{Context as _, Result};
+use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
 use std::{
     collections::BTreeMap,
@@ -9,34 +10,35 @@ use std::{
     sync::Mutex,
 };
 
-#[derive(Debug, serde::Serialize)]
-struct Metadata<K, V> {
-    first: (K, V),
-    last: (K, V),
+// Bind exclusions to the verified tuple fences and statistics without pinning
+// two full application rows (or their native views) per cached page.
+fn metadata<T: serde::Serialize>(
+    first: &T,
+    last: &T,
     rows: usize,
     max_weight: u64,
+) -> Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    serde_json::to_writer(&mut digest, &(first, last, rows, max_weight))?;
+    Ok(digest.finalize().into())
 }
 #[derive(Debug, Clone)]
 pub(super) struct Bloom {
     bits: Vec<u64>,
-    metadata: Arc<Rows>,
-    metadata_bytes: usize,
+    metadata: [u8; 32],
 }
 impl Bloom {
     pub(super) fn new<K: BatchData, V: BatchData>(
         rows: &[crate::engine::reader::Entry<K, V>],
     ) -> Result<Self> {
         let words = rows.len().checked_mul(10).context("filter size overflow")?.div_ceil(64).max(1);
-        let metadata = Metadata {
-            first: rows.first().context("empty filter page")?.0.clone(),
-            last: rows.last().context("empty filter page")?.0.clone(),
-            rows: rows.len(),
-            max_weight: rows.iter().map(|(_, weight)| weight.unsigned_abs()).max().unwrap_or(0),
-        };
-        let metadata_bytes = std::mem::size_of_val(&metadata)
-            .checked_add(crate::engine::execution::record_size(&metadata, usize::MAX)?)
-            .context("filter metadata overflow")?;
-        let mut bloom = Self { bits: vec![0; words], metadata: Arc::new(metadata), metadata_bytes };
+        let metadata = metadata(
+            &rows.first().context("empty filter page")?.0,
+            &rows.last().context("empty filter page")?.0,
+            rows.len(),
+            rows.iter().map(|(_, weight)| weight.unsigned_abs()).max().unwrap_or(0),
+        )?;
+        let mut bloom = Self { bits: vec![0; words], metadata };
         for ((key, _), _) in rows {
             for (word, mask) in bloom.positions(key)? {
                 bloom.bits[word] |= mask;
@@ -68,8 +70,8 @@ struct Cached {
 }
 #[derive(Debug, Default)]
 struct State {
-    entries: BTreeMap<Arc<Identity>, Cached>,
-    hand: Option<Arc<Identity>>,
+    entries: BTreeMap<Identity, Cached>,
+    hand: Option<Identity>,
     bytes: usize,
     rejected: u64,
     eviction_steps: u64,
@@ -100,28 +102,21 @@ impl Filters {
         block: &crate::engine::reader::format::Block<(K, V)>,
     ) -> Result<bool> {
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
-        let present = match state.entries.get_mut(identity) {
-            Some(entry) => {
-                entry.referenced = true;
-                match entry.bloom.metadata.downcast_ref::<Metadata<K, V>>() {
-                    Some(metadata)
-                        if metadata.first == block.first
-                            && metadata.last == block.last
-                            && metadata.rows == block.rows
-                            && metadata.max_weight == block.max_weight =>
-                    {
-                        entry.bloom.contains(key)?
-                    }
-                    _ => true,
-                }
-            }
-            None => true,
+        let Some(entry) = state.entries.get_mut(identity) else {
+            return Ok(true);
         };
-        if !present {
-            state.rejected = state.rejected.saturating_add(1);
-        }
+        entry.referenced = true;
+        let bloom = entry.bloom.clone();
         drop(state);
-        Ok(present)
+        if bloom.contains(key)?
+            || bloom.metadata != metadata(&block.first, &block.last, block.rows, block.max_weight)?
+        {
+            return Ok(true);
+        }
+        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
+        state.rejected = state.rejected.saturating_add(1);
+        drop(state);
+        Ok(false)
     }
     pub(super) fn remember<K: BatchData, V: BatchData>(
         &self,
@@ -133,19 +128,8 @@ impl Filters {
         }
         {
             let state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
-            if state.entries.get(&identity).is_some_and(|entry| {
-                entry.bloom.metadata.downcast_ref::<Metadata<K, V>>().is_some_and(|metadata| {
-                    metadata.rows == rows.len()
-                        && rows.first().is_some_and(|row| row.0 == metadata.first)
-                        && rows.last().is_some_and(|row| row.0 == metadata.last)
-                        && metadata.max_weight
-                            == rows
-                                .iter()
-                                .map(|(_, weight)| weight.unsigned_abs())
-                                .max()
-                                .unwrap_or(0)
-                })
-            }) {
+            // Identity includes the verified payload digest, schema and row type.
+            if state.entries.contains_key(&identity) {
                 return Ok(());
             }
         }
@@ -156,12 +140,8 @@ impl Filters {
     }
     fn insert_shared(&self, identity: Identity, bloom: Arc<Bloom>) -> Result<()> {
         let charge = std::mem::size_of::<(Identity, Cached)>()
-            .checked_add(3 * std::mem::size_of::<usize>())
-            .context("filter identity charge overflow")?
-            .checked_add(identity.1.capacity())
-            .and_then(|n| n.checked_add(identity.2.capacity()))
+            .checked_add(std::mem::size_of::<Bloom>() + 2 * std::mem::size_of::<usize>())
             .and_then(|n| n.checked_add(bloom.bits.capacity().checked_mul(8)?))
-            .and_then(|n| n.checked_add(bloom.metadata_bytes))
             .context("filter cache charge overflow")?;
         if let Some(pool) = &self.capacity
             && !pool.retain(bloom.clone(), charge)?
@@ -181,7 +161,7 @@ impl Filters {
         while state.bytes > self.bytes - charge || state.entries.len() >= self.entries {
             evict(&mut state)?;
         }
-        state.entries.insert(Arc::new(identity), Cached { bloom, charge, referenced: false });
+        state.entries.insert(identity, Cached { bloom, charge, referenced: false });
         state.bytes += charge;
         drop(state);
         Ok(())
@@ -195,7 +175,7 @@ impl Filters {
             std::mem::take(&mut state.entries)
         };
         for (identity, entry) in entries {
-            parent.insert_shared(Arc::unwrap_or_clone(identity), entry.bloom)?;
+            parent.insert_shared(identity, entry.bloom)?;
         }
         Ok(())
     }
@@ -212,13 +192,13 @@ fn evict(state: &mut State) -> Result<()> {
     loop {
         state.eviction_steps = state.eviction_steps.saturating_add(1);
         let next = state.hand.as_ref().and_then(|hand| {
-            state.entries.range::<Arc<Identity>, _>((Excluded(hand), Unbounded)).next()
+            state.entries.range::<Identity, _>((Excluded(hand), Unbounded)).next()
         });
         let key = next
             .or_else(|| state.entries.first_key_value())
-            .map(|(key, _)| key.clone())
+            .map(|(key, _)| *key)
             .context("filter eviction without entries")?;
-        state.hand = Some(key.clone());
+        state.hand = Some(key);
         let entry = state.entries.get_mut(&key).context("filter eviction lost entry")?;
         if entry.referenced {
             entry.referenced = false;
@@ -231,7 +211,7 @@ fn evict(state: &mut State) -> Result<()> {
             .range(..key)
             .next_back()
             .or_else(|| state.entries.last_key_value())
-            .map(|(key, _)| key.clone());
+            .map(|(key, _)| *key);
         return Ok(());
     }
 }

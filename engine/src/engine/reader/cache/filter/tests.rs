@@ -368,7 +368,7 @@ fn clock_eviction_work_is_amortized_and_replacements_remain_bounded() -> Result<
     for key in 0..4096_i64 {
         let hash = key.to_string();
         let identity = BlockCache::filter_identity::<i64, i64>("clock", &hash);
-        filters.remember(identity.clone(), &[((key, key), 1)])?;
+        filters.remember(identity, &[((key, key), 1)])?;
         let block = Block {
             pack: 0,
             offset: 0,
@@ -415,6 +415,7 @@ async fn held_probe_heads_reference_synopses_before_clock_pressure() -> Result<(
     let reference = ObjectBatch::write(store.clone(), &input, "a-held", 4096).await?;
     let object =
         ObjectBatch::<i64, i64>::open_with_cache(store, reference, "a-held", cache.clone()).await?;
+    let held = BlockCache::filter_identity::<i64, i64>("a-held", &object.leaf(0).await?.block.hash);
     let trace = crate::engine::trace::TraceSnapshot::empty()
         .append_runs_validated(vec![crate::engine::trace::Run::Object(object)], 1)?;
     let mut probes = trace.probes();
@@ -423,28 +424,24 @@ async fn held_probe_heads_reference_synopses_before_clock_pressure() -> Result<(
     let _prepared = probes.prepare_key(&3, 128 * 1024).await?;
     cache.insert("zz-pressure", "pressure".into(), Arc::new(vec![((200_i64, 0_i64), 1)]), 16)?;
     let state = cache.filters.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
-    assert!(state.entries.keys().any(|identity| identity.1 == "a-held"));
-    assert!(!state.entries.keys().any(|identity| identity.1 == "z-cold"));
+    assert!(state.entries.contains_key(&held));
+    assert!(
+        !state.entries.contains_key(&BlockCache::filter_identity::<i64, i64>("z-cold", "cold"))
+    );
     assert_eq!(state.rejected, 1);
     drop(state);
     Ok(())
 }
 
 #[test]
-fn metadata_size_count_preserves_unbounded_json_charge() -> Result<()> {
+fn exclusion_digest_binds_even_wide_tuple_fences() -> Result<()> {
     for text in ["quoted\"\nλ".to_owned(), "x".repeat(4 * 1024 * 1024)] {
-        let large = text.len() > 1024;
         let rows = vec![((7_i64, text), -3_i64)];
         let bloom = Bloom::new(&rows)?;
-        let metadata = bloom
-            .metadata
-            .downcast_ref::<super::Metadata<i64, String>>()
-            .context("missing filter metadata")?;
-        let encoded = serde_json::to_vec(metadata)?;
-        if large {
-            assert!(encoded.len() > crate::engine::reader::bounded::MAX_BYTES);
-        }
-        assert_eq!(bloom.metadata_bytes, std::mem::size_of_val(metadata) + encoded.len());
+        let row = &rows[0].0;
+        assert_eq!(bloom.metadata, super::metadata(row, row, 1, 3)?);
+        assert_ne!(bloom.metadata, super::metadata(row, row, 1, 2)?);
+        assert_ne!(bloom.metadata, super::metadata(row, &(8, String::new()), 1, 3)?);
     }
     Ok(())
 }

@@ -213,7 +213,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             let pack = Pack {
                 path: self.data_pack_path(&digest),
                 bytes: u64::try_from(bounded::MAX_BYTES)?,
-                hash: digest,
             };
             let (root, packed) =
                 super::index::build(&self.schema, self.limits.index_bytes, &[pack], &[single])
@@ -248,18 +247,17 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         // them in the bounded cache avoids pinning every page until the pack PUT.
         // Neither a reference nor durable progress escapes before both PUTs.
         if self.cache.retains_output()? {
-            self.cache.insert(
-                &self.schema,
-                block.hash.clone(),
-                Arc::new(self.rows.clone()),
-                decoded.len(),
-            )?;
+            self.previous = Some(block.last.clone());
+            let mut rows = std::mem::take(&mut self.rows);
+            rows.shrink_to_fit();
+            self.cache.insert(&self.schema, block.hash.clone(), Arc::new(rows), decoded.len())?;
+        } else {
+            self.previous = self.rows.pop().map(|row| row.0);
+            self.rows.clear();
         }
         self.fence_bytes =
             self.fence_bytes.checked_add(bytes).context("streaming fence bytes overflow")?;
         self.blocks.push(block);
-        self.previous = self.rows.pop().map(|row| row.0);
-        self.rows.clear();
         self.row_bytes = 2;
         Ok(())
     }
@@ -301,7 +299,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             }
         }
         *self.packs.get_mut(index).context("missing pending pack slot")? =
-            Pack { path: self.data_pack_path(&pack.hash), ..pack };
+            Pack { path: self.data_pack_path(pack.digest()), ..pack };
         Ok(())
     }
     fn placeholder_pack(&self) -> Result<Pack> {
@@ -309,7 +307,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         Ok(Pack {
             path: self.data_pack_path(&digest),
             bytes: u64::try_from(super::compression::STORED_LIMIT)?,
-            hash: digest,
         })
     }
     async fn reuse(&mut self, leaf: super::index::Leaf<(K, V)>) -> Result<()> {

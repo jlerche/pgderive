@@ -477,13 +477,25 @@ async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()>
         let batch =
             Batch::from_updates((0..rows).map(|n| ((n / 3, n), if n % 2 == 0 { -2 } else { 3 })))?;
         let root = ObjectBatch::write(store.clone(), &batch, "fanout-boundary", 1).await?;
+        let inline = rows <= fanout + 1;
+        assert_eq!(
+            store.puts.load(std::sync::atomic::Ordering::SeqCst),
+            if inline { 2 } else { 3 }
+        );
+        let remote: Arc<dyn object_store::ObjectStore> = store.clone();
+        assert_eq!(root.dependencies(&remote).await?.len(), if inline { 1 } else { 2 });
+        let reads = store.reads.load(std::sync::atomic::Ordering::SeqCst);
         let object = ObjectBatch::<i64, i64>::open_with_cache(
-            store,
+            store.clone(),
             root,
             "fanout-boundary",
             Arc::new(BlockCache::new(1, 1)),
         )
         .await?;
+        assert_eq!(object.index.pack.is_none(), inline);
+        if inline {
+            assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst) - reads, 1);
+        }
         let mut cursor = object.cursor().await?;
         let mut actual = Vec::new();
         while let Some((key, value, weight)) = cursor.current() {

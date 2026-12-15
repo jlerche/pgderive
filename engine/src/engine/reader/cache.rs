@@ -11,9 +11,7 @@ pub use range::{ReadAhead, ReadGuard};
 type SharedRows<K, V> = Arc<Vec<Entry<K, V>>>;
 
 type Rows = dyn Any + Send + Sync;
-// Row identity is canonical JSON after decompression.
-const ROW_CODEC: &str = "canonical-json-rows-v1";
-type Identity = (&'static str, String, String, TypeId);
+type Identity = (String, String, TypeId);
 
 /// Shared verified decoded blocks. Charges include vector storage and encoded
 /// payload length as a heap estimate; they are not an allocator or RSS bound.
@@ -234,15 +232,19 @@ impl BlockCache {
         hash: &str,
     ) -> Result<Option<SharedRows<K, V>>> {
         let state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
-        let identity =
-            (ROW_CODEC, schema.to_owned(), hash.to_owned(), TypeId::of::<Vec<Entry<K, V>>>());
+        let identity = (schema.to_owned(), hash.to_owned(), TypeId::of::<Vec<Entry<K, V>>>());
         let rows = state.blocks.get(&identity).map(|entry| entry.rows.clone());
         drop(state);
         rows.map(|rows| rows.downcast().map_err(|_| anyhow::anyhow!("cache type mismatch")))
             .transpose()
     }
-    fn filter_identity<K: BatchData, V: BatchData>(schema: &str, hash: &str) -> Identity {
-        (ROW_CODEC, schema.into(), hash.into(), TypeId::of::<Vec<Entry<K, V>>>())
+    fn filter_identity<K: BatchData, V: BatchData>(schema: &str, hash: &str) -> filter::Identity {
+        use sha2::{Digest as _, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(schema.len().to_le_bytes());
+        digest.update(schema.as_bytes());
+        digest.update(hash.as_bytes());
+        (TypeId::of::<Vec<Entry<K, V>>>(), digest.finalize().into())
     }
     pub(super) fn may_contain_key<K: BatchData, V: BatchData>(
         &self,
@@ -315,8 +317,7 @@ impl BlockCache {
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
         state.clock = state.clock.saturating_add(1);
         let clock = state.clock;
-        let identity =
-            (ROW_CODEC, schema.to_owned(), hash.to_owned(), TypeId::of::<Vec<Entry<K, V>>>());
+        let identity = (schema.to_owned(), hash.to_owned(), TypeId::of::<Vec<Entry<K, V>>>());
         let mut previous = None;
         let rows = state.blocks.get_mut(&identity).map(|entry| {
             previous = Some(entry.accessed);
@@ -362,7 +363,7 @@ impl BlockCache {
             return Ok(());
         }
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
-        let identity = (ROW_CODEC, schema.to_owned(), hash, TypeId::of::<Vec<Entry<K, V>>>());
+        let identity = (schema.to_owned(), hash, TypeId::of::<Vec<Entry<K, V>>>());
         if self.staged {
             if state.overflowed {
                 return Ok(());
@@ -384,7 +385,7 @@ impl BlockCache {
             && (self.parent.is_none() || self.staged)
             && !rows.is_empty()
         {
-            self.filters.remember(Self::filter_identity::<K, V>(schema, &identity.2), &rows)?;
+            self.filters.remember(Self::filter_identity::<K, V>(schema, &identity.1), &rows)?;
         }
         state.admit(identity, rows, charge, (self.bytes, self.entries))
     }

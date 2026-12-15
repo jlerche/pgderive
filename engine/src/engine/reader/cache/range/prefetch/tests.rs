@@ -379,18 +379,13 @@ async fn cached_groups_do_not_block_later_independent_misses() -> Result<()> {
     ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = MIN_WINDOW_BYTES;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
     let bytes = vec![1; 1024];
-    let hash = crate::engine::reader::format::hash(&bytes);
+
     let mut stripes = BTreeSet::new();
     for index in 0..concurrency * 8 {
         let mut attempt = 0;
         let pack = loop {
-            let pack = Pack {
-                path: format!("interleave/{index:03}/{attempt}"),
-                hash: hash.clone(),
-                bytes: 1024,
-            };
-            let identity =
-                (pack.path.clone(), hash.clone(), 0, 1024, u64::try_from(MIN_WINDOW_BYTES)?);
+            let pack = Pack { path: format!("interleave/{index:03}/{attempt}"), bytes: 1024 };
+            let identity = (pack.clone(), 0, u64::try_from(MIN_WINDOW_BYTES)?);
             if index % 8 != 0 || stripes.insert(Ranges::stripe(&identity)?) {
                 break pack;
             }

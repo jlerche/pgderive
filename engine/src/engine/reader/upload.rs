@@ -150,7 +150,8 @@ mod tests {
                 .map(|(_, _, n)| n),
             Some(3)
         );
-        assert!(store.reads.load(Ordering::SeqCst) >= 3);
+        // One root GET and one payload GET. Neither needs a separate HEAD.
+        assert_eq!(store.reads.load(Ordering::SeqCst), 2);
         store.delete(&Path::from(root.path())).await?;
         assert!(ObjectBatch::<i64, i64>::open(store, root, "probe").await.is_err());
         Ok(())

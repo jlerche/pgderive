@@ -56,11 +56,7 @@ pub(super) async fn put(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<
 
 async fn upload(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<Pack> {
     let digest = hash(&bytes);
-    let pack = Pack {
-        path: format!("pgderive/pack/{digest}"),
-        bytes: u64::try_from(bytes.len())?,
-        hash: digest,
-    };
+    let pack = Pack { path: format!("pgderive/pack/{digest}"), bytes: u64::try_from(bytes.len())? };
     bounded::put(store, &pack.path, bytes).await?;
     Ok(pack)
 }

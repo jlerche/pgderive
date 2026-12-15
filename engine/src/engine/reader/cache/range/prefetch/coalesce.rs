@@ -40,10 +40,8 @@ pub(super) fn adjacent(left: (&Identity, &Planned), right: (&Identity, &Planned)
         && window.bytes.is_none()
         && Arc::ptr_eq(&prior.store, &window.store)
         && last.0 == next.0
-        && last.1 == next.1
-        && last.3 == next.3
-        && last.2.checked_add(u64::try_from(prior.length)?).context("read group overflow")?
-            == next.2)
+        && last.1.checked_add(u64::try_from(prior.length)?).context("read group overflow")?
+            == next.1)
 }
 pub(super) fn missing_after(
     windows: &std::collections::BTreeMap<Identity, Planned>,
@@ -154,12 +152,12 @@ impl Group {
         let (first, request) = &self.windows[span.start];
         let (last, tail) = &self.windows[span.end - 1];
         let end =
-            last.2.checked_add(u64::try_from(tail.length)?).context("coalesced end overflow")?;
-        let bytes = self.ranges.load(&request.store, &first.0, first.2..end).await?;
-        ensure!(u64::try_from(bytes.len())? == end - first.2, "coalesced range length mismatch");
+            last.1.checked_add(u64::try_from(tail.length)?).context("coalesced end overflow")?;
+        let bytes = self.ranges.load(&request.store, &first.0.path, first.1..end).await?;
+        ensure!(u64::try_from(bytes.len())? == end - first.1, "coalesced range length mismatch");
         for index in span {
             let (identity, window) = &self.windows[index];
-            let start = usize::try_from(identity.2 - first.2)?;
+            let start = usize::try_from(identity.1 - first.1)?;
             let part = bytes
                 .get(start..start + window.length)
                 .context("coalesced window outside response")?;
@@ -189,7 +187,11 @@ mod tests {
             (100_000, 100_000, true),
             (196_608, 65_536, false),
         ] {
-            let identity = ("pack".into(), "digest".into(), start, 300_000, length);
+            let identity = (
+                crate::engine::reader::format::Pack { path: "pack".into(), bytes: 300_000 },
+                start,
+                length,
+            );
             let window = Planned {
                 store: store.clone(),
                 bytes: cached.then(|| Arc::new(vec![0; 100_000])),

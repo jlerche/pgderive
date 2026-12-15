@@ -6,14 +6,13 @@ use std::borrow::Borrow;
 
 pub(super) const TARGET_OBJECT_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pack {
     // Required field rename makes the global data-location codec a hard cutover.
     #[serde(rename = "file")]
     pub(super) path: String,
     pub(super) bytes: u64,
-    pub(super) hash: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,7 +42,6 @@ pub(super) fn pack_bytes() -> Result<usize> {
     super::bounded::encoded_len(&Pack {
         path: format!("pgderive/pack/{digest}"),
         bytes: u64::try_from(super::compression::STORED_LIMIT)?,
-        hash: digest,
     })
 }
 pub(super) fn hash(bytes: &[u8]) -> String {
@@ -116,12 +114,16 @@ pub(super) fn encode_block<T: Clone, W: Borrow<i64>>(
 }
 
 impl Pack {
+    pub(super) fn digest(&self) -> &str {
+        self.path.rsplit_once('/').map_or("", |(_, digest)| digest)
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             self.bytes > 0
                 && self.bytes <= u64::try_from(super::compression::STORED_LIMIT)?
-                && valid_hash(&self.hash)
-                && valid_pack_path(&self.path, &self.hash),
+                && valid_hash(self.digest())
+                && valid_pack_path(&self.path, self.digest()),
             "invalid immutable pack address/size"
         );
         Ok(())
@@ -147,10 +149,14 @@ mod location_tests {
             "path": format!("pgderive/pack/{digest}"), "bytes": 1, "hash": digest,
         });
         assert!(serde_json::from_value::<Pack>(legacy).is_err());
-        let current = Pack { path: format!("pgderive/pack/{digest}"), bytes: 1, hash: digest };
+        let current = Pack { path: format!("pgderive/pack/{digest}"), bytes: 1 };
         let encoded = serde_json::to_value(&current)?;
         assert!(encoded.get("file").is_some());
         assert!(encoded.get("path").is_none());
+        assert!(encoded.get("hash").is_none());
+        let mut duplicate = encoded;
+        duplicate["hash"] = serde_json::json!(digest);
+        assert!(serde_json::from_value::<Pack>(duplicate).is_err());
         Ok(())
     }
 
@@ -159,7 +165,7 @@ mod location_tests {
         let digest = "a".repeat(64);
         let relative = format!("pgderive/pack/{digest}");
         for path in [&relative, &format!("pgderive/upload-v1/good-1/{relative}")] {
-            Pack { path: path.clone(), bytes: 1, hash: digest.clone() }.validate()?;
+            Pack { path: path.clone(), bytes: 1 }.validate()?;
         }
         for path in [
             format!("other/{relative}"),
@@ -169,9 +175,9 @@ mod location_tests {
             format!("pgderive/upload-v1/../{relative}"),
             format!("pgderive/upload-v1/bad/nested/{relative}"),
             format!("pgderive/upload-v1/good-1/{relative}/extra"),
-            format!("pgderive/upload-v1/good-1/pgderive/pack/{}", "b".repeat(64)),
+            format!("pgderive/upload-v1/good-1/pgderive/pack/{}", "B".repeat(64)),
         ] {
-            assert!(Pack { path, bytes: 1, hash: digest.clone() }.validate().is_err());
+            assert!(Pack { path, bytes: 1 }.validate().is_err());
         }
         Ok(())
     }

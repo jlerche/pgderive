@@ -20,7 +20,7 @@ pub(super) async fn packed(store: &Arc<dyn ObjectStore>, size: usize) -> Result<
     let hash = crate::engine::reader::format::hash(&bytes);
     let path = format!("pgderive/pack/{hash}");
     store.put(&Path::from(path.clone()), bytes.into()).await?;
-    Ok(Pack { path, hash, bytes: u64::try_from(size)? })
+    Ok(Pack { path, bytes: u64::try_from(size)? })
 }
 #[tokio::test]
 async fn windows_coalesce_concurrent_reads_cross_boundaries_and_evict() -> Result<()> {
@@ -356,15 +356,9 @@ async fn changing_width_never_retains_duplicate_compressed_covers() -> Result<()
     ranges.fix_width(super::WINDOW_BYTES)?;
     ranges.read(&remote, &pack, 0..1).await?;
     let narrow = super::MIN_WINDOW_BYTES;
-    let key: Identity = (
-        pack.path.clone(),
-        pack.hash.clone(),
-        u64::try_from(narrow * 2)?,
-        pack.bytes,
-        u64::try_from(narrow)?,
-    );
+    let key: Identity = (pack.clone(), u64::try_from(narrow * 2)?, u64::try_from(narrow)?);
     let before = store.reads.load(Ordering::SeqCst);
-    let start = key.2;
+    let start = key.1;
     let cached = ranges.fetch(&remote, key.clone(), start + u64::try_from(narrow)?).await?;
     assert_eq!(cached.len(), narrow);
     assert_eq!(store.reads.load(Ordering::SeqCst), before);
@@ -382,8 +376,7 @@ async fn changing_width_never_retains_duplicate_compressed_covers() -> Result<()
         ranges.read(&remote, &pack, start..start + 1).await?;
     }
     assert_eq!(ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.windows.len(), 2);
-    let key =
-        (pack.path.clone(), pack.hash.clone(), 0, pack.bytes, u64::try_from(super::WINDOW_BYTES)?);
+    let key = (pack.clone(), 0, u64::try_from(super::WINDOW_BYTES)?);
     ranges.retain(key, Window::new(Arc::new(vec![0; super::WINDOW_BYTES])))?;
     let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
     assert_eq!(state.windows.len(), 1);
@@ -409,7 +402,7 @@ async fn fractional_budget_keeps_prefetch_and_cached_cover_on_the_same_ladder() 
         let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
         assert!(ranges.widths().contains(&state.width));
         for identity in state.windows.keys() {
-            assert!(ranges.widths().contains(&usize::try_from(identity.4)?));
+            assert!(ranges.widths().contains(&usize::try_from(identity.2)?));
         }
         assert!(state.policy.usage() <= budget);
         drop(state);

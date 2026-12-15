@@ -47,7 +47,7 @@ fn filters_can_reclaim_their_own_previous_entries() -> Result<()> {
     let probe = Pool::new(8192, 8192)?;
     let first = cache(&probe, "alice")?;
     first.filters.remember(
-        ("schema", "first".into(), "frame".into(), std::any::TypeId::of::<(i64, i64)>()),
+        BlockCache::filter_identity::<i64, i64>("first", "frame"),
         &[((1_i64, 2_i64), 1)],
     )?;
     let charge = probe.stats()?.used;
@@ -55,11 +55,11 @@ fn filters_can_reclaim_their_own_previous_entries() -> Result<()> {
     let pool = Pool::new(charge, charge)?;
     let owner = cache(&pool, "alice")?;
     owner.filters.remember(
-        ("schema", "first".into(), "frame".into(), std::any::TypeId::of::<(i64, i64)>()),
+        BlockCache::filter_identity::<i64, i64>("first", "frame"),
         &[((1_i64, 2_i64), 1)],
     )?;
     owner.filters.remember(
-        ("schema", "other".into(), "frame".into(), std::any::TypeId::of::<(i64, i64)>()),
+        BlockCache::filter_identity::<i64, i64>("other", "frame"),
         &[((3_i64, 4_i64), 1)],
     )?;
     assert_eq!(owner.filters.stats()?.1, 1);

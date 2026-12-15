@@ -4,7 +4,7 @@ use super::{
     index::{Address, Authenticated, Leaf, Node, Root},
 };
 use anyhow::{Context, Result, ensure};
-use object_store::{ObjectStore, ObjectStoreExt, path::Path};
+use object_store::{ObjectStore, path::Path};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 type IndexLeaf<K, V> = (usize, Arc<Node<(K, V)>>);
@@ -83,8 +83,7 @@ impl ObjectRef {
             "invalid index byte limit"
         );
         let path = Path::from(self.path.as_str());
-        ensure!(store.head(&path).await?.size == self.bytes, "root size mismatch");
-        let bytes = store.get_range(&path, 0..self.bytes).await?;
+        let bytes = super::bounded::get(store, &path, self.bytes).await?;
         ensure!(hash_matches(&bytes, &self.hash), "root checksum mismatch");
         Ok(serde_json::from_slice(&super::compression::decode(&bytes)?)?)
     }
@@ -152,7 +151,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             .take()
             .map(|node| {
                 let address = root.node.as_ref().context("missing generated node address")?;
-                Authenticated::new(Arc::new(node), address, address.length).map(Arc::new)
+                Authenticated::from_validated(Arc::new(node), address).map(Arc::new)
             })
             .transpose()?;
         super::index::warm(&cache.index, &root, &packed).await?;
@@ -203,7 +202,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         index.validate()?;
         if let Some(pack) = &index.pack {
             ensure!(
-                pack.path == format!("pgderive/pack/{}", pack.hash),
+                pack.path == format!("pgderive/pack/{}", pack.digest()),
                 "qualified index pack path"
             );
         }

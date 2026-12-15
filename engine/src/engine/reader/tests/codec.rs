@@ -20,6 +20,26 @@ async fn raw_root(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<Object
     Ok(reference)
 }
 
+async fn append_byte(store: &Arc<dyn ObjectStore>, path: &Path) -> Result<()> {
+    let mut extended = store.get(path).await?.bytes().await?.to_vec();
+    extended.push(0);
+    store.put(path, extended.into()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn gc_rejects_trailing_bytes_after_an_authenticated_index_pack() -> Result<()> {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let batch = crate::engine::Batch::from_updates((0..128).map(|key| ((key, key), 1)))?;
+    let reference = ObjectBatch::write(store.clone(), &batch, "tuple", 1).await?;
+    let root = reference.read_root::<serde_json::Value>(&store).await?;
+    let pack = root.pack.ok_or_else(|| anyhow::anyhow!("expected external index"))?;
+    assert_eq!(reference.dependencies(&store).await?.len(), 2);
+    append_byte(&store, &Path::from(pack.path)).await?;
+    assert!(reference.dependencies(&store).await.is_err());
+    Ok(())
+}
+
 #[tokio::test]
 async fn typed_and_gc_readers_reject_plain_and_oversized_roots() -> Result<()> {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
@@ -27,6 +47,9 @@ async fn typed_and_gc_readers_reject_plain_and_oversized_roots() -> Result<()> {
     let valid = root(&store, plain.clone()).await?;
     ObjectBatch::<i64, i64>::open(store.clone(), valid.clone(), "tuple").await?;
     assert!(valid.dependencies(&store).await?.is_empty());
+    append_byte(&store, &Path::from(valid.path())).await?;
+    assert!(ObjectBatch::<i64, i64>::open(store.clone(), valid.clone(), "tuple").await.is_err());
+    assert!(valid.dependencies(&store).await.is_err());
     let mut oversized = valid;
     oversized.bytes = u64::try_from(super::super::bounded::MAX_BYTES)? + 1;
     let raw = raw_root(&store, plain).await?;

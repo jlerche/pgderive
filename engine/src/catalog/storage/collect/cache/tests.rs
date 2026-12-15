@@ -21,10 +21,10 @@ async fn verified_dependencies_are_reused_and_only_current_roots_are_marked() ->
     let mut cache = GcCache::default();
     let before = store.reads.load(Ordering::SeqCst);
     let first = cache.mark_snapshot(&remote, vec![reference.clone()], GcLimits::default()).await?;
-    // Root, packed index, and one data pack. Authentication HEADs and reads the root,
-    // then authenticates every branch/leaf from one bounded index-pack GET.
+    // Mark the root, index and data pack with exactly two bounded GETs.
+    // The payload stays cold and neither GET needs a separate HEAD.
     assert_eq!(first.len(), 3);
-    assert_eq!(store.reads.load(Ordering::SeqCst) - before, 3);
+    assert_eq!(store.reads.load(Ordering::SeqCst) - before, 2);
     for _ in 0..10 {
         assert_eq!(
             cache
@@ -37,13 +37,13 @@ async fn verified_dependencies_are_reused_and_only_current_roots_are_marked() ->
             first
         );
     }
-    assert_eq!(store.reads.load(Ordering::SeqCst) - before, 3);
+    assert_eq!(store.reads.load(Ordering::SeqCst) - before, 2);
     assert!(cache.bytes <= cache.limit);
     assert!(cache.mark_snapshot(&remote, vec![], GcLimits::default()).await?.is_empty());
     assert_eq!(cache.bytes, 0);
     assert!(cache.entries.is_empty());
     assert_eq!(cache.mark_snapshot(&remote, vec![reference], GcLimits::default()).await?, first);
-    assert_eq!(store.reads.load(Ordering::SeqCst) - before, 6);
+    assert_eq!(store.reads.load(Ordering::SeqCst) - before, 4);
     Ok(())
 }
 #[tokio::test]
