@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**50/100 for the ordered reader below.** This is a
+**60/100 at engine revision `8843021`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -30,8 +30,8 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 0 | Optimized `steady` passes both controls and all fixed-work growth limits |
 | Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
-| Live churn | 5 | 0 | Default `churn` qualification at constant cardinality |
-| Live recovery | 5 | 0 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
+| Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
+| Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
 | Extended operation | 5 | 0 | Repeat the qualified load through a 24-hour growing-state run with GC, resource, native and durability checks |
 
@@ -248,4 +248,47 @@ See `engine/artifacts/fast-validation/ordered2-*` for individual checks.
 The full gate passed 1,023 Rust tests with 96.86% line coverage and 968
 worker results including COMMIT faults, process kills and restart. See
 `engine/artifacts/ordered2-full.log` and `worker/run-GbO0i05A`. The earlier
-live growth failure remains open. No live soak points are credited.
+live growth failure remains open.
+
+## Live qualification at `8843021` (2026-12-14)
+
+Each default 600-second profile ran separately on the same release binary.
+See `engine/artifacts/performance/ordered-{recovery,churn,growth}/` for
+manifests, samples and qualifications. All three use latency-injected local
+object storage, PostgreSQL and one aggregate circuit.
+
+**Recovery passed.** Source traffic continued across both witnessed deaths.
+During ingestion the worker caught up in 4.22 seconds. During a held checkpoint
+PUT it caught up in 6.73 seconds. Both kept the same slot and preserved the
+unchanged sink rows. The run processed 600,127 changes, matched native results,
+and drained checkpoint and publication to 5,147 with an empty journal and safe
+acknowledgement. Peak retained WAL was 26,109,576 bytes.
+
+**Churn passed.** Source cardinality held at 12,001 through 600,127 changes.
+Early and late p95 sink visibility measured 15.51 and 15.29 ms. CPU cost was
+22.10 and 22.41 µs/change. Neither interval issued Class B requests.
+Peak RSS was 57,626,624 bytes. Final native equality passed and checkpoint and
+publication drained to 5,613 with an empty journal and safe acknowledgement.
+
+**Growth failed.** Cardinality grew 2.20× across the comparison windows.
+Four checkpoints each completed two merges of at least 65,536 input rows.
+The run processed 600,127 changes, matched PostgreSQL, and drained to 5,229
+with an empty journal and safe acknowledgement. Absolute freshness passed,
+but the same seven growth checks failed as on `58d7a09`. Peak RSS reached
+309,301,248 bytes. Both failure snapshots are in `ordered-growth/candidate/`.
+
+| Failed metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 27 | 56 | 41.5 |
+| Sink visibility p95 (ms) | 47.03 | 77.09 | 71.54 |
+| CPU (µs/change) | 66.10 | 109.48 | 82.72 |
+| Pending changes | 0 | 1,001 | 1,000 |
+| Preparation including object I/O (µs/change) | 35.05 | 69.04 | 43.92 |
+| Class B requests per million changes | 446.1 | 686.6 | 564.3 |
+| Response bytes per change | 24.86 | 53.03 | 37.28 |
+
+Two upload reuse experiments were discarded. Warming every fitting pack
+increased reads at 524,288 rows from 503 to 644 and bytes from 21,965,790
+to 44,327,730. Using only estimated spare capacity still took 517 reads
+and 22,278,281 bytes. See `fast-validation/pack-warm*` and
+`fast-validation/pack-spare*` under the artifact root.
