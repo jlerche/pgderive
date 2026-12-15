@@ -48,9 +48,11 @@ even when the shared pool declines optional admission. Ordinary demand
 buffers, private scans, upload buffers and allocator overhead remain
 outside these credits. They cannot
 establish an RSS ceiling. Scans can borrow resident windows without
-promoting them. Writers retain negative key filters independently of
-decoded output workspace overflow. The filters remain private until
-promotion and obey their existing entry and byte limits.
+promoting them. Writers reuse their row buffer after encoding each block.
+Generated key filters share a private workspace across sibling uploads until
+successful promotion and obey the existing entry and byte limits. Only a
+foreground read can admit decoded rows. This avoids a second decoded cache
+during maintenance at the cost of decoding generated pages on first use.
 
 Window identity includes qualified pack path, content hash, trusted pack length
 and aligned offset. Windows can contain not-yet-used bytes, so they are not a

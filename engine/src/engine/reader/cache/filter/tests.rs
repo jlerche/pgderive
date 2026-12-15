@@ -148,7 +148,7 @@ async fn exclusions_survive_page_eviction_without_changing_weighted_identity() -
     Ok(())
 }
 #[tokio::test]
-async fn generated_filters_survive_decoded_workspace_overflow() -> Result<()> {
+async fn generated_filters_keep_decoded_pages_out_of_uploads() -> Result<()> {
     let store = Arc::new(Store::unpaced());
     let cache = Arc::new(BlockCache::new(8192, 1));
     let staged = BlockCache::output(cache.clone());
@@ -156,7 +156,9 @@ async fn generated_filters_survive_decoded_workspace_overflow() -> Result<()> {
     let mut object =
         ObjectBatch::write_resident(store.clone(), &rows, "staged", (None, 2), staged.clone())
             .await?;
-    assert_eq!(staged.stats()?.entries, 1);
+    assert_eq!(staged.stats()?.entries, 0);
+    assert_eq!(object.read(0).await?.len(), 2);
+    assert_eq!(staged.stats()?.entries, 0);
     assert_eq!(staged.stats()?.filter_entries, 3);
     assert_eq!(cache.stats()?.filter_entries, 0);
     staged.promote()?;
@@ -498,6 +500,9 @@ async fn verified_point_head_reuses_bytes_and_preserves_spanning_values() -> Res
     )?;
     let object =
         ObjectBatch::write_resident(store, &batch, "spans", (None, 64), cache.clone()).await?;
+    // Start with a fully decoded second page. Crossing the boundary
+    // must reuse it without decoding the first page again.
+    object.read(1).await?;
     let block = object.leaf(0).await?.block;
     assert!(cache.peek::<i64, i64>("spans", &block.hash)?.is_none());
     {
@@ -559,5 +564,31 @@ async fn verified_lookup_survives_cache_admission_pressure() -> Result<()> {
     assert!(pinned.live_bytes > 1024 && pinned.decoded_rows < 128);
     drop(cursor);
     assert_eq!(cache.stats()?.live_bytes, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn full_reads_track_uncredited_pins_until_release() -> Result<()> {
+    let pool = crate::engine::capacity::Pool::new(1024, 1024)?;
+    let cache = Arc::new(BlockCache::new(8192, 1).with_capacity(Some(pool.tenant("small")))?);
+    let batch = Batch::from_updates((0..128_i64).map(|n| ((n, n), 1)))?;
+    let mut object = ObjectBatch::write_resident(
+        Arc::new(Store::unpaced()),
+        &batch,
+        "small",
+        (None, 128),
+        cache.clone(),
+    )
+    .await?;
+    for reader in [BlockCache::output(cache.clone()), cache] {
+        object.share_cache(reader.clone());
+        let rows = object.read(0).await?;
+        let held = reader.stats()?;
+        assert_eq!(held.entries, 0);
+        assert!(held.live_bytes > 1024);
+        assert_eq!(held.pins, 1);
+        drop(rows);
+        assert_eq!(reader.stats()?.live_bytes, 0);
+    }
     Ok(())
 }

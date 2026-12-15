@@ -37,7 +37,6 @@ struct State {
     live: Vec<(Weak<Rows>, usize)>,
     stats: CacheStats,
     clock: u64,
-    overflowed: bool,
 }
 #[derive(Debug)]
 struct Cached {
@@ -388,29 +387,20 @@ impl BlockCache {
             .checked_mul(std::mem::size_of::<Entry<K, V>>())
             .and_then(|bytes| bytes.checked_add(encoded_bytes))
             .context("decoded cache charge overflow")?;
-        if let Some(pool) = &self.capacity
-            && !pool.retain(rows.clone(), charge)?
-        {
+        if self.parent.is_some() {
+            return self.pin(rows, charge);
+        }
+        let rows: Arc<Rows> = rows;
+        let credited = match &self.capacity {
+            Some(pool) => pool.retain(rows.clone(), charge)?,
+            None => true,
+        };
+        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
+        if !credited {
+            state.track(&rows, charge);
             return Ok(());
         }
-        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
         let identity = (schema.to_owned(), hash, TypeId::of::<Vec<Entry<K, V>>>());
-        if self.staged {
-            if state.overflowed {
-                return Ok(());
-            }
-            if state.blocks.contains_key(&identity) {
-                return Ok(());
-            }
-            if charge > self.bytes
-                || state.stats.bytes > self.bytes - charge
-                || state.blocks.len() >= self.entries
-                || self.bytes == 0
-            {
-                state.overflowed = true;
-                return Ok(());
-            }
-        }
         state.admit(identity, rows, charge, (self.bytes, self.entries))
     }
 }

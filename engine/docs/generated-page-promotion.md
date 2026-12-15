@@ -1,4 +1,8 @@
-# Bounded generated-page promotion
+# Historical experiment with decoded page promotion
+
+The current writer warms [compressed ranges](compressed-range-cache.md) and
+stages only key filters. Decoded pages enter the foreground cache on demand.
+The following measurements describe the retired policy.
 
 Generated immutable pages previously used an all-or-nothing decoded workspace:
 if any sibling output exceeded its shared byte or entry budget, every staged

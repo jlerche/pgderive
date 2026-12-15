@@ -245,19 +245,11 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         }
         block.pack = self.payload_pack.context("missing pending data pack")?;
         self.payload.extend_from_slice(&encoded);
-        // These immutable local computations cannot publish membership. Keeping
-        // them in the bounded cache avoids pinning every page until the pack PUT.
-        // Neither a reference nor durable progress escapes before both PUTs.
-        if self.cache.retains_output()? {
-            self.previous = Some(block.last.clone());
-            let mut rows = std::mem::take(&mut self.rows);
-            rows.shrink_to_fit();
-            self.cache.insert(&self.schema, block.hash.clone(), Arc::new(rows), decoded.len())?;
-        } else {
-            self.cache.remember_keys(&self.schema, &block.hash, &self.rows)?;
-            self.previous = self.rows.pop().map(|row| row.0);
-            self.rows.clear();
-        }
+        // The completed pack supplies the compressed cache. Keep only
+        // the verified synopsis and the order boundary while streaming.
+        self.cache.remember_keys(&self.schema, &block.hash, &self.rows)?;
+        self.previous = self.rows.pop().map(|row| row.0);
+        self.rows.clear();
         self.fence_bytes =
             self.fence_bytes.checked_add(bytes).context("streaming fence bytes overflow")?;
         self.blocks.push(block);

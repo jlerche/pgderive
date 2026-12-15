@@ -22,7 +22,7 @@ async fn sample(pages: i64) -> Result<serde_json::Value> {
     let retained = cache.stats()?.entries;
     let before = store.reads.load(Ordering::SeqCst);
     let decoded = cache.stats()?.decoded_rows;
-    // Include a key outside the retained prefix. Every probe must remain exact.
+    assert_eq!(retained, 0);
     for key in 0..pages {
         let cursor = trace.key_cursor(&key).await?;
         assert_eq!(cursor.current(), Some((&key, &key, 1)));
@@ -85,15 +85,18 @@ async fn unrelated_hot_arrangement_survives_fitting_generated_output() -> Result
     let hot_memory =
         TraceSnapshot::from_runs(vec![Run::Memory(Arc::new(hot_batch.clone()))], 0, 1)?;
     let hot = hot_writer.compact(&hot_memory).await?;
-    assert_eq!(cache.stats()?.entries, 4);
+    assert_eq!(cache.stats()?.entries, 0);
     assert_eq!(hot.materialize().await?, hot_batch);
+    assert_eq!(cache.stats()?.entries, 4);
     let output_writer =
         Arrangement::<i64, i64>::new(store.clone(), "output".into(), 1)?.with_cache(cache.clone());
     let output = Batch::from_updates((10..14).map(|key| ((key, key), 1)))?;
     let memory = TraceSnapshot::from_runs(vec![Run::Memory(Arc::new(output.clone()))], 0, 1)?;
     let output = output_writer.compact(&memory).await?;
     let reads = store.reads.load(Ordering::SeqCst);
+    let decoded = cache.stats()?.decoded_rows;
     assert_eq!(hot.materialize().await?, hot_batch);
+    assert_eq!(cache.stats()?.decoded_rows, decoded);
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
     assert_eq!(output.materialize().await?, memory.materialize().await?);
     Ok(())
