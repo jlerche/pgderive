@@ -67,7 +67,9 @@ impl ReadAhead {
             {
                 self.planning_steps += 1;
             }
-            let Some((identity, window)) = self.cover(store, pack, position..requested.end)? else {
+            let Some((identity, window)) =
+                self.cover(store, pack, position..requested.end, position != requested.start)?
+            else {
                 return Ok(false);
             };
             let end = identity
@@ -133,14 +135,19 @@ impl ReadAhead {
         store: &Arc<dyn ObjectStore>,
         pack: &Pack,
         request: Range<u64>,
+        continuing: bool,
     ) -> Result<Option<(Identity, Planned)>> {
         let position = request.start;
         // Uploaded windows can be shorter than the aligned fetch width.
         // Reuse planned covers even if the resident copy has been evicted.
-        let start = position.saturating_sub(u64::try_from(super::WINDOW_BYTES)?);
+        // A pinned neighbor may end inside the aligned fetch but before position.
+        let aligned = position / self.width * self.width;
+        let start = aligned.saturating_sub(u64::try_from(super::WINDOW_BYTES)?);
         let keys = (pack.clone(), start, 0)..=(pack.clone(), position, u64::MAX);
+        let mut lower = if continuing { position } else { 0 };
         for (identity, window) in self.windows.range(keys).rev() {
-            if position - identity.1 < u64::try_from(window.length)? {
+            lower = lower.max(identity.1 + u64::try_from(window.length)?);
+            if position < lower {
                 return Ok(Some((identity.clone(), window.clone())));
             }
         }
@@ -149,14 +156,38 @@ impl ReadAhead {
         if let Some((identity, window)) = state.resident(pack, position, position + 1)? {
             return self.cached_cover(store, request, identity.clone(), window).map(Some);
         }
-        drop(state);
         let Some(width) = self.ranges.fitting_width(pack, position, self.width)? else {
             return Ok(None);
         };
-        let start = position / width * width;
-        let end = start.saturating_add(width).min(pack.bytes);
+        // Uploaded packs distribute the tail across their windows. Bound an
+        // aligned miss by the surviving neighbors instead of downloading both
+        // a second time and charging the overlapping bytes to this plan.
+        let mut start = position / width * width;
+        let mut end = start.saturating_add(width).min(pack.bytes);
+        let split = (pack.clone(), position, 0);
+        if let Some((key, window)) = state.windows.range(..split.clone()).next_back()
+            && key.0 == *pack
+        {
+            lower = lower.max(key.1 + u64::try_from(window.bytes.len())?);
+        }
+        start = start.max(lower);
+        for key in [
+            state.windows.range(split.clone()..).next().map(|(key, _)| key),
+            self.windows.range(split..).next().map(|(key, _)| key),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if key.0 == *pack {
+                end = end.min(key.1);
+            }
+        }
+        drop(state);
+        // Keep the ordinary fetch identity for an unclipped pack tail.
+        let span =
+            if end == pack.bytes && start.is_multiple_of(width) { width } else { end - start };
         Ok(Some((
-            (pack.clone(), start, width),
+            (pack.clone(), start, span),
             Planned { store: store.clone(), bytes: None, length: usize::try_from(end - start)? },
         )))
     }

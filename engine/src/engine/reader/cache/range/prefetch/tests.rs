@@ -491,27 +491,64 @@ async fn balanced_upload_windows_survive_eviction_during_planning() -> Result<()
 }
 
 #[tokio::test]
-async fn aligned_misses_overlap_both_warm_neighbors_without_losing_pins() -> Result<()> {
+async fn prefetch_only_downloads_the_gap_between_warm_neighbors() -> Result<()> {
     let store = Arc::new(Store::unpaced());
     let remote: Arc<dyn ObjectStore> = store.clone();
     let size = MIN_WINDOW_BYTES * 2 + 1;
     let pack = packed(&remote, size).await?;
     let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 5, 16));
     let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
-    ranges.warm(&pack, &data).await?;
     let middle = pack.bytes / 2;
-    ranges.invalidate(&pack, &(middle..middle + 1))?;
+    for evict in [false, true] {
+        ranges.warm(&pack, &data).await?;
+        ranges.invalidate(&pack, &(middle..middle + 1))?;
+        let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
+        if evict {
+            assert!(plan.reserve(&remote, &pack, 0..1)?);
+            assert!(plan.reserve(&remote, &pack, pack.bytes - 1..pack.bytes)?);
+            ranges.reclaim();
+        }
+        let before = store.range_bytes.load(Ordering::SeqCst);
+        let reads = store.reads.load(Ordering::SeqCst);
+        assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
+        assert_eq!(plan.bytes, size);
+        assert!(plan.bytes <= ranges.bytes);
+        ranges.reclaim();
+        let _guard = ReadAhead::load(vec![plan]).await?;
+        assert_eq!(
+            store.range_bytes.load(Ordering::SeqCst) - before,
+            u64::try_from(size.div_ceil(3))?
+        );
+        ranges.reclaim();
+        assert_eq!(ranges.read(&remote, &pack, 0..pack.bytes).await?, data);
+        assert_eq!(store.reads.load(Ordering::SeqCst), reads + 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pinned_neighbor_before_the_lookup_window_still_trims_the_fetch() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let width = super::super::WINDOW_BYTES;
+    let size = width * 5 / 2;
+    let pack = packed(&remote, size).await?;
+    let ranges = Arc::new(Ranges::new(width * 16, 16));
+    let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
+    ranges.warm(&pack, &data).await?;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
-    assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
-    assert_eq!(plan.bytes, 2 * MIN_WINDOW_BYTES + 2 * (size / 3));
-    assert!(plan.bytes <= ranges.bytes);
+    let middle = u64::try_from(size.div_ceil(3))?;
+    assert!(plan.reserve(&remote, &pack, middle..middle + 1)?);
     ranges.reclaim();
+    let end = u64::try_from(width * 2)?;
+    assert!(plan.reserve(&remote, &pack, end - 1..end)?);
     let _guard = ReadAhead::load(vec![plan]).await?;
-    let reads = store.reads.load(Ordering::SeqCst);
-    assert_eq!(reads, 1);
-    ranges.reclaim();
-    assert_eq!(ranges.read(&remote, &pack, 0..pack.bytes).await?, data);
-    assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    assert_eq!(store.range_bytes.load(Ordering::SeqCst), end - 2 * middle);
+    assert_eq!(
+        ranges.read(&remote, &pack, middle..end).await?,
+        data[usize::try_from(middle)?..width * 2]
+    );
+    assert_eq!(store.reads.load(Ordering::SeqCst), 1);
     Ok(())
 }
 
