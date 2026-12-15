@@ -9,7 +9,7 @@ use object_store::ObjectStore;
 use std::{future::Future, sync::Arc};
 use tokio::sync::{mpsc, oneshot};
 
-type Address = (Pack, u64);
+type Address = (Pack, u64, bytes::Bytes);
 struct Request {
     bytes: Vec<u8>,
     reply: oneshot::Sender<Result<Address, UploadFailure>>,
@@ -51,14 +51,15 @@ pub(super) async fn put(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<
         sender.send(Request { bytes, reply }).await.context("pack upload queue closed")?;
         return result.await.context("pack upload response lost")?.map_err(anyhow::Error::new);
     }
-    Ok((upload(store, bytes).await?, 0))
+    let (pack, bytes) = upload(store, bytes).await?;
+    Ok((pack, 0, bytes))
 }
 
-async fn upload(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<Pack> {
+async fn upload(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<(Pack, bytes::Bytes)> {
     let digest = hash(&bytes);
     let pack = Pack { path: format!("pgderive/pack/{digest}"), bytes: u64::try_from(bytes.len())? };
-    bounded::put(store, &pack.path, bytes).await?;
-    Ok(pack)
+    let bytes = bounded::put(store, &pack.path, bytes).await?;
+    Ok((pack, bytes))
 }
 async fn drive(store: Arc<dyn ObjectStore>, mut queue: mpsc::Receiver<Request>) -> Result<()> {
     let mut carry = None;
@@ -82,9 +83,13 @@ async fn drive(store: Arc<dyn ObjectStore>, mut queue: mpsc::Receiver<Request>) 
             bytes.extend_from_slice(&request.bytes);
             replies.push((request.reply, offset));
         }
-        let result = upload(&store, bytes).await.map_err(|error| UploadFailure(Arc::new(error)));
+        let mut result =
+            upload(&store, bytes).await.map_err(|error| UploadFailure(Arc::new(error)));
         for (reply, offset) in replies {
-            let response = result.as_ref().map(|pack| (pack.clone(), offset)).map_err(Clone::clone);
+            let response = result
+                .as_mut()
+                .map(|(pack, bytes)| (pack.clone(), offset, std::mem::take(bytes)))
+                .map_err(|error| error.clone());
             let _closed = reply.send(response);
         }
         // Keep draining after failures so all sibling futures terminate, retaining

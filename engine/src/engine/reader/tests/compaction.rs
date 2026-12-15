@@ -646,3 +646,34 @@ async fn resident_sparse_blocks_move_into_dirty_output_without_reading_the_old_p
     expected.apply(&updates)?;
     cold_oracle(store, &output, &expected).await
 }
+
+#[tokio::test]
+async fn relocation_cannot_multiply_a_small_edit_into_a_full_pack_rewrite() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let cache = Arc::new(BlockCache::new(1024 * 1024, 32));
+    let base = Batch::from_updates((0..1024_i64).map(|n| ((n, n), -2)))?;
+    let original = ObjectBatch::write_resident(
+        store.clone(),
+        &base,
+        SCHEMA,
+        (Some("pgderive/upload-v1/edited"), 32),
+        cache.clone(),
+    )
+    .await?;
+    let delta = Batch::from_updates([((0, 0), 3)])?;
+    let compacted = ObjectBatch::compact_resident(
+        store.clone(),
+        &[Run::Object(original.slice(0..22).await?), Run::Memory(Arc::new(delta.clone()))],
+        SCHEMA,
+        (Some("pgderive/upload-v1/relocated"), limits()),
+        cache,
+    )
+    .await?;
+    let first = compacted[0].leaf(0).await?;
+    assert!(first.pack.bytes > first.block.length);
+    assert!(first.pack.bytes <= first.block.length * 4);
+    assert_eq!(compacted[0].test_packs().await?.len(), 2);
+    let mut expected = Batch::from_updates((0..22 * 32).map(|n| ((n, n), -2)))?;
+    expected.apply(&delta)?;
+    cold_oracle(store, &compacted, &expected).await
+}

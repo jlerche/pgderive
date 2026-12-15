@@ -409,6 +409,28 @@ impl Ranges {
         identity.hash(&mut hash);
         Ok(usize::try_from(hash.finish() % u64::try_from(STRIPES)?)?)
     }
+    pub(in crate::engine::reader) async fn warm(&self, pack: &Pack, bytes: &[u8]) -> Result<()> {
+        if self.entries == 0 || bytes.is_empty() || bytes.len() > self.bytes || self.scan {
+            return Ok(());
+        }
+        let width =
+            self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?.width;
+        let key = (pack.clone(), 0, u64::try_from(width)?);
+        // Skip packs whose own windows would evict one another.
+        let minimum = self.bytes.div_ceil(self.entries);
+        let mut remaining = self.bytes;
+        for chunk in bytes.chunks(width) {
+            let charge = Window::charge(&key, chunk.len()).max(minimum);
+            let Some(left) = remaining.checked_sub(charge) else { return Ok(()) };
+            remaining = left;
+        }
+        for (index, chunk) in bytes.chunks(width).enumerate() {
+            crate::engine::reader::work::spend(chunk.len()).await;
+            let key = (pack.clone(), u64::try_from(index * width)?, u64::try_from(width)?);
+            self.retain(key, Window::new(Arc::new(chunk.to_vec())))?;
+        }
+        Ok(())
+    }
     fn retain(&self, identity: Identity, window: Window) -> Result<()> {
         // Retaining an optional window must not evict the entire query
         // when a live prefetch pin already holds the available credits.

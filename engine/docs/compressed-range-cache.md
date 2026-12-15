@@ -10,7 +10,22 @@ The shared block cache now also retains compressed windows. A foreground page
 miss fetches aligned windows of at most 256 KiB, clamped to the trusted pack size.
 Neighboring pages and subsequent validation reuse those bytes. A page larger than
 the compressed budget uses its original exact range. A disabled cache retains
-nothing and also uses exact range reads. No object format or write path changes.
+nothing and also uses exact range reads.
+
+After a successful immutable data PUT or byte-for-byte collision check, the
+leading writer admits compressed windows for the qualified pack. The same
+byte, entry and shared pool limits apply as for foreground reads. Packs
+whose windows cannot fit together skip admission. Window reuse never
+publishes membership. An index or publication failure can leave disposable
+windows for an unreferenced pack until eviction.
+
+During compaction a writer can copy checksum-verified resident blocks into
+the pending pack when at least a quarter of a source pack is unused by the
+output root. A cold block retains its original address. Even a partial copy
+can avoid future range reads, though it cannot retire the old pack while
+references remain. Copies are limited to three times the new payload and
+the remaining space in the normal pack size limit. This trades extra upload
+bytes for fewer foreground GETs.
 
 Foreground windows have a separate weighted limit of one quarter of the
 decoded byte budget. A 16 MiB decoded cache allows 4 MiB of windows, including
@@ -28,8 +43,10 @@ including cancellation. Independent resident admission can charge the same
 payload again. If extra credits are unavailable the reader stops extending
 the plan and reads any uncovered rows on demand.
 
-These credits exclude ordinary demand buffers, private scans, decoded
-cursor workspace, upload buffers and allocator overhead. They cannot
+Point cursors report live pins for verified raw pages and selected rows
+even when the shared pool declines optional admission. Ordinary demand
+buffers, private scans, upload buffers and allocator overhead remain
+outside these credits. They cannot
 establish an RSS ceiling. Scans can borrow resident windows without
 promoting them. Writers retain negative key filters independently of
 decoded output workspace overflow. The filters remain private until
@@ -38,8 +55,10 @@ promotion and obey their existing entry and byte limits.
 Window identity includes qualified pack path, content hash, trusted pack length
 and aligned offset. Windows can contain not-yet-used bytes, so they are not a
 semantic integrity boundary. Each selected page still passes its exact length,
-SHA-256, decompression limit, canonical order, weights, fences and row-count checks
-before exposure. A failed page checksum invalidates overlapping windows so a
+SHA-256 and decompression checks. A point probe may search a page by row
+offset when a retained filter binds the verified contents to the schema,
+row type, fences, count and weight bound. Otherwise the reader validates
+the full page, including canonical order and weights, before exposure. A failed page checksum invalidates overlapping windows so a
 repair/retry can refetch. Failed or canceled GETs release their flight lock and do
 not admit partial windows. Valid immutable cached bytes may survive a later
 external storage corruption; cold recovery still authenticates storage anew.

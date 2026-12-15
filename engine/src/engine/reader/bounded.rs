@@ -88,18 +88,18 @@ pub(super) async fn get(store: &Arc<dyn ObjectStore>, path: &Path, length: u64) 
     Ok(bytes)
 }
 
-pub(super) async fn put(store: &Arc<dyn ObjectStore>, path: &str, bytes: Vec<u8>) -> Result<()> {
+pub(super) async fn put(store: &Arc<dyn ObjectStore>, path: &str, bytes: Vec<u8>) -> Result<Bytes> {
     let path = Path::from(path);
     let bytes = Bytes::from(bytes);
     let options = PutOptions { mode: PutMode::Create, ..PutOptions::default() };
     match store.put_opts(&path, bytes.clone().into(), options).await {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(bytes),
         Err(object_store::Error::AlreadyExists { .. }) => {
             ensure!(
                 get(store, &path, u64::try_from(bytes.len())?).await? == bytes,
                 "immutable object collision or corruption"
             );
-            Ok(())
+            Ok(bytes)
         }
         Err(error) => Err(error.into()),
     }

@@ -293,7 +293,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         }
         super::work::spend(self.payload.len()).await;
         let bytes = std::mem::take(&mut self.payload);
-        let (pack, offset) = super::packing::put(&self.store, bytes).await?;
+        let (mut pack, offset, uploaded) = super::packing::put(&self.store, bytes).await?;
         let index = self.payload_pack.take().context("missing pending data pack")?;
         for block in &mut self.blocks {
             if block.pack == index {
@@ -301,8 +301,13 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                     block.offset.checked_add(offset).context("shared pack offset overflow")?;
             }
         }
-        *self.packs.get_mut(index).context("missing pending pack slot")? =
-            Pack { path: self.data_pack_path(pack.digest()), ..pack };
+        pack.path = self.data_pack_path(pack.digest());
+        // Sibling payloads share the same cache. Only the leading writer
+        // admits the completed immutable pack, under its qualified path.
+        if offset == 0 {
+            self.cache.ranges.warm(&pack, &uploaded).await?;
+        }
+        *self.packs.get_mut(index).context("missing pending pack slot")? = pack;
         Ok(())
     }
     fn placeholder_pack(&self) -> Result<Pack> {
@@ -356,22 +361,27 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         Ok(())
     }
     // Only the completed root tells us which source packs remain dense.
-    // Copy verified resident fragments into spare space in the pending PUT.
+    // Copy verified resident blocks even if another block is cold. Each
+    // relocated block can then use the new pack without reading the old one.
+    // Cap copied bytes at three times both the new payload and the unused
+    // space in each input pack. Never open an additional PUT for relocation.
     // The ordinal list is bounded by the writer's index block limit.
     async fn repack(&mut self) -> Result<()> {
+        const MAX_AMPLIFICATION: usize = 4;
         if self.reused.is_empty() {
             return Ok(());
         }
         let live = super::index::live_bytes(&self.packs, &self.blocks)?;
+        let limit = self.payload.len().saturating_mul(MAX_AMPLIFICATION).min(TARGET_OBJECT_BYTES);
         for ordinal in self.reused.drain(..) {
             super::work::spend(0).await;
             let block = &mut self.blocks[ordinal];
             let pack = &self.packs[block.pack];
             let range = block.range()?;
             if let Some(target) = self.payload_pack
-                && !pack.dense(live[block.pack])
-                && usize::try_from(block.length)?
-                    <= TARGET_OBJECT_BYTES.saturating_sub(self.payload.len())
+                && live[block.pack]
+                    <= pack.bytes - pack.bytes.div_ceil(u64::try_from(MAX_AMPLIFICATION)?)
+                && usize::try_from(block.length)? <= limit.saturating_sub(self.payload.len())
                 && let Some(bytes) = self.cache.ranges.resident_block(pack, &range)?
             {
                 super::work::spend(bytes.len()).await;

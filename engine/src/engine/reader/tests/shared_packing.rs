@@ -130,3 +130,32 @@ async fn shared_upload_budget_exhaustion_survives_restart_without_more_requests(
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn shared_upload_warms_both_offsets_only_in_its_namespace() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let cache = Arc::new(BlockCache::new(64 * 1024, 1));
+    let namespace = Some("pgderive/upload-v1/packed");
+    let a = Batch::from_updates([((1_i64, 2_i64), -3)])?;
+    let b = Batch::from_updates([((3_i64, 4_i64), 5)])?;
+    let (left, right) = packing::scope(store.clone(), namespace, 2, async {
+        tokio::try_join!(
+            ObjectBatch::write_resident(store.clone(), &a, "left", (namespace, 1), cache.clone()),
+            ObjectBatch::write_resident(store.clone(), &b, "right", (namespace, 1), cache.clone())
+        )
+    })
+    .await?;
+    let first = left.leaf(0).await?;
+    let second = right.leaf(0).await?;
+    assert_eq!(first.pack, second.pack);
+    assert_eq!(first.block.length, second.block.offset);
+    let mut foreign = first.pack.clone();
+    foreign.path = format!("pgderive/upload-v1/other/pgderive/pack/{}", foreign.digest());
+    assert!(cache.ranges.resident_block(&foreign, &first.block.range()?)?.is_none());
+    cache.insert("pressure", "other".into(), Arc::new(vec![((0_i64, 0_i64), 1)]), 16)?;
+    let reads = store.reads.load(Ordering::SeqCst);
+    assert_eq!(left.read(0).await?, a.shared_entries());
+    assert_eq!(right.read(0).await?, b.shared_entries());
+    assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    Ok(())
+}
