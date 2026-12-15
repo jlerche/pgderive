@@ -12,33 +12,37 @@ use std::{
 
 // Bind exclusions to the verified tuple fences and statistics without pinning
 // two full application rows (or their native views) per cached page.
-fn metadata<T: serde::Serialize>(
-    first: &T,
-    last: &T,
+pub(super) fn identity<T: serde::Serialize + 'static>(
+    schema: &str,
+    block: &crate::engine::reader::format::Block<T>,
+) -> Result<Identity> {
+    digest(schema, &block.hash, (&block.first, &block.last), block.rows, block.max_weight)
+}
+fn digest<T: serde::Serialize + 'static>(
+    schema: &str,
+    hash: &str,
+    (first, last): (&T, &T),
     rows: usize,
     max_weight: u64,
-) -> Result<[u8; 32]> {
+) -> Result<Identity> {
     let mut digest = Sha256::new();
+    digest.update(schema.len().to_le_bytes());
+    digest.update(schema.as_bytes());
+    digest.update(hash.len().to_le_bytes());
+    digest.update(hash.as_bytes());
     serde_json::to_writer(&mut digest, &(first, last, rows, max_weight))?;
-    Ok(digest.finalize().into())
+    Ok((std::any::TypeId::of::<T>(), digest.finalize().into()))
 }
 #[derive(Debug, Clone)]
 pub(super) struct Bloom {
     bits: Vec<u64>,
-    metadata: [u8; 32],
 }
 impl Bloom {
     pub(super) fn new<K: BatchData, V: BatchData>(
         rows: &[crate::engine::reader::Entry<K, V>],
     ) -> Result<Self> {
         let words = rows.len().checked_mul(10).context("filter size overflow")?.div_ceil(64).max(1);
-        let metadata = metadata(
-            &rows.first().context("empty filter page")?.0,
-            &rows.last().context("empty filter page")?.0,
-            rows.len(),
-            rows.iter().map(|(_, weight)| weight.unsigned_abs()).max().unwrap_or(0),
-        )?;
-        let mut bloom = Self { bits: vec![0; words], metadata };
+        let mut bloom = Self { bits: vec![0; words] };
         for ((key, _), _) in rows {
             for (word, mask) in bloom.positions(key)? {
                 bloom.bits[word] |= mask;
@@ -95,23 +99,11 @@ impl Filters {
     pub(super) const fn enabled(&self) -> bool {
         self.bytes > 0 && self.entries > 0
     }
-    pub(super) fn verified<K: BatchData, V: BatchData>(
-        &self,
-        identity: &Identity,
-        block: &crate::engine::reader::format::Block<(K, V)>,
-    ) -> Result<bool> {
+    pub(super) fn verified(&self, identity: &Identity) -> Result<bool> {
         let state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
-        let Some(entry) = state.entries.get(identity) else { return Ok(false) };
-        let digest = entry.bloom.metadata;
-        drop(state);
-        Ok(digest == metadata(&block.first, &block.last, block.rows, block.max_weight)?)
+        Ok(state.entries.contains_key(identity))
     }
-    pub(super) fn contains<K: BatchData, V: BatchData>(
-        &self,
-        identity: &Identity,
-        key: &K,
-        block: &crate::engine::reader::format::Block<(K, V)>,
-    ) -> Result<bool> {
+    pub(super) fn contains(&self, identity: &Identity, key: &impl Hash) -> Result<bool> {
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
         let Some(entry) = state.entries.get_mut(identity) else {
             return Ok(true);
@@ -119,9 +111,7 @@ impl Filters {
         entry.referenced = true;
         let bloom = entry.bloom.clone();
         drop(state);
-        if bloom.contains(key)?
-            || bloom.metadata != metadata(&block.first, &block.last, block.rows, block.max_weight)?
-        {
+        if bloom.contains(key)? {
             return Ok(true);
         }
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
@@ -131,18 +121,25 @@ impl Filters {
     }
     pub(super) fn remember<K: BatchData, V: BatchData>(
         &self,
-        identity: Identity,
+        schema: &str,
+        hash: &str,
         rows: &[crate::engine::reader::Entry<K, V>],
     ) -> Result<()> {
         if !self.enabled() {
             return Ok(());
         }
-        {
-            let state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
-            // Identity includes the verified payload digest, schema and row type.
-            if state.entries.contains_key(&identity) {
-                return Ok(());
-            }
+        let identity = digest(
+            schema,
+            hash,
+            (
+                &rows.first().context("empty filter page")?.0,
+                &rows.last().context("empty filter page")?.0,
+            ),
+            rows.len(),
+            rows.iter().map(|(_, weight)| weight.unsigned_abs()).max().unwrap_or(0),
+        )?;
+        if self.verified(&identity)? {
+            return Ok(());
         }
         self.insert_shared(identity, Arc::new(Bloom::new(rows)?))
     }

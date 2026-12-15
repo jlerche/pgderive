@@ -40,25 +40,25 @@ fn describe<K: BatchData, V: BatchData>(runs: &[Run<K, V>]) -> Result<Cohort<'_,
     }
     Ok(Cohort { rows, bounds })
 }
-fn balanced<K>(cohorts: &[Cohort<'_, K>], mut selected: Vec<usize>) -> Result<Vec<usize>> {
-    // A dominant base must not be rewritten for tiny peers. This is a bound on
-    // physical row work, not on encoded byte widths or object request counts.
+fn balanced<K>(cohorts: &[Cohort<'_, K>], mut selected: Vec<usize>) -> Result<(Vec<usize>, usize)> {
+    selected.sort_unstable_by_key(|&index| (cohorts[index].rows, index));
+    let mut total = selected.iter().try_fold(0_usize, |total, index| {
+        total.checked_add(cohorts[*index].rows).context("overlap row budget overflow")
+    })?;
+    // Wait for peers to balance a dominant base. Until then, only merge
+    // smaller groups to avoid rewriting nearly the same inputs twice.
+    let mut ceiling = usize::MAX;
     while selected.len() >= 4 {
-        let total = selected.iter().try_fold(0_usize, |total, index| {
-            total.checked_add(cohorts[*index].rows).context("overlap row budget overflow")
-        })?;
-        let largest = selected
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, index)| cohorts[**index].rows)
-            .map(|(position, _)| position)
-            .context("empty overlap group")?;
-        if cohorts[selected[largest]].rows <= total / 2 {
-            return Ok(selected);
+        let rows = cohorts[selected[selected.len() - 1]].rows;
+        if rows > total / 2 {
+            ceiling = rows / 2;
+        } else if total <= ceiling {
+            return Ok((selected, total));
         }
-        selected.remove(largest);
+        selected.pop();
+        total -= rows;
     }
-    Ok(Vec::new())
+    Ok((Vec::new(), 0))
 }
 pub(super) fn select<K: BatchData, V: BatchData>(
     runs: &[Run<K, V>],
@@ -78,10 +78,7 @@ pub(super) fn select<K: BatchData, V: BatchData>(
             .filter(|(_, cohort)| cohort.bounds.is_some_and(|(a, b)| a <= anchor && anchor <= b))
             .map(|(index, _)| index)
             .collect();
-        let selected = balanced(&cohorts, selected)?;
-        let rows = selected.iter().try_fold(0_usize, |total, index| {
-            total.checked_add(cohorts[*index].rows).context("selected overlap rows overflow")
-        })?;
+        let (selected, rows) = balanced(&cohorts, selected)?;
         if selected.len() > best.len() || (selected.len() == best.len() && rows < best_rows) {
             best = selected;
             best_rows = rows;
@@ -116,6 +113,17 @@ mod tests {
         assert!(select(&packs, &[6, 1, 1])?.is_none());
         assert_eq!(select(&packs, &[2, 2, 2, 2])?, Some(vec![true; 4]));
         assert!(select(&packs, &[2, 2]).is_err());
+        Ok(())
+    }
+    #[test]
+    fn near_balance_waits_for_peers_without_blocking_smaller_groups() -> Result<()> {
+        let runs = [16, 5, 3, 2, 2, 1, 3]
+            .map(|rows| run(0, rows))
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+        assert!(select(&runs[..5], &[1; 5])?.is_none());
+        assert_eq!(select(&runs[..6], &[1; 6])?, Some(vec![false, false, true, true, true, true]));
+        assert_eq!(select(&runs, &[1; 7])?, Some(vec![true; 7]));
         Ok(())
     }
     #[test]

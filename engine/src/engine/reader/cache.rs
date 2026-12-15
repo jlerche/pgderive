@@ -253,20 +253,12 @@ impl BlockCache {
         rows.map(|rows| rows.downcast().map_err(|_| anyhow::anyhow!("cache type mismatch")))
             .transpose()
     }
-    fn filter_identity<K: BatchData, V: BatchData>(schema: &str, hash: &str) -> filter::Identity {
-        use sha2::{Digest as _, Sha256};
-        let mut digest = Sha256::new();
-        digest.update(schema.len().to_le_bytes());
-        digest.update(schema.as_bytes());
-        digest.update(hash.as_bytes());
-        (TypeId::of::<Vec<Entry<K, V>>>(), digest.finalize().into())
-    }
     pub(super) fn verified<K: BatchData, V: BatchData>(
         &self,
         schema: &str,
         block: &super::format::Block<(K, V)>,
     ) -> Result<bool> {
-        self.filters.verified(&Self::filter_identity::<K, V>(schema, &block.hash), block)
+        Ok(self.filters.enabled() && self.filters.verified(&filter::identity(schema, block)?)?)
     }
     pub(super) fn may_contain_key<K: BatchData, V: BatchData>(
         &self,
@@ -277,7 +269,7 @@ impl BlockCache {
         if !self.filters.enabled() {
             return Ok(true);
         }
-        self.filters.contains(&Self::filter_identity::<K, V>(schema, &block.hash), key, block)
+        self.filters.contains(&filter::identity(schema, block)?, key)
     }
     pub(crate) fn record_merge(&self, rows: usize) -> Result<()> {
         self.ranges.metrics.merged(rows)
@@ -390,7 +382,7 @@ impl BlockCache {
         rows: &[Entry<K, V>],
     ) -> Result<()> {
         if self.admits_points() && !rows.is_empty() {
-            self.filters.remember(Self::filter_identity::<K, V>(schema, hash), rows)?;
+            self.filters.remember(schema, hash, rows)?;
         }
         Ok(())
     }

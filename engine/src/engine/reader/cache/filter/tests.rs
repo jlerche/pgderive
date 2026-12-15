@@ -389,35 +389,22 @@ async fn failed_and_cancelled_prefetch_preserve_heads_and_retry() -> Result<()> 
 
 #[test]
 fn clock_eviction_work_is_amortized_and_replacements_remain_bounded() -> Result<()> {
-    use crate::engine::reader::format::Block;
     let filters = Filters::new(16 * 1024 * 1024, 256);
+    let id = |key: i64| super::digest("clock", &key.to_string(), (&(key, key), &(key, key)), 1, 1);
     for key in 0..4096_i64 {
-        let hash = key.to_string();
-        let identity = BlockCache::filter_identity::<i64, i64>("clock", &hash);
-        filters.remember(identity, &[((key, key), 1)])?;
-        let block = Block {
-            pack: 0,
-            offset: 0,
-            first: (key, key),
-            last: (key, key),
-            length: 1,
-            rows: 1,
-            max_weight: 1,
-            hash,
-        };
-        assert!(filters.contains(&identity, &key, &block)?);
+        filters.remember("clock", &key.to_string(), &[((key, key), 1)])?;
+        assert!(filters.contains(&id(key)?, &key)?);
     }
     assert_eq!(filters.stats()?.1, 4096);
     for key in 4096..4608_i64 {
-        let identity = BlockCache::filter_identity::<i64, i64>("clock", &key.to_string());
-        filters.remember(identity, &[((key, key), 1)])?;
+        filters.remember("clock", &key.to_string(), &[((key, key), 1)])?;
     }
     let (bytes, entries, _, steps) = filters.stats()?;
     assert!(bytes <= 4 * 1024 * 1024);
     assert_eq!(entries, 4096);
     assert!((512..=4608).contains(&steps));
     for key in 4096..4608_i64 {
-        let identity = BlockCache::filter_identity::<i64, i64>("clock", &key.to_string());
+        let identity = id(key)?;
         filters.insert_shared(identity, Arc::new(Bloom::new(&[((key, key), 1)])?))?;
     }
     assert_eq!(filters.stats()?.1, 4096);
@@ -431,7 +418,7 @@ fn promotion_preserves_admission_order_across_duplicate_pages() -> Result<()> {
     parent.entries = 2;
     let id = |key| (std::any::TypeId::of::<i64>(), [key; 32]);
     for key in [3, 1, 3, 2] {
-        staged.remember(id(key), &[((key, ()), 1)])?;
+        staged.insert_shared(id(key), Arc::new(Bloom::new(&[((key, ()), 1)])?))?;
     }
     staged.promote(&parent)?;
     assert_eq!(staged.stats()?.1, 0);
@@ -459,7 +446,7 @@ async fn held_probe_heads_reference_synopses_before_clock_pressure() -> Result<(
     let reference = ObjectBatch::write(store.clone(), &input, "a-held", 4096).await?;
     let object =
         ObjectBatch::<i64, i64>::open_with_cache(store, reference, "a-held", cache.clone()).await?;
-    let held = BlockCache::filter_identity::<i64, i64>("a-held", &object.leaf(0).await?.block.hash);
+    let held = super::identity("a-held", &object.leaf(0).await?.block)?;
     let trace = crate::engine::trace::TraceSnapshot::empty()
         .append_runs_validated(vec![crate::engine::trace::Run::Object(object)], 1)?;
     let mut probes = trace.probes();
@@ -469,9 +456,13 @@ async fn held_probe_heads_reference_synopses_before_clock_pressure() -> Result<(
     cache.insert("zz-pressure", "pressure".into(), Arc::new(vec![((200_i64, 0_i64), 1)]), 16)?;
     let state = cache.filters.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
     assert!(state.entries.contains_key(&held));
-    assert!(
-        !state.entries.contains_key(&BlockCache::filter_identity::<i64, i64>("z-cold", "cold"))
-    );
+    assert!(!state.entries.contains_key(&super::digest(
+        "z-cold",
+        "cold",
+        (&(100_i64, 0_i64), &(100, 0)),
+        1,
+        1
+    )?));
     assert_eq!(state.rejected, 1);
     drop(state);
     Ok(())
@@ -481,11 +472,13 @@ async fn held_probe_heads_reference_synopses_before_clock_pressure() -> Result<(
 fn exclusion_digest_binds_even_wide_tuple_fences() -> Result<()> {
     for text in ["quoted\"\nλ".to_owned(), "x".repeat(4 * 1024 * 1024)] {
         let rows = vec![((7_i64, text), -3_i64)];
-        let bloom = Bloom::new(&rows)?;
+        let filters = Filters::new(4096, 1);
+        filters.remember("a", "bc", &rows)?;
         let row = &rows[0].0;
-        assert_eq!(bloom.metadata, super::metadata(row, row, 1, 3)?);
-        assert_ne!(bloom.metadata, super::metadata(row, row, 1, 2)?);
-        assert_ne!(bloom.metadata, super::metadata(row, &(8, String::new()), 1, 3)?);
+        assert!(filters.verified(&super::digest("a", "bc", (row, row), 1, 3)?)?);
+        assert!(!filters.verified(&super::digest("ab", "c", (row, row), 1, 3)?)?);
+        assert!(!filters.verified(&super::digest("a", "bc", (row, row), 1, 2)?)?);
+        assert!(!filters.verified(&super::digest("a", "bc", (row, &(8, String::new())), 1, 3)?)?);
     }
     Ok(())
 }

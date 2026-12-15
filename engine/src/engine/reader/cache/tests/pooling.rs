@@ -53,22 +53,13 @@ fn evicted_cache_rows_keep_credit_until_the_last_pin_drops() -> Result<()> {
 fn filters_can_reclaim_their_own_previous_entries() -> Result<()> {
     let probe = Pool::new(8192, 8192)?;
     let first = cache(&probe, "alice")?;
-    first.filters.remember(
-        BlockCache::filter_identity::<i64, i64>("first", "frame"),
-        &[((1_i64, 2_i64), 1)],
-    )?;
+    first.filters.remember("first", "frame", &[((1_i64, 2_i64), 1)])?;
     let charge = probe.stats()?.used;
     assert!(charge > 0);
     let pool = Pool::new(charge, charge)?;
     let owner = cache(&pool, "alice")?;
-    owner.filters.remember(
-        BlockCache::filter_identity::<i64, i64>("first", "frame"),
-        &[((1_i64, 2_i64), 1)],
-    )?;
-    owner.filters.remember(
-        BlockCache::filter_identity::<i64, i64>("other", "frame"),
-        &[((3_i64, 4_i64), 1)],
-    )?;
+    owner.filters.remember("first", "frame", &[((1_i64, 2_i64), 1)])?;
+    owner.filters.remember("other", "frame", &[((3_i64, 4_i64), 1)])?;
     assert_eq!(owner.filters.stats()?.1, 1);
     assert_eq!(pool.stats()?.used, charge);
     Ok(())
