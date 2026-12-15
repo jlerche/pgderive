@@ -61,7 +61,7 @@ struct Step {
 #[serde(deny_unknown_fields)]
 struct Update {
     table: String,
-    row: BTreeMap<String, Option<String>>,
+    row: Row,
     weight: i64,
 }
 
@@ -103,7 +103,7 @@ fn changes(updates: Vec<Update>) -> weighted::Batch {
                 tuple: weighted::Tuple {
                     schema: "source".into(),
                     table: update.table,
-                    row: Row::from(update.row),
+                    row: update.row,
                 },
                 weight: update.weight,
             })

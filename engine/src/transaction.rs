@@ -1,9 +1,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use postgres_replication::protocol::{LogicalReplicationMessage, RelationBody, Tuple, TupleData};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
-pub type Row = crate::engine::value::Value<BTreeMap<String, Option<String>>>;
+mod fields;
+pub type Row = crate::engine::value::Value<fields::Fields>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

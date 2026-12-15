@@ -114,3 +114,18 @@ fn source_byte_budget_failure_cannot_commit_partial_transaction() -> anyhow::Res
     assert!(decoder.commit("0/3".into(), "0/4".into()).is_err());
     Ok(())
 }
+
+#[test]
+fn contiguous_fields_preserve_sorted_nullable_row_identity() -> anyhow::Result<()> {
+    use super::Row;
+    let mut row: Row = serde_json::from_str(r#"{"z":"text","a":null}"#)?;
+    assert_eq!(serde_json::to_string(&row)?, r#"{"a":null,"z":"text"}"#);
+    assert_eq!(serde_json::to_string(&Row::new())?, "{}");
+    assert!(serde_json::from_str::<Row>("[]").is_err());
+    let before = row.clone();
+    assert_eq!(row.insert("a".into(), Some(String::new())), Some(None));
+    assert!(row > before);
+    row.remove("z");
+    assert_eq!(row, Row::from([("a".into(), Some(String::new()))]));
+    Ok(())
+}

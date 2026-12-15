@@ -130,8 +130,7 @@ impl SnapshotReader {
                     super::validate_wire_value(column.oid, value.as_deref())?;
                     Ok((column.name.clone(), value))
                 })
-                .collect::<Result<std::collections::BTreeMap<_, _>>>()?
-                .into();
+                .collect::<Result<Row>>()?;
             ensure!(
                 relation
                     .columns

@@ -3,7 +3,6 @@ use anyhow::Result;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     any::Any,
-    collections::BTreeMap,
     fmt,
     ops::{Deref, DerefMut},
     sync::Arc,
@@ -161,16 +160,6 @@ where
 {
     fn from_iter<I: IntoIterator<Item = U>>(iter: I) -> Self {
         Self::from_canonical(T::from_iter(iter))
-    }
-}
-impl<K: Ord, V, const N: usize> From<[(K, V); N]> for Value<BTreeMap<K, V>> {
-    fn from(rows: [(K, V); N]) -> Self {
-        Self::from_canonical(BTreeMap::from(rows))
-    }
-}
-impl<K: Ord, V> From<BTreeMap<K, V>> for Value<BTreeMap<K, V>> {
-    fn from(rows: BTreeMap<K, V>) -> Self {
-        Self::from_canonical(rows)
     }
 }
 impl<'a, T> IntoIterator for &'a Value<T>

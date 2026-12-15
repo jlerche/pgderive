@@ -1670,6 +1670,7 @@ dependencies = [
  "config",
  "foyer",
  "futures-util",
+ "litemap",
  "native-tls",
  "num-bigint",
  "object_store",
