@@ -575,15 +575,32 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         leaf: &Leaf<(K, V)>,
         read_ahead: bool,
     ) -> Result<Arc<Vec<Entry<K, V>>>> {
+        match self.load(leaf, read_ahead, false).await? {
+            Page::Full(rows) => Ok(rows),
+            Page::Indexed(_) => anyhow::bail!("scan requires complete page"),
+        }
+    }
+    pub(super) async fn load(
+        &self,
+        leaf: &Leaf<(K, V)>,
+        read_ahead: bool,
+        point: bool,
+    ) -> Result<Page<K, V>> {
         let block = &leaf.block;
 
         if let Some(rows) = self.cache.get::<K, V>(&self.reference.schema, &block.hash)? {
             Self::check_rows(&rows, block)?;
-            return Ok(rows);
+            return Ok(Page::Full(rows));
         }
         let bytes =
             self.encoded(leaf, read_ahead && self.span.is_none() && leaf.dense_pack).await?;
         let decoded = super::compression::decode(&bytes)?;
+        if point && self.cache.verified(&self.reference.schema, block)? {
+            let page = Arc::new(super::cursor::Indexed::new(decoded, block.rows)?);
+            self.cache.record_decode(page.len(), 0)?;
+            self.cache.pin(page.clone(), page.charge())?;
+            return Ok(Page::Indexed(page));
+        }
         let mut rows: Vec<Entry<K, V>> = serde_json::from_slice(&decoded)?;
         validate(&rows)?;
         Self::check_rows(&rows, block)?;
@@ -599,7 +616,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             decoded.len(),
         )?;
 
-        Ok(rows)
+        Ok(Page::Full(rows))
     }
     fn check_rows(rows: &[Entry<K, V>], block: &Block<(K, V)>) -> Result<()> {
         ensure!(
@@ -677,3 +694,8 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
 #[cfg(test)]
 #[path = "tests/locations.rs"]
 mod locations;
+
+pub(super) enum Page<K, V> {
+    Full(Arc<Vec<Entry<K, V>>>),
+    Indexed(Arc<super::cursor::Indexed>),
+}

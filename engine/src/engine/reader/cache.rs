@@ -8,7 +8,7 @@ use std::{
 
 pub use range::{ReadAhead, ReadGuard};
 
-type SharedRows<K, V> = Arc<Vec<Entry<K, V>>>;
+pub(super) type SharedRows<K, V> = Arc<Vec<Entry<K, V>>>;
 
 type Rows = dyn Any + Send + Sync;
 type Identity = (String, String, TypeId);
@@ -246,6 +246,13 @@ impl BlockCache {
         digest.update(hash.as_bytes());
         (TypeId::of::<Vec<Entry<K, V>>>(), digest.finalize().into())
     }
+    pub(super) fn verified<K: BatchData, V: BatchData>(
+        &self,
+        schema: &str,
+        block: &super::format::Block<(K, V)>,
+    ) -> Result<bool> {
+        self.filters.verified(&Self::filter_identity::<K, V>(schema, &block.hash), block)
+    }
     pub(super) fn may_contain_key<K: BatchData, V: BatchData>(
         &self,
         schema: &str,
@@ -337,6 +344,18 @@ impl BlockCache {
         drop(state);
         rows.map(|rows| rows.downcast().map_err(|_| anyhow::anyhow!("cache type mismatch")))
             .transpose()
+    }
+    // Cursors can outlive cache admission. Account their pins even when
+    // the shared cache declines a credit for a transient allocation.
+    pub(super) fn pin(&self, allocation: Arc<Rows>, charge: usize) -> Result<()> {
+        self.state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("cache lock poisoned"))?
+            .track(&allocation, charge);
+        if let Some(pool) = &self.capacity {
+            pool.retain(allocation, charge)?;
+        }
+        Ok(())
     }
     pub(super) fn record_decode(&self, bytes: usize, rows: usize) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;

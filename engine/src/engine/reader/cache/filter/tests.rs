@@ -487,3 +487,77 @@ fn exclusion_digest_binds_even_wide_tuple_fences() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn verified_point_head_reuses_bytes_and_preserves_spanning_values() -> Result<()> {
+    use crate::engine::trace::{Run, TraceSnapshot};
+    let store = Arc::new(Store::unpaced());
+    let cache = Arc::new(BlockCache::new(64 * 1024, 1));
+    let batch = Batch::from_updates(
+        (0..66_i64).map(|n| (((n / 3) * 2, n), if n % 2 == 0 { 2 } else { -3 })),
+    )?;
+    let object =
+        ObjectBatch::write_resident(store, &batch, "spans", (None, 64), cache.clone()).await?;
+    let block = object.leaf(0).await?.block;
+    assert!(cache.peek::<i64, i64>("spans", &block.hash)?.is_none());
+    {
+        let mut state =
+            cache.filters.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
+        // Force every absent key through the same verified-page search.
+        for entry in state.entries.values_mut() {
+            Arc::make_mut(&mut entry.bloom).bits.fill(u64::MAX);
+        }
+    }
+    let mut corrupt = object.clone();
+    corrupt.test_block_mut(0)?.max_weight += 1;
+    let trace = TraceSnapshot::empty().append_runs_validated(vec![Run::Object(corrupt)], 1)?;
+    assert!(trace.key_cursor(&2).await.is_err());
+    let trace = TraceSnapshot::empty().append_runs_validated(vec![Run::Object(object)], 1)?;
+    let mut probes = trace.probes();
+    let before = cache.stats()?;
+    assert!(probes.cursor(&3).await?.current().is_none());
+    let loaded = cache.stats()?;
+    assert!(loaded.decoded_bytes > before.decoded_bytes);
+    assert!(loaded.live_bytes > before.live_bytes);
+    assert!(loaded.pins >= before.pins + 2);
+    assert!((1..64).contains(&(loaded.decoded_rows - before.decoded_rows)));
+    for key in [20, 2, 42] {
+        let mut cursor = probes.cursor(&key).await?;
+        for n in key / 2 * 3..key / 2 * 3 + 3 {
+            assert_eq!(cursor.current(), Some((&key, &n, if n % 2 == 0 { 2 } else { -3 })));
+            cursor.advance().await?;
+        }
+        assert!(cursor.current().is_none());
+    }
+    assert_eq!(cache.stats()?.decoded_bytes, loaded.decoded_bytes);
+    drop(probes);
+    let released = cache.stats()?;
+    assert_eq!(released.live_bytes, before.live_bytes);
+    assert_eq!(released.pins, before.pins);
+    Ok(())
+}
+
+#[tokio::test]
+async fn verified_lookup_survives_cache_admission_pressure() -> Result<()> {
+    use crate::engine::trace::{Run, TraceSnapshot};
+    let pool = crate::engine::capacity::Pool::new(1024, 1024)?;
+    let cache = Arc::new(BlockCache::new(8192, 1).with_capacity(Some(pool.tenant("small")))?);
+    let batch = Batch::from_updates((0..128_i64).map(|n| ((n, n), 1)))?;
+    let object = ObjectBatch::write_resident(
+        Arc::new(Store::unpaced()),
+        &batch,
+        "small",
+        (None, 128),
+        cache.clone(),
+    )
+    .await?;
+    assert_eq!(cache.stats()?.filter_entries, 1);
+    let trace = TraceSnapshot::empty().append_runs_validated(vec![Run::Object(object)], 1)?;
+    let cursor = trace.key_cursor(&47).await?;
+    assert_eq!(cursor.current(), Some((&47, &47, 1)));
+    let pinned = cache.stats()?;
+    assert!(pinned.live_bytes > 1024 && pinned.decoded_rows < 128);
+    drop(cursor);
+    assert_eq!(cache.stats()?.live_bytes, 0);
+    Ok(())
+}

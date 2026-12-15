@@ -95,6 +95,17 @@ impl Filters {
     pub(super) const fn enabled(&self) -> bool {
         self.bytes > 0 && self.entries > 0
     }
+    pub(super) fn verified<K: BatchData, V: BatchData>(
+        &self,
+        identity: &Identity,
+        block: &crate::engine::reader::format::Block<(K, V)>,
+    ) -> Result<bool> {
+        let state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
+        let Some(entry) = state.entries.get(identity) else { return Ok(false) };
+        let digest = entry.bloom.metadata;
+        drop(state);
+        Ok(digest == metadata(&block.first, &block.last, block.rows, block.max_weight)?)
+    }
     pub(super) fn contains<K: BatchData, V: BatchData>(
         &self,
         identity: &Identity,

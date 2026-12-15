@@ -1,19 +1,83 @@
+use super::cache::SharedRows;
+use super::object::Page;
 use super::{BatchData, BlockCache, Entry, ObjectBatch, SelectedBlock};
-use anyhow::Result;
-use std::sync::Arc;
+use anyhow::{Result, ensure};
+use std::{ops::Range, sync::Arc};
 
-#[derive(Clone)]
-enum Source<K: BatchData, V: BatchData> {
-    Memory(Arc<Vec<Entry<K, V>>>),
-    Object(Arc<ObjectBatch<K, V>>),
+// A previously validated page can be searched without materializing every
+// application value. Keep its offsets with the reusable head, never in the
+// filter cache, so they disappear when the probe moves to another page.
+pub(super) struct Indexed {
+    decoded: Vec<u8>,
+    spans: Vec<Range<usize>>,
+}
+impl Indexed {
+    pub(super) fn new(decoded: Vec<u8>, count: usize) -> Result<Self> {
+        let raw: Vec<&serde_json::value::RawValue> = serde_json::from_slice(&decoded)?;
+        ensure!(raw.len() == count, "point page row count changed");
+        let spans = raw
+            .into_iter()
+            .map(|row| {
+                let start = row.get().as_ptr().addr() - decoded.as_ptr().addr();
+                start..start + row.get().len()
+            })
+            .collect();
+        Ok(Self { decoded, spans })
+    }
+    pub(super) const fn len(&self) -> usize {
+        self.decoded.len()
+    }
+    pub(super) const fn charge(&self) -> usize {
+        self.decoded.capacity() + self.spans.capacity() * std::mem::size_of::<Range<usize>>()
+    }
+    fn select<K: BatchData, V: BatchData>(
+        &self,
+        key: &K,
+        cache: &BlockCache,
+    ) -> Result<SharedRows<K, V>> {
+        let mut count = 0;
+        let raw = |index: usize| &self.decoded[self.spans[index].clone()];
+        let mut low = 0;
+        let mut high = self.spans.len();
+        while low < high {
+            let mid = low.midpoint(high);
+            let ((candidate, _), _): Entry<K, serde::de::IgnoredAny> =
+                serde_json::from_slice(raw(mid))?;
+            count += 1;
+            if candidate < *key {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let mut rows = Vec::new();
+        let mut bytes = 0;
+        for i in low..self.spans.len() {
+            let row: Entry<K, V> = serde_json::from_slice(raw(i))?;
+            count += 1;
+            // Keep the first greater tuple as the ordinary cursor stop.
+            // Reaching the physical end can require continuing on the next page.
+            let done = row.0.0 != *key;
+            bytes += self.spans[i].len();
+            rows.push(row);
+            if done {
+                break;
+            }
+        }
+        cache.record_decode(0, count)?;
+        let rows = Arc::new(rows);
+        cache.pin(rows.clone(), bytes + rows.capacity() * std::mem::size_of::<Entry<K, V>>())?;
+        Ok(rows)
+    }
 }
 
 /// Forward cursor over sorted full identities. A cursor pins immutable input.
 /// Object cursors keep one decoded block; failed loads retain the old position.
 #[derive(Clone)]
 pub struct Cursor<K: BatchData, V: BatchData> {
-    source: Source<K, V>,
-    rows: Arc<Vec<Entry<K, V>>>,
+    batch: Option<Arc<ObjectBatch<K, V>>>,
+    indexed: Option<Arc<Indexed>>,
+    rows: SharedRows<K, V>,
     block: usize,
     position: usize,
     end: Option<K>,
@@ -22,46 +86,44 @@ pub struct Cursor<K: BatchData, V: BatchData> {
 impl<K: BatchData, V: BatchData> Cursor<K, V> {
     // Finalized Batch storage is canonical by construction. Opening a cursor
     // shares those verified rows; it never copies or rescans the run.
-    pub(super) fn memory(rows: Arc<Vec<Entry<K, V>>>) -> Self {
-        Self { source: Source::Memory(rows.clone()), rows, block: 0, position: 0, end: None }
+    pub(super) const fn memory(rows: SharedRows<K, V>) -> Self {
+        Self { batch: None, indexed: None, rows, block: 0, position: 0, end: None }
     }
 
     pub(super) async fn object(mut batch: ObjectBatch<K, V>) -> Result<Self> {
         batch.cache = BlockCache::cursor(batch.cache.clone());
         let rows =
             if batch.block_count() == 0 { Arc::new(Vec::new()) } else { batch.read(0).await? };
-        Ok(Self { source: Source::Object(Arc::new(batch)), rows, block: 0, position: 0, end: None })
+        Ok(Self {
+            batch: Some(Arc::new(batch)),
+            indexed: None,
+            rows,
+            block: 0,
+            position: 0,
+            end: None,
+        })
     }
 
     #[cfg(test)]
     pub(super) fn object_cache(&self) -> Option<&Arc<BlockCache>> {
-        match &self.source {
-            Source::Memory(_) => None,
-            Source::Object(batch) => Some(&batch.cache),
-        }
+        self.batch.as_ref().map(|batch| &batch.cache)
     }
 
     pub(crate) fn holds_block(&self, batch: &ObjectBatch<K, V>, block: usize) -> bool {
-        self.block == block && matches!(&self.source, Source::Object(old) if old.same_reader(batch))
+        self.block == block && self.batch.as_ref().is_some_and(|old| old.same_reader(batch))
     }
 
     // Only reusable, unconsumed probe heads are passed as `previous`.
     pub(crate) fn memory_key_reusing(
-        rows: Arc<Vec<Entry<K, V>>>,
+        rows: SharedRows<K, V>,
         key: &K,
         previous: Option<&Self>,
     ) -> Self {
         let position = Self::seek_reusing(&rows, key, previous);
-        Self {
-            source: Source::Memory(rows.clone()),
-            rows,
-            block: 0,
-            position,
-            end: Some(key.clone()),
-        }
+        Self { batch: None, indexed: None, rows, block: 0, position, end: Some(key.clone()) }
     }
 
-    fn seek_reusing(rows: &Arc<Vec<Entry<K, V>>>, key: &K, previous: Option<&Self>) -> usize {
+    fn seek_reusing(rows: &SharedRows<K, V>, key: &K, previous: Option<&Self>) -> usize {
         let start = previous
             .filter(|old| {
                 Arc::ptr_eq(&old.rows, rows) && old.end.as_ref().is_some_and(|bound| bound < key)
@@ -79,23 +141,22 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
         let key = identity.key();
         batch.validate_page(page)?;
         let block = page.ordinal;
-        let rows = match previous {
-            Some(previous)
-                if previous.block == block
-                    && matches!(&previous.source, Source::Object(old) if old.reference() == batch.reference()) =>
-            {
-                previous.rows.clone()
+        let loaded = if let Some(head) = previous.filter(|c| c.holds_block(&batch, block)) {
+            head.indexed.clone().map_or_else(|| Page::Full(head.rows.clone()), Page::Indexed)
+        } else {
+            if !batch.may_contain_page(page, key)? {
+                return Ok(None);
             }
-            _ => {
-                if !batch.may_contain_page(page, key)? {
-                    return Ok(None);
-                }
-                batch.read_page(page).await?
-            }
+            batch.load(&page.leaf, true, true).await?
+        };
+        let (rows, indexed) = match loaded {
+            Page::Full(rows) => (rows, None),
+            Page::Indexed(data) => (data.select(key, &batch.cache)?, Some(data)),
         };
         let position = Self::seek_reusing(&rows, key, previous);
         Ok(Some(Self {
-            source: Source::Object(batch),
+            batch: Some(batch),
+            indexed,
             rows,
             block,
             position,
@@ -117,7 +178,8 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
         let rows = batch.read_page(&page).await?;
         let position = rows.partition_point(|row| row.0.0 < *lower);
         Ok(Some(Self {
-            source: Source::Object(Arc::new(batch)),
+            batch: Some(Arc::new(batch)),
+            indexed: None,
             rows,
             block,
             position,
@@ -161,7 +223,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
     /// # Errors
     /// Returns corruption or GET errors without changing the prior position.
     pub async fn advance_span(&mut self) -> Result<()> {
-        if let Source::Object(batch) = &self.source
+        if let Some(batch) = &self.batch
             && self.block + 1 < batch.block_count()
         {
             let leaf = batch.leaf(self.block + 1).await?;
@@ -170,6 +232,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
                 return Ok(());
             }
             self.rows = batch.read_leaf(&leaf, true).await?;
+            self.indexed = None;
             self.block += 1;
             self.position = 0;
         } else {
@@ -196,15 +259,16 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
     /// # Errors
     /// Returns corruption or GET errors without changing the prior position.
     pub async fn seek_key(&mut self, key: &K) -> Result<()> {
-        let (block, rows) = match &self.source {
-            Source::Memory(rows) => (0, rows.clone()),
-            Source::Object(batch) => match batch.select_page(|last| last.0 < *key).await? {
+        let (block, rows) = match &self.batch {
+            None => (0, self.rows.clone()),
+            Some(batch) => match batch.select_page(|last| last.0 < *key).await? {
                 Some(page) => (page.ordinal, batch.read_page(&page).await?),
                 None => (batch.block_count(), Arc::new(Vec::new())),
             },
         };
         let position = rows.partition_point(|row| row.0.0 < *key);
         self.rows = rows;
+        self.indexed = None;
         self.block = block;
         self.position = position;
         Ok(())
