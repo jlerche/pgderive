@@ -35,6 +35,9 @@ pub(super) struct Address<T> {
 pub(super) struct Leaf<T> {
     pub(super) dense_pack: bool,
     pub(super) block: Block<T>,
+    // Only immutable page content is shared. Each caller binds its own schema.
+    #[serde(skip)]
+    pub(super) fingerprint: std::sync::OnceLock<[u8; 32]>,
     pub(super) pack: Pack,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,6 +287,7 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
         Ok(Leaf {
             dense_pack: *dense.get(block.pack).context("missing pack coverage")?,
             block: block.clone(),
+            fingerprint: std::sync::OnceLock::new(),
             pack: packs.get(block.pack).context("missing index data pack")?.clone(),
         })
     };
@@ -510,16 +514,8 @@ impl Cache {
         node: std::sync::Arc<Authenticated<T>>,
         encoded: usize,
     ) -> Result<()> {
-        let slots = match node.node() {
-            Node::Leaf(entries) => entries.capacity().checked_mul(std::mem::size_of::<Leaf<T>>()),
-            Node::Branch(entries) => {
-                entries.capacity().checked_mul(std::mem::size_of::<Address<T>>())
-            }
-        }
-        .context("index cache slot charge overflow")?;
         let charge = encoded
             .checked_mul(2)
-            .and_then(|n| n.checked_add(slots))
             .and_then(|n| n.checked_add(node.charge()))
             .context("index cache charge overflow")?;
         self.retain(hash, length, std::any::TypeId::of::<T>(), Cached { node, charge, accessed: 0 })

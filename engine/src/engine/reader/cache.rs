@@ -256,20 +256,20 @@ impl BlockCache {
     pub(super) fn verified<K: BatchData, V: BatchData>(
         &self,
         schema: &str,
-        block: &super::format::Block<(K, V)>,
+        leaf: &super::index::Leaf<(K, V)>,
     ) -> Result<bool> {
-        Ok(self.filters.enabled() && self.filters.verified(&filter::identity(schema, block)?)?)
+        Ok(self.filters.enabled() && self.filters.verified(&filter::identity(schema, leaf)?)?)
     }
     pub(super) fn may_contain_key<K: BatchData, V: BatchData>(
         &self,
         schema: &str,
-        block: &super::format::Block<(K, V)>,
+        leaf: &super::index::Leaf<(K, V)>,
         key: &K,
     ) -> Result<bool> {
         if !self.filters.enabled() {
             return Ok(true);
         }
-        self.filters.contains(&filter::identity(schema, block)?, key)
+        self.filters.contains(&filter::identity(schema, leaf)?, key)
     }
     pub(crate) fn record_merge(&self, rows: usize) -> Result<()> {
         self.ranges.metrics.merged(rows)

@@ -291,11 +291,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     #[cfg(test)]
     pub fn resident_index_bytes(&self) -> Result<usize> {
         let root = super::bounded::encoded_len(self.index.as_ref())?;
-        let root = root.checked_add(self.span_charge()?).context("span charge overflow")?;
+        let span = self.span_charge()?;
         let head = self
             .head
             .as_ref()
-            .map(|head| super::bounded::encode(head.node()).map(|bytes| bytes.len()))
+            .map(|head| super::bounded::encoded_len(head.node()))
             .transpose()?
             .unwrap_or(0);
         // Keep charging the descriptor itself when its ownership is shared.
@@ -303,6 +303,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             + std::mem::size_of::<ObjectRef>();
         root.checked_add(head)
             .and_then(|bytes| bytes.checked_mul(2))
+            .and_then(|bytes| bytes.checked_add(span))
             .and_then(|bytes| bytes.checked_add(metadata))
             .and_then(|bytes| bytes.checked_add(self.head.as_ref().map_or(0, |head| head.charge())))
             .context("resident index charge overflow")
@@ -407,7 +408,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             while *position < end {
                 let start = *position;
                 *position += 1;
-                if self.cache.may_contain_key(&self.reference.schema, block, &tuples[start].0)? {
+                if self.cache.may_contain_key(
+                    &self.reference.schema,
+                    &selected.leaf,
+                    &tuples[start].0,
+                )? {
                     *position = end;
                     return Ok(Some(WeightPage { selected, range: start..end }));
                 }
@@ -495,7 +500,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         Ok(())
     }
     pub(super) fn may_contain_leaf(&self, leaf: &Leaf<(K, V)>, key: &K) -> Result<bool> {
-        let present = self.cache.may_contain_key(&self.reference.schema, &leaf.block, key)?;
+        let present = self.cache.may_contain_key(&self.reference.schema, leaf, key)?;
         #[cfg(test)]
         if present {
             self.cache.ranges.record_probe(&self.reference.schema, &leaf.pack.path, leaf, key)?;
@@ -607,7 +612,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let bytes =
             self.encoded(leaf, read_ahead && self.span.is_none() && leaf.dense_pack).await?;
         let decoded = super::compression::decode(&bytes)?;
-        if point && self.cache.verified(&self.reference.schema, block)? {
+        if point && self.cache.verified(&self.reference.schema, leaf)? {
             let page = Arc::new(super::cursor::Indexed::new(decoded, block.rows)?);
             self.cache.record_decode(page.len(), 0)?;
             self.cache.pin(&page, page.charge())?;
@@ -702,7 +707,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let Node::Leaf(leaves) = Arc::make_mut(head).test_node_mut() else {
             anyhow::bail!("test requires inline leaf");
         };
-        Ok(&mut leaves.get_mut(ordinal).context("missing test leaf")?.block)
+        let leaf = leaves.get_mut(ordinal).context("missing test leaf")?;
+        leaf.fingerprint.take();
+        Ok(&mut leaf.block)
     }
 }
 

@@ -34,8 +34,18 @@ impl<T: Ord + Clone + Serialize> Authenticated<T> {
                 ))
             })?,
         };
+        let slots = match node.as_ref() {
+            Node::Leaf(entries) => {
+                entries.capacity().checked_mul(std::mem::size_of::<super::Leaf<T>>())
+            }
+            Node::Branch(entries) => {
+                entries.capacity().checked_mul(std::mem::size_of::<Address<T>>())
+            }
+        }
+        .context("index cache slot charge overflow")?;
         let charge = super::bounded::encoded_len(address)?
             .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(slots))
             .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Self>()))
             .context("authenticated index charge overflow")?;
         Ok(Self { node, summary: address.clone(), child_end, charge })

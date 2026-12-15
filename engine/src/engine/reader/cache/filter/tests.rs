@@ -13,6 +13,15 @@ use std::{
     time::Instant,
 };
 
+fn digest<T: serde::Serialize + 'static>(
+    schema: &str,
+    hash: &str,
+    (first, last): (&T, &T),
+    rows: usize,
+    max_weight: u64,
+) -> Result<super::Identity> {
+    Ok(super::scoped::<T>(schema, super::fingerprint(hash, first, last, rows, max_weight)?))
+}
 fn value(key: i64, count: i64) -> String {
     format!("{count}:{}", format!("{key:016x}").repeat(16))
 }
@@ -390,7 +399,7 @@ async fn failed_and_cancelled_prefetch_preserve_heads_and_retry() -> Result<()> 
 #[test]
 fn clock_eviction_work_is_amortized_and_replacements_remain_bounded() -> Result<()> {
     let filters = Filters::new(16 * 1024 * 1024, 256);
-    let id = |key: i64| super::digest("clock", &key.to_string(), (&(key, key), &(key, key)), 1, 1);
+    let id = |key: i64| digest("clock", &key.to_string(), (&(key, key), &(key, key)), 1, 1);
     for key in 0..4096_i64 {
         filters.remember("clock", &key.to_string(), &[((key, key), 1)])?;
         assert!(filters.contains(&id(key)?, &key)?);
@@ -446,7 +455,12 @@ async fn held_probe_heads_reference_synopses_before_clock_pressure() -> Result<(
     let reference = ObjectBatch::write(store.clone(), &input, "a-held", 4096).await?;
     let object =
         ObjectBatch::<i64, i64>::open_with_cache(store, reference, "a-held", cache.clone()).await?;
-    let held = super::identity("a-held", &object.leaf(0).await?.block)?;
+    let leaf = object.leaf(0).await?;
+    let encoded = serde_json::to_vec(&leaf)?;
+    let held = super::identity("a-held", &leaf)?;
+    assert!(leaf.fingerprint.get().is_some());
+    assert_ne!(held, super::identity("other", &leaf)?);
+    assert_eq!(encoded, serde_json::to_vec(&leaf)?);
     let trace = crate::engine::trace::TraceSnapshot::empty()
         .append_runs_validated(vec![crate::engine::trace::Run::Object(object)], 1)?;
     let mut probes = trace.probes();
@@ -456,7 +470,7 @@ async fn held_probe_heads_reference_synopses_before_clock_pressure() -> Result<(
     cache.insert("zz-pressure", "pressure".into(), Arc::new(vec![((200_i64, 0_i64), 1)]), 16)?;
     let state = cache.filters.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
     assert!(state.entries.contains_key(&held));
-    assert!(!state.entries.contains_key(&super::digest(
+    assert!(!state.entries.contains_key(&digest(
         "z-cold",
         "cold",
         (&(100_i64, 0_i64), &(100, 0)),
@@ -475,10 +489,10 @@ fn exclusion_digest_binds_even_wide_tuple_fences() -> Result<()> {
         let filters = Filters::new(4096, 1);
         filters.remember("a", "bc", &rows)?;
         let row = &rows[0].0;
-        assert!(filters.verified(&super::digest("a", "bc", (row, row), 1, 3)?)?);
-        assert!(!filters.verified(&super::digest("ab", "c", (row, row), 1, 3)?)?);
-        assert!(!filters.verified(&super::digest("a", "bc", (row, row), 1, 2)?)?);
-        assert!(!filters.verified(&super::digest("a", "bc", (row, &(8, String::new())), 1, 3)?)?);
+        assert!(filters.verified(&digest("a", "bc", (row, row), 1, 3)?)?);
+        assert!(!filters.verified(&digest("ab", "c", (row, row), 1, 3)?)?);
+        assert!(!filters.verified(&digest("a", "bc", (row, row), 1, 2)?)?);
+        assert!(!filters.verified(&digest("a", "bc", (row, &(8, String::new())), 1, 3)?)?);
     }
     Ok(())
 }

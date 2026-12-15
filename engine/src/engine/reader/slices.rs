@@ -29,11 +29,18 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         };
         let first = bounded::encoded_len(&span.first)?;
         let last = bounded::encoded_len(&span.last)?;
+        let slots = span
+            .pages
+            .as_ref()
+            .map_or(0, |pages| pages.capacity())
+            .checked_mul(std::mem::size_of::<Leaf<(K, V)>>())
+            .context("extent slot overflow")?;
         let pages = span.pages.as_deref().map(bounded::encoded_len).transpose()?.unwrap_or(0);
         first
             .checked_add(last)
             .and_then(|bytes| bytes.checked_add(pages))
             .and_then(|bytes| bytes.checked_mul(2))
+            .and_then(|bytes| bytes.checked_add(slots))
             .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Span<K, V>>()))
             .context("extent metadata charge overflow")
     }

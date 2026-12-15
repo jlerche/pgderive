@@ -14,24 +14,32 @@ use std::{
 // two full application rows (or their native views) per cached page.
 pub(super) fn identity<T: serde::Serialize + 'static>(
     schema: &str,
-    block: &crate::engine::reader::format::Block<T>,
+    leaf: &crate::engine::reader::index::Leaf<T>,
 ) -> Result<Identity> {
-    digest(schema, &block.hash, (&block.first, &block.last), block.rows, block.max_weight)
+    let page = if let Some(page) = leaf.fingerprint.get() {
+        *page
+    } else {
+        let block = &leaf.block;
+        let page =
+            fingerprint(&block.hash, &block.first, &block.last, block.rows, block.max_weight)?;
+        *leaf.fingerprint.get_or_init(|| page)
+    };
+    Ok(scoped::<T>(schema, page))
 }
-fn digest<T: serde::Serialize + 'static>(
-    schema: &str,
+fn scoped<T: 'static>(schema: &str, page: [u8; 32]) -> Identity {
+    let digest = Sha256::new().chain_update(page).chain_update(schema.as_bytes());
+    (std::any::TypeId::of::<T>(), digest.finalize().into())
+}
+fn fingerprint<T: serde::Serialize>(
     hash: &str,
-    (first, last): (&T, &T),
+    first: &T,
+    last: &T,
     rows: usize,
     max_weight: u64,
-) -> Result<Identity> {
+) -> Result<[u8; 32]> {
     let mut digest = Sha256::new();
-    digest.update(schema.len().to_le_bytes());
-    digest.update(schema.as_bytes());
-    digest.update(hash.len().to_le_bytes());
-    digest.update(hash.as_bytes());
-    serde_json::to_writer(&mut digest, &(first, last, rows, max_weight))?;
-    Ok((std::any::TypeId::of::<T>(), digest.finalize().into()))
+    serde_json::to_writer(&mut digest, &(hash, first, last, rows, max_weight))?;
+    Ok(digest.finalize().into())
 }
 #[derive(Debug, Clone)]
 pub(super) struct Bloom {
@@ -128,16 +136,14 @@ impl Filters {
         if !self.enabled() {
             return Ok(());
         }
-        let identity = digest(
-            schema,
+        let page = fingerprint(
             hash,
-            (
-                &rows.first().context("empty filter page")?.0,
-                &rows.last().context("empty filter page")?.0,
-            ),
+            &rows.first().context("empty filter page")?.0,
+            &rows.last().context("empty filter page")?.0,
             rows.len(),
             rows.iter().map(|(_, weight)| weight.unsigned_abs()).max().unwrap_or(0),
         )?;
+        let identity = scoped::<(K, V)>(schema, page);
         if self.verified(&identity)? {
             return Ok(());
         }
