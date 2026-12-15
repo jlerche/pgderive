@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**80/100 at revision `7c10bb5`.** This is a
+**70/100 at revision `342ad74`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -29,7 +29,7 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 10 | Optimized `steady` passes both controls and all fixed-work growth limits |
-| Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
+| Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
 | Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
 | Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
@@ -40,6 +40,39 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `342ad74` (2026-12-15)
+
+The full gate passed 1,045 active engine tests and 968 worker checks at
+96.88% Rust line coverage. See `pins-split-full.log` and
+`worker/run-qZMRW7Gb` under `engine/artifacts/`. The six-query fixture
+recorded peak process charges of 809,913 bytes for cursor pins and 171,389
+bytes for uploads. Optimized correctness, storage growth and fixed-work
+growth passed (`fast-validation/pinned-{correctness,storage-growth,steady}`).
+
+All three live runs processed 600,127 changes each. See
+`performance/pinned-{growth,churn,recovery}`.
+
+- **Growth failed** despite safe acknowledgement, an empty journal, matching
+  checkpoint and publication time 5,440 and zero response bytes in both
+  comparison windows. Source rows grew 2.20×. Preparation rose from 11.00 to
+  15.29 µs/change (limit 13.85). CPU reached 48.85 µs/change (limit 46.57).
+  Pending changes peaked at 1,001 in the late window (limit 1,000).
+  The failed database and object store archives remain with the run.
+- Growth peak RSS rose from 61,300,736 to 69,165,056 bytes across windows.
+  Peak pin and upload charges reached 31,099,801 and 1,589,355 bytes.
+  Weak credits can include dead allocations until swept. The measured
+  process stayed below the live ceiling but did not demonstrate a plateau.
+- Churn passed with peak RSS of 49,213,440 bytes and final time 5,607.
+  Recovery passed at time 5,441 with catch-up in 1.79 and 2.19 seconds
+  after ingestion and checkpoint PUT crashes. The source committed 1,001
+  and 256 changes during the respective outages.
+
+All three natural maintenance runs failed (`fast-validation/pinned-maint{,-2,-3}`).
+Small fixed passed each time. Large fixed exceeded foreground request and
+decoded-row growth limits. Growing exceeded upload-byte, decoded-row, CPU
+and maintenance-time growth limits. Total reads held at 3,967 and 3,832
+for large fixed and growing respectively.
 
 ## Qualification at `7c10bb5` (2026-12-15)
 
