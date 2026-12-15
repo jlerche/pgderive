@@ -75,7 +75,7 @@ class PostgresPool:
 
     def preserve_logs(self, output):
         with (output / 'postgres-pool.log').open('wb') as target:
-            subprocess.run(['docker', 'logs', self.name], stdout=target, stderr=subprocess.STDOUT, check=False)
+            subprocess.run(['docker', 'logs', self.name], stdout=target, stderr=subprocess.STDOUT, check=True)
 
 
 class PostgresLane:
@@ -105,27 +105,39 @@ class PostgresLane:
             time.sleep(.2)
 
     def preserve(self):
-        """Keep the container and copy the lane logs even when archive creation fails."""
+        """Signal any incomplete archive before the pool can be removed."""
         try:
             subprocess.run(['docker', 'exec', self.container, 'gosu', 'postgres', 'pg_ctl',
                             '--pgdata', f'{self.directory}/data', '--mode', 'immediate', '--wait', 'stop'],
                            check=True, capture_output=True)
             path = self.output / 'postgres-evidence.tar.gz'
-            with gzip.open(path, 'wb', compresslevel=1) as target, subprocess.Popen(
-                ['docker', 'exec', self.container, 'tar', '-C', self.directory, '-cf', '-', 'data'],
-                stdout=subprocess.PIPE,
-            ) as source:
-                while chunk := source.stdout.read(1024 * 1024):
-                    target.write(chunk)
-                if source.wait(timeout=30):
-                    raise RuntimeError(f'PostgreSQL evidence archive failed for {self.name}')
-            with tarfile.open(path, 'r:gz') as saved:
-                names = saved.getnames()
-            assert 'data/global/pg_control' in names
-            assert any(name.startswith('data/pg_wal/') and len(name.rsplit('/', 1)[-1]) == 24
-                       for name in names)
+            command = ['docker', 'exec', '--workdir', self.directory, self.container]
+            inventory = subprocess.check_output(
+                [*command, 'find', 'data', '-type', 'f', '-printf', r'%s %p\0'])
+            with path.open('wb') as target:
+                subprocess.run([*command, 'tar', '-czf', '-', 'data'], stdout=target, check=True)
+            verify_archive(path, inventory)
         finally:
             for log in ('initdb.log', 'postgres.log'):
                 with (self.output / log).open('wb') as target:
                     subprocess.run(['docker', 'exec', self.container, 'cat', f'{self.directory}/{log}'],
-                                   stdout=target, stderr=subprocess.STDOUT, check=False)
+                                   stdout=target, stderr=subprocess.STDOUT, check=True)
+
+
+def verify_archive(path, inventory):
+    expected = {}
+    for entry in inventory.split(b'\0'):
+        if entry:
+            size, name = entry.split(b' ', 1)
+            expected[os.fsdecode(name)] = int(size)
+    with gzip.open(path, 'rb') as archive:
+        with tarfile.open(fileobj=archive, mode='r|') as saved:
+            files = {member.name: member.size for member in saved if member.isfile()}
+        # Read through the gzip trailer to validate the checksum.
+        while archive.read(1024 * 1024):
+            pass
+    if (files != expected or not files.get('data/global/pg_control')
+            or not any(name.startswith('data/base/') and size for name, size in files.items())
+            or not any(name.startswith('data/pg_wal/') and len(name.split('/')[-1]) == 24
+                       and size for name, size in files.items())):
+        raise RuntimeError(f'Incomplete PostgreSQL archive: {path}')

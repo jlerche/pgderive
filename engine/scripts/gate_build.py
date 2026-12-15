@@ -19,7 +19,7 @@ def manifest(records):
         elif target['kind']==['bin'] and not record['profile']['test']:
             key=NAMES.get(target['name'])
         if key is not None:
-            path=pathlib.Path(record['executable']).resolve()
+            path=pathlib.Path(record['executable']).absolute()
             if key in result or not path.is_file():
                 raise ValueError('Missing or ambiguous built executable: '+key)
             result[key]=str(path)

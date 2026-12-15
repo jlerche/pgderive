@@ -2,7 +2,7 @@
 """Run unchanged live suites concurrently on independent owned PostgreSQL servers.
 
 A lane never overlaps PostgreSQL-mutating harnesses. Different lanes never share
-an instance. Failure retains every owned server and prevents new work.
+an instance. Failure stops new work and archives each lane before pool removal.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
@@ -299,20 +299,29 @@ def run(output, binaries, full=False, replication_only=False):
                     'cluster': server.name, 'port': server.port}
                    for server in owned]
         cleanup_error = None
-        if success:
-            try:
-                postgres.cleanup()
-            except Exception as error:
-                cleanup_error = error
-        else:
+        removable = success
+        if not success and postgres is not None:
+            removable = len(owned) == lane_count
             for server in owned:
                 try:
                     server.preserve()
                 except Exception as error:
-                    print(f'Archive failed; server retained: {server.name}: {error}', file=sys.stderr)
-            if postgres is not None:
+                    removable = False
+                    print(f'Archive failed for {server.name}: {error}', file=sys.stderr)
+            try:
                 postgres.preserve_logs(output)
-                print(f'Preserved failed owned tmpfs PostgreSQL: {postgres.name}', file=sys.stderr)
+            except Exception as error:
+                removable = False
+                print(f'Pool log archive failed: {error}', file=sys.stderr)
+        if removable:
+            try:
+                postgres.cleanup()
+            except Exception as error:
+                if success:
+                    cleanup_error = error
+                print(f'Pool cleanup failed for {postgres.name}: {error}', file=sys.stderr)
+        elif postgres is not None:
+            print(f'Incomplete evidence, retained {postgres.name}', file=sys.stderr)
         records.sort(key=lambda record: int(record['lane'].split('-')[1]))
         phases['cleanup'] = time.monotonic() - cleaning
         phases['total'] = time.monotonic() - started

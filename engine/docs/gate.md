@@ -87,8 +87,8 @@ recovery, collection, paged collection, retirement cohorts, and the tenant
 manifest protocol. The replication scenarios use real object storage without
 added latency by default. Set `PGDERIVE_S3_LATENCY_SCALE=1` for the synthetic
 latency profile. The default gate
-provisions a pool of independently owned PostgreSQL containers with tmpfs
-storage. The default pool size is the CPU count capped at eight and can be
+provisions independent PostgreSQL clusters in one disposable container with a
+separate tmpfs for each cluster. The default pool size is the CPU count capped at eight and can be
 adjusted with `PGDERIVE_GATE_LANES`. Each lane takes pending work as it becomes
 free. Residual and quantified subqueries, grouping sets, and text ordering are
 split into disjoint shards of one complete history each. The full profile also
@@ -140,10 +140,12 @@ that update's WAL boundary and verifies the sink against both oracles.
 The protocol log must show the exact named test and one passing test, preventing
 an obsolete filter from silently running zero tests.
 
-All lane servers are removed only after the final result/report verifier passes.
-On failure, owned harness process groups stop, the servers remain available, and
-cluster archives are saved alongside the logs for ephemeral CI runners. The gate
-never restarts or resets an existing demo or PoC instance.
+The gate removes the lane container after successful verification. On failure,
+it stops owned harness processes and saves each stopped PostgreSQL cluster and
+its logs. Before removal it checks gzip integrity, compares every regular file
+name and size against the stopped cluster and checks for control, database and
+WAL files. Missing lane records or failed archival retains the container
+for inspection. The gate never restarts or resets an existing demo or PoC instance.
 
 ## Refreshing native fixtures
 

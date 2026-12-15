@@ -142,26 +142,62 @@ class LiveGateTests(unittest.TestCase):
         self.assertEqual(len(finished), 1)
         self.assertTrue(evidence['passed'])
 
-    def test_failed_lane_cancels_workers_and_preserves_servers(self):
+    def test_partial_cluster_with_control_and_wal_cannot_release_pool(self):
+        import io
+        import tarfile
+        from gate_postgres import verify_archive
+
+        files = ['data/global/pg_control', 'data/pg_wal/'+'0'*24, 'data/base/1/42', 'data/base/1/43']
+        inventory = b''.join(f'1 {name}\0'.encode() for name in files)
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root)/'cluster.tar.gz'
+            for count in [3, 4]:
+                with tarfile.open(path, 'w:gz') as archive:
+                    for name in files[:count]:
+                        entry = tarfile.TarInfo(name)
+                        entry.size = 1
+                        archive.addfile(entry, io.BytesIO(b'x'))
+                if count == 3:
+                    with self.assertRaisesRegex(RuntimeError, 'Incomplete PostgreSQL'):
+                        verify_archive(path, inventory)
+                else:
+                    verify_archive(path, inventory)
+
+    def test_failed_lane_removes_pool_only_after_complete_archival(self):
         cancelled=[]; archived=[]
         class Pool(FixturePool):
             def lane(self, index, output):
                 lane = super().lane(index, output)
-                lane.preserve = lambda: archived.append(lane.name)
+                def preserve():
+                    archived.append(lane.name)
+                    if failure == 'archive' and index == 0:
+                        raise OSError('archive failed')
+                lane.preserve = preserve
                 return lane
 
             def cleanup(self):
-                raise AssertionError('failed pool removed')
+                archived.append('cleanup')
+
+            def preserve_logs(self, output):
+                if failure == 'logs':
+                    raise OSError('logs failed')
+                archived.append('logs')
         class Commands:
             def __init__(self, timeout):
                 pass
             def run(self,*args):raise RuntimeError('fault witness')
             def cancel(self, *, kill_active):cancelled.append(kill_active)
-        with tempfile.TemporaryDirectory() as directory, patch.object(live_gate,'prepare'), patch.object(live_gate,'PostgresPool',Pool), patch.object(live_gate,'Commands',Commands), patch.dict(os.environ, {'PGDERIVE_GATE_LANES': '4'}):
-            with self.assertRaisesRegex(RuntimeError,'fault witness'):
-                live_gate.run(pathlib.Path(directory),{'worker':'/worker','admin':'/admin'})
-        self.assertEqual(cancelled, [True])
-        self.assertEqual(len(set(archived)), 4)
+        for failure in (None, 'archive', 'logs'):
+            archived.clear()
+            cancelled.clear()
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory, \
+                 patch.object(live_gate,'prepare'), patch.object(live_gate,'PostgresPool',Pool), \
+                 patch.object(live_gate,'Commands',Commands), patch.dict(os.environ, {'PGDERIVE_GATE_LANES': '4'}):
+                with self.assertRaisesRegex(RuntimeError,'fault witness'):
+                    live_gate.run(pathlib.Path(directory),{'worker':'/worker','admin':'/admin'})
+                self.assertEqual(cancelled, [True])
+                self.assertEqual(len(set(archived[:4])), 4)
+                self.assertEqual(archived[4:], {None:['logs','cleanup'], 'archive':['logs'], 'logs':[]}[failure])
 
     def test_full_failure_lets_active_harness_finish_before_archiving(self):
         import sys
@@ -255,10 +291,16 @@ class LiveGateTests(unittest.TestCase):
 
     def test_build_manifest_rejects_missing_or_ambiguous_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
-            path=pathlib.Path(directory)/'binary';path.touch()
+            root = pathlib.Path(directory)
+            (root/'cache').mkdir()
+            (root/'workspace').mkdir()
+            (root/'workspace/target').symlink_to(root/'cache', target_is_directory=True)
+            path = root/'workspace/target/binary'
+            path.touch()
             def artifact(name,kind,test=False):
                 return {'reason':'compiler-artifact','executable':str(path),'target':{'name':name,'kind':[kind]},'profile':{'test':test}}
             records=[artifact('pgderive','lib',True),*[artifact(name,'bin') for name in ('pgderive','pgderive_worker','replication_harness')]]
+            self.assertEqual(manifest(records)['replication'], str(path))
             self.assertEqual(set(manifest(records)),{'admin','worker','replication','protocol_tests'})
             for invalid in (records[:-1],records+records[:1]):
                 with self.assertRaises(ValueError):manifest(invalid)
