@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**80/100 at revision `f830b13`.** This is a
+**80/100 at revision `7c10bb5`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -40,6 +40,40 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `7c10bb5` (2026-12-15)
+
+The full root gate passed 1,039 active engine tests and 968 worker checks
+with 96.89% Rust line coverage. See `framed-full.log` for the preceding
+candidate and `waves-full.log` and `worker/run-VlrYVLyZ` for this one under
+`engine/artifacts/`. Optimized correctness, storage growth and fixed-work
+growth all passed (`fast-validation/waves-{correctness,storage-growth,steady}`).
+
+**All three 600-second live runs passed** at 600,127 changes each, with
+native equality, safe acknowledgement and empty journals. See
+`performance/waves-{growth,churn,recovery}`.
+
+- Growth reached checkpoint and publication time 5,465 at 2.20× source
+  growth. Preparation rose from 11.48 to 13.91 µs/change (limit 14.46).
+  Processing p95 went from 12 to 15 ms. The comparison windows recorded
+  zero response bytes. Collection outside them used 10 GETs for 84,083 bytes.
+- Peak RSS rose from 62,599,168 to 70,619,136 bytes in growth. Churn reached
+  time 5,609 with peak RSS of 48,795,648 bytes. Neither run establishes
+  compliance with a whole-process or transient allocation budget.
+- Recovery reached time 5,445. The source committed 1 and 256 changes during
+  the ingestion and checkpoint PUT outages. Catch-up took 1.69 and 2.19
+  seconds respectively. The same slot and sink identities survived.
+
+**Natural maintenance still failed all three runs.** Replanning ordered keys
+after releasing pins reduced total reads from 4,717 to 3,967 for large fixed
+and from 5,062 to 3,832 for growing. Read bytes fell to 29,122,733 and
+32,052,831 respectively. Upload counts and bytes were unchanged. All three
+large fixed runs exceeded foreground request and decoded-row growth limits.
+Growing exceeded upload-byte, maintenance-time and decoded-row growth limits,
+among others. Small fixed failed CPU growth once. See
+`fast-validation/waves-maint{,-2,-3}`. The earlier `waves-pilot-maint` run
+used 4,347 growing reads. It immediately fetched the first key that did not
+fit, and did not narrow straddling reservations.
 
 ## Qualification at `f830b13` (2026-12-15)
 
