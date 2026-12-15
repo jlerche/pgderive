@@ -30,11 +30,13 @@ raw group state for numeric statistics. Generic weighted callers still retain
 full-tuple validation. Durability remains immutable PUT, atomic PostgreSQL
 membership/result/progress publication, then slot acknowledgement.
 
-The physical plan revision and native statistics cache domain change to v2.
-Existing views require rebuild; there is no compatibility reader. The previous
-numeric implementation supplied correct full-partition evaluation but explicitly
-excluded numeric OID 1700 from its integer-only Statistics codec. Numeric SUM was
-supported functionality, but its incremental summary was missing.
+SQL plan revision v7 stores one space-separated vector per group or prefix.
+Exact decimal integers and compact numeric summary JSON contain no raw spaces.
+The decoder checks the vector width and canonical spelling of each scalar.
+Group columns come from the retained key during finalization, including after
+cold reopen. Numeric key scales still come from their reversible summaries.
+Existing SQL registrations require rebuilding. The native cache domains are
+v3 for grouped statistics and v2 for prefix summaries.
 
 Validation includes mixed integer/numeric/DISTINCT histories, scale-only changes,
 NULL/FILTER, special removals, exact signed cancellation, spilling, cold restart,

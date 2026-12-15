@@ -1,11 +1,10 @@
-use super::{field, finalize};
+use super::{finalize, pack};
 use crate::{
     compiler::{
         ColumnRef,
         partition::{Aggregate, Function, Mode, Partition},
     },
     engine::{Batch, dataflow::TimedBatch},
-    transaction::Row,
 };
 use anyhow::{Context, Result};
 
@@ -33,11 +32,7 @@ fn spec(function: Function, oid: u32) -> Partition {
     }
 }
 fn evaluate(spec: &Partition, values: &[&str]) -> Result<Option<String>> {
-    let row: Row = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| (field(index), Some((*value).into())))
-        .collect();
+    let row = pack(values.join(" "));
     let output =
         finalize(spec, crate::engine::value::NativeBudget::new(4096)).evaluate(&TimedBatch {
             time: 1,
@@ -53,6 +48,44 @@ fn evaluate(spec: &Partition, values: &[&str]) -> Result<Option<String>> {
         .get("result")
         .cloned()
         .context("result field absent")
+}
+
+#[test]
+fn cold_vectors_reject_malformed_or_ambiguous_state() {
+    for text in ["1 1", "1 1 0 0", "1  1 0", "1 1 -0", "01 1 0", "1 1 {}"] {
+        assert!(super::scalar::decode_fields(&pack(text.into()), 3).is_err());
+    }
+    let mut extra = pack("1 1 0".into());
+    extra.insert("unused".into(), None);
+    assert!(super::scalar::decode_fields(&extra, 3).is_err());
+}
+
+#[test]
+fn cold_numeric_scale_must_match_the_live_histogram() -> Result<()> {
+    let mut sum = serde_json::to_value(crate::numeric::sum::Sum::measure("1")?)?;
+    sum["scale"] = 1.into();
+    sum["coefficient"] = serde_json::json!([1, [10]]);
+    let text = serde_json::to_string(&serde_json::from_value::<crate::numeric::sum::Sum>(sum)?)?;
+    assert!(evaluate(&spec(Function::Sum, 1700), &["1", "1", &text]).is_err());
+    Ok(())
+}
+
+#[test]
+fn integer_cannot_replace_a_numeric_group_scale() -> Result<()> {
+    let mut spec = spec(Function::Sum, 1700);
+    let key = spec.aggregates.remove(0).argument.context("missing group key")?;
+    spec.mode = Mode::Grouped { keys: vec![key] };
+    let spec = crate::compiler::partition::statistics::with_key_scales(spec);
+    let input = TimedBatch {
+        time: 1,
+        batch: Batch::from_updates([(
+            (vec![serde_json::to_string("1")?].into(), pack("1 1 1".into())),
+            1,
+        )])?,
+    };
+    let result = finalize(&spec, crate::engine::value::NativeBudget::new(4096)).evaluate(&input);
+    assert!(result.is_err_and(|e| e.to_string().contains("expected numeric key-scale")));
+    Ok(())
 }
 
 #[test]
@@ -82,11 +115,7 @@ fn finalizer_validates_other_slots_and_does_not_skip_errors_on_retractions() -> 
     spec.aggregates.push(extra);
     // The requested result slot is valid, but another slot has sum without contributions.
     assert!(evaluate(&spec, &["1", "1", "0", "0", "1"]).is_err());
-    let row: Row = ["1", "1", "0", "2", "0"]
-        .iter()
-        .enumerate()
-        .map(|(index, value)| (field(index), Some((*value).into())))
-        .collect();
+    let row = pack("1 1 0 2 0".into());
     for weight in [-1, 1] {
         let input = TimedBatch {
             time: 1,

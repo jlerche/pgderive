@@ -2,10 +2,7 @@ use super::{
     super::statistics::{self, Scalar},
     Key,
 };
-use crate::{
-    compiler::partition::{Partition, statistics::field},
-    transaction::Row,
-};
+use crate::{compiler::partition::Partition, transaction::Row};
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
 pub(super) const fn width(spec: &Partition) -> usize {
@@ -21,23 +18,10 @@ pub(super) fn measure(spec: &Partition, row: &Row) -> Result<Vec<BigInt>> {
         .collect()
 }
 pub(super) fn encode(values: &[BigInt]) -> Row {
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| (field(index), Some(value.to_string())))
-        .collect()
+    statistics::pack(values.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "))
 }
 pub(super) fn decode(row: &Row, size: usize) -> Result<Vec<BigInt>> {
-    ensure!(row.len() == size, "prefix statistic width mismatch");
-    (0..size)
-        .map(|index| {
-            row.get(&field(index))
-                .and_then(Option::as_deref)
-                .context("missing prefix statistic")?
-                .parse()
-                .map_err(Into::into)
-        })
-        .collect()
+    statistics::fields(row, size)?.map(statistics::integer).collect()
 }
 pub(super) fn validate(values: &[BigInt]) -> Result<()> {
     let rows = values.first().context("missing prefix rows")?;

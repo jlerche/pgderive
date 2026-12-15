@@ -1,7 +1,4 @@
-//! Shared names and positions of the durable additive statistics codec.
-pub fn field(index: usize) -> String {
-    format!("@statistic_{index}")
-}
+//! Shared positions of the durable additive statistics codec.
 pub const fn count(index: usize) -> usize {
     1 + index * 2
 }

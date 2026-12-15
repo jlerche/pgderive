@@ -3,7 +3,7 @@ use super::{aggregate::Linear, relational::Key};
 use crate::{
     compiler::partition::{
         Aggregate, Function, Mode, Partition,
-        statistics::{count, field, key_scale, sum, width},
+        statistics::{count, key_scale, sum, width},
     },
     engine::{
         dataflow::{Project, Statistics},
@@ -13,20 +13,25 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 mod scalar;
 pub(super) use scalar::Scalar;
 pub(super) fn operator(spec: &Partition, budget: Arc<NativeBudget>) -> Statistics<Key, Row> {
     let width = width(spec.aggregates.len());
-    let codec = super::native::Vector::new("sql-additive-statistics-v2", width, budget.clone());
+    let codec = super::native::Vector::new("sql-additive-statistics-v3", width, budget);
     let encoded_codec = codec.clone();
     let measured = spec.clone();
-    let encoded = spec.clone();
     Statistics::with_algebra(
         width,
         move |_, row| measure(&measured, row),
         move |row| decode(row, width, &codec),
-        move |key, values| encode(&encoded, key, values, (&encoded_codec, &budget)),
+        move |_, values| {
+            let mut values = values.to_vec();
+            if !scalar::normalize(&mut values)? {
+                return Ok(None);
+            }
+            Ok(Some(encoded_codec.retain(scalar::encode_fields(&values)?, &values)?))
+        },
     )
 }
 pub(super) fn measure(spec: &Partition, row: &Row) -> Result<Vec<Scalar>> {
@@ -73,34 +78,26 @@ pub(super) fn validate_integer_sum(count: &BigInt, sum: &BigInt) -> Result<()> {
     Ok(())
 }
 
-fn encode(
-    spec: &Partition,
-    key: &Key,
-    values: &[Scalar],
-    native: (&super::native::Vector, &Arc<NativeBudget>),
-) -> Result<Option<Row>> {
-    if !scalar::validate(values)? {
-        return Ok(None);
-    }
-    let Mode::Grouped { keys } = &spec.mode else {
-        anyhow::bail!("statistics require grouped mode");
-    };
-    ensure!(keys.len() == key.len(), "statistics grouping key width mismatch");
-    let fields = super::keys::values(key, native.1)?;
-    let row = keys
-        .iter()
-        .zip(fields.iter())
-        .map(|(column, value)| (column.name.clone(), value.clone()))
-        .collect::<BTreeMap<String, Option<String>>>();
-    let mut row: Row = row.into();
-    let values = scalar::canonical(values)?;
-    row.extend(scalar::encode_fields(&values)?);
-    Ok(Some(native.0.retain(row, &values)?))
+// Decimal integers and compact numeric Sum JSON contain no raw spaces.
+pub(super) fn pack(text: String) -> Row {
+    [("@statistics".to_owned(), Some(text))].into()
+}
+pub(super) fn fields(row: &Row, width: usize) -> Result<impl Iterator<Item = &str>> {
+    let text = row.get("@statistics").and_then(Option::as_deref).context("missing statistics")?;
+    let fields = text.split(' ');
+    ensure!(row.len() == 1 && fields.clone().count() == width, "statistics width mismatch");
+    Ok(fields)
+}
+
+pub(super) fn integer(text: &str) -> Result<BigInt> {
+    let value: BigInt = text.parse()?;
+    ensure!(value.to_string() == text, "noncanonical integer statistic");
+    Ok(value)
 }
 
 fn rescale_key(output: &mut Row, aggregate: &Aggregate, sum: &Scalar) -> Result<()> {
     let Scalar::Numeric(sum) = sum else {
-        return Ok(());
+        anyhow::bail!("expected numeric key-scale statistic");
     };
     let key = aggregate.argument.as_ref().context("missing retained key column")?;
     let field = output.get_mut(&key.name).context("missing rescaled statistics key")?;
@@ -115,25 +112,22 @@ fn rescale_key(output: &mut Row, aggregate: &Aggregate, sum: &Scalar) -> Result<
 pub(super) fn finalize(spec: &Partition, budget: Arc<NativeBudget>) -> Project<Key, Row, Key, Row> {
     let spec = spec.clone();
     let codec = super::native::Vector::new(
-        "sql-additive-statistics-v2",
+        "sql-additive-statistics-v3",
         width(spec.aggregates.len()),
-        budget,
+        budget.clone(),
     );
     Project::new(move |key: &Key, row: &Row| {
         let values = decode(row, width(spec.aggregates.len()), &codec)?;
-        ensure!(scalar::validate(&values)?, "empty retained statistics");
         let Mode::Grouped { keys } = &spec.mode else {
             anyhow::bail!("statistics require grouped mode");
         };
+        ensure!(keys.len() == key.len(), "statistics grouping key width mismatch");
+        let fields = super::keys::values(key, &budget)?;
         let mut output = keys
             .iter()
-            .map(|column| {
-                Ok((
-                    column.name.clone(),
-                    row.get(&column.name).context("missing statistics key")?.clone(),
-                ))
-            })
-            .collect::<Result<Row>>()?;
+            .zip(fields.iter())
+            .map(|(column, value)| (column.name.clone(), value.clone()))
+            .collect::<Row>();
         for (index, aggregate) in spec.aggregates.iter().enumerate() {
             let count = &values[count(index)];
             let sum = &values[sum(index)];

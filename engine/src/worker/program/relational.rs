@@ -314,10 +314,9 @@ fn declared_plan(
     contract.validate()?;
     let identity =
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(contract, compiled, certified))?));
-    // v6 uses a single content identity per pack; all older registrations
-    // must rebuild rather than opening a mixture of physical codecs.
+    // v7 stores one vector per group or prefix. Older registrations must rebuild.
     let revision =
-        if certified.is_empty() { "relational-additive-v6" } else { "source-key-statistics-v6" };
+        if certified.is_empty() { "relational-additive-v7" } else { "source-key-statistics-v7" };
     let Some(Node::Output { id: output, .. }) = ir.nodes.last() else {
         anyhow::bail!("relational program must end in an output node");
     };

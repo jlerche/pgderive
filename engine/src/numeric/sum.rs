@@ -55,6 +55,9 @@ impl Sum {
             && self.positive == BigInt::default()
             && self.negative == BigInt::default()
     }
+    pub(crate) fn has_canonical_scale(&self) -> bool {
+        self.scale == self.display_scale().unwrap_or_default()
+    }
     pub(crate) fn canonical(&self, count: &BigInt) -> Result<Self> {
         ensure!(usize::try_from(self.scale)? <= LIMIT, "numeric statistic scale exceeds budget");
         let mut total = &self.nan + &self.positive + &self.negative;

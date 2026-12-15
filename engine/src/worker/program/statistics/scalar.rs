@@ -89,58 +89,47 @@ pub(super) fn numeric(aggregate: &Aggregate) -> bool {
         && aggregate.argument.as_ref().is_some_and(|arg| arg.oid == 1700)
 }
 pub(super) fn decode_fields(row: &Row, width: usize) -> Result<Vec<Scalar>> {
-    let values = (0..width)
-        .map(|index| {
-            let text = row
-                .get(&super::field(index))
-                .and_then(Option::as_deref)
-                .context("missing persisted statistic")?;
+    let mut values = super::fields(row, width)?
+        .map(|text| {
             if text.starts_with('{') {
                 let value: Sum = serde_json::from_str(text)?;
-                ensure!(serde_json::to_string(&value)? == text, "noncanonical numeric statistic");
+                ensure!(
+                    value.has_canonical_scale() && serde_json::to_string(&value)? == text,
+                    "noncanonical numeric statistic"
+                );
                 Ok(Scalar::Numeric(value))
             } else {
-                Ok(Scalar::Integer(text.parse()?))
+                Ok(Scalar::Integer(super::integer(text)?))
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    validate(&values)?;
+    ensure!(normalize(&mut values)?, "empty retained statistics");
     Ok(values)
 }
 pub(super) fn encode_fields(values: &[Scalar]) -> Result<Row> {
-    values
+    let fields = values
         .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            let text = match value {
-                Scalar::Integer(value) => value.to_string(),
-                Scalar::Numeric(value) => serde_json::to_string(value)?,
-            };
-            Ok((super::field(index), Some(text)))
+        .map(|value| match value {
+            Scalar::Integer(value) => Ok(value.to_string()),
+            Scalar::Numeric(value) => serde_json::to_string(value),
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(super::pack(fields.join(" ")))
 }
-pub(super) fn validate(values: &[Scalar]) -> Result<bool> {
-    let rows = values.first().context("missing statistics row count")?.integer()?;
+pub(super) fn normalize(values: &mut [Scalar]) -> Result<bool> {
+    let (rows, pairs) = values.split_first_mut().context("missing statistics row count")?;
+    let rows = rows.integer()?;
     ensure!(rows >= &BigInt::default(), "negative statistics group multiplicity");
-    for pair in values[1..].chunks_exact(2) {
-        let count = pair[0].integer()?;
+    for pair in pairs.chunks_exact_mut(2) {
+        let (count, value) = pair.split_at_mut(1);
+        let count = count[0].integer()?;
         super::validate_count(rows, count)?;
-        match &pair[1] {
+        match &mut value[0] {
             Scalar::Integer(sum) => super::validate_integer_sum(count, sum)?,
             Scalar::Numeric(sum) => {
-                sum.canonical(count)?;
+                *sum = sum.canonical(count)?;
             }
         }
     }
     Ok(rows != &BigInt::default())
-}
-pub(super) fn canonical(values: &[Scalar]) -> Result<Vec<Scalar>> {
-    let mut result = values.to_vec();
-    for pair in result[1..].chunks_exact_mut(2) {
-        if let Scalar::Numeric(sum) = &pair[1] {
-            pair[1] = Scalar::Numeric(sum.canonical(pair[0].integer()?)?);
-        }
-    }
-    Ok(result)
 }

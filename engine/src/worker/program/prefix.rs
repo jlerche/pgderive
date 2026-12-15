@@ -47,7 +47,7 @@ pub(super) fn statistics(
 ) -> IndexedStatistics<Key, Row> {
     let spec = spec.clone();
     let size = width(&spec);
-    let native = super::native::Vector::new("sql-prefix-statistics-v1", size, budget);
+    let native = super::native::Vector::new("sql-prefix-statistics-v2", size, budget);
     let expanded = native.clone();
     let measured = native.clone();
     let decoded = native.clone();
@@ -73,7 +73,7 @@ pub(super) fn statistics(
     IndexedStatistics::new(expand, stats)
 }
 pub(super) fn window(spec: &Partition, budget: Arc<NativeBudget>) -> Binary<Key, Row> {
-    let native = super::native::Vector::new("sql-prefix-statistics-v1", width(spec), budget);
+    let native = super::native::Vector::new("sql-prefix-statistics-v2", width(spec), budget);
     let spec = Arc::new(spec.clone());
     Binary::new(move |input, work| {
         let spec = Arc::clone(&spec);
