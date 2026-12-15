@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**70/100 at revision `342ad74`.** This is a
+**80/100 at revision `8bc41ce`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -29,7 +29,7 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 10 | Optimized `steady` passes both controls and all fixed-work growth limits |
-| Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
+| Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
 | Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
 | Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
@@ -40,6 +40,38 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `8bc41ce` (2026-12-15)
+
+The full gate passed 1,046 active engine tests and 968 worker checks at
+96.82% line coverage. See `frame-mark-verified-full.log` and
+`worker/run-hM0kcZCU` under `engine/artifacts/`. Optimized correctness,
+storage growth and fixed-work growth passed
+(`fast-validation/marked-{correctness,storage-growth,steady}`).
+
+All three live qualifications passed at 600,127 changes each, with safe
+acknowledgement, native equality and empty journals. See
+`performance/marked-{growth,churn,recovery}`.
+
+- Growth reached time 5,466 at 2.20× source growth. Preparation rose from
+  10.58 to 12.81 µs/change (limit 13.32). Processing p95 rose from 12 to
+  14 ms. Across all three collection turns the worker deleted 242 objects
+  with zero dependency GETs. The preceding point-probe trial
+  (`performance/borrowed-growth`) used 10 dependency GETs for 84,115 bytes
+  and failed Class B, response-byte and pending-change limits.
+- Growth peak RSS rose from 60,719,104 to 71,356,416 bytes across windows.
+  Peak cursor and upload credits were 31,099,801 and 1,589,355 bytes.
+  Churn reached time 5,614 with peak RSS of 49,410,048 bytes. The growth
+  measurements still do not demonstrate a sustained RSS plateau.
+- Recovery reached time 5,450. The source committed 1,001 and 257 changes
+  during ingestion and checkpoint PUT outages. Catch-up took 1.79 and
+  2.19 seconds respectively with the same logical slot and sink identities.
+
+All three natural maintenance runs failed (`fast-validation/marked-maint{,-2,-3}`).
+Small fixed exceeded a CPU trend limit in each run. Large fixed exceeded
+foreground request and decoded-row limits. Growing exceeded upload-byte,
+maintenance-time and decoded-row limits, among others. Large fixed and
+growing used 3,967 and 3,832 reads respectively.
 
 ## Qualification at `342ad74` (2026-12-15)
 
