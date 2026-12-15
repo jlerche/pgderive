@@ -167,7 +167,6 @@ async fn run_owned(
 ) -> Result<()> {
     let id: i64 = row.get("id");
     let source_dsn = crate::credentials::source(row)?;
-    let connection: i64 = row.get("connection_id");
     let config = execution::config(row, dsn)?;
     if row.get::<_, &str>("operation") == "delete" {
         let result = pgderive::worker::drop_query(&config).await?;
@@ -188,11 +187,6 @@ async fn run_owned(
         .await
         .context("creating the query's destination schema")?;
     drop(source);
-    database
-        .batch_execute(&format!(
-            "CREATE SCHEMA IF NOT EXISTS pgderive_storage_{connection}"
-        ))
-        .await?;
     if row.get::<_, &str>("operation") == "rebuild" {
         let definition: serde_json::Value = row.try_get("pending_definition")?;
         let request = definition["request"]
