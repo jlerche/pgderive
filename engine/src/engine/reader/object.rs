@@ -6,7 +6,7 @@ use super::{
 use anyhow::{Context, Result, ensure};
 use object_store::{ObjectStore, path::Path};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 /// Coarse immutable-object reference suitable for a trusted membership catalog.
 /// Key/value fences stay in the object's index, not in `PostgreSQL`.
@@ -396,7 +396,8 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             if tuples[*position] > &root.last {
                 return Ok(None);
             }
-            let Some(selected) = self.select_page(|last| last < tuples[*position]).await? else {
+            let Some(selected) = self.select_page(|last| last < tuples[*position], None).await?
+            else {
                 return Ok(None);
             };
             let block = &selected.leaf.block;
@@ -418,22 +419,20 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         &self.cache
     }
     pub(crate) async fn key_page(&self, key: &K) -> Result<Option<SelectedBlock<K, V>>> {
-        if self.index.node.as_ref().is_none_or(|root| key < &root.first.0 || key > &root.last.0) {
+        if self.key_bounds().is_none_or(|(first, last)| key < first || key > last) {
             return Ok(None);
         }
-        Ok(self
-            .select_page(|last| last.0 < *key)
-            .await?
-            .filter(|page| page.leaf.block.first.0 <= *key))
+        self.select_page(|last| last.0 < *key, Some(key)).await
     }
     pub(super) async fn select_page(
         &self,
         before: impl Fn(&(K, V)) -> bool + Send + Sync,
+        exact: Option<&K>,
     ) -> Result<Option<SelectedBlock<K, V>>> {
         if let Some(span) = &self.span
             && let Some(pages) = &span.pages
         {
-            return self.select_leaf(pages, span.range.start, &before).await;
+            return self.select_leaf(pages, span.range.start, &before, exact).await;
         }
         let Some(root) = self.index.node.as_ref() else { return Ok(None) };
         if before(&root.last) {
@@ -443,7 +442,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let mut node = self.node(root).await?;
         loop {
             let children = match node.as_ref() {
-                Node::Leaf(leaves) => return self.select_leaf(leaves, ordinal, &before).await,
+                Node::Leaf(leaves) => {
+                    return self.select_leaf(leaves, ordinal, &before, exact).await;
+                }
                 Node::Branch(children) => children,
             };
             let Some(address) = super::index::seek_child(children, &before, &mut ordinal) else {
@@ -459,6 +460,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         leaves: &[Leaf<(K, V)>],
         ordinal: usize,
         before: &(impl Fn(&(K, V)) -> bool + Sync),
+        exact: Option<&K>,
     ) -> Result<Option<SelectedBlock<K, V>>> {
         let position = leaves.partition_point(|leaf| before(&leaf.block.last));
         let absolute = ordinal + position;
@@ -466,13 +468,24 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if relative >= self.block_count() {
             return Ok(None);
         }
+        // Eliminate gaps and verified misses while borrowing the index entry.
+        // Copying both full tuple fences is only necessary for surviving pages.
         let leaf = if self.span.as_ref().is_some_and(|span| absolute < span.range.start) {
-            self.leaf(0).await?
+            Cow::Owned(self.leaf(0).await?)
         } else {
             let Some(leaf) = leaves.get(position) else { return Ok(None) };
-            leaf.clone()
+            Cow::Borrowed(leaf)
         };
-        Ok(Some(SelectedBlock { ordinal: relative, owner: self.index.clone(), leaf }))
+        if let Some(key) = exact
+            && (leaf.block.first.0 > *key || !self.may_contain_leaf(&leaf, key)?)
+        {
+            return Ok(None);
+        }
+        Ok(Some(SelectedBlock {
+            ordinal: relative,
+            owner: self.index.clone(),
+            leaf: leaf.into_owned(),
+        }))
     }
     pub(crate) fn validate_page(&self, page: &SelectedBlock<K, V>) -> Result<()> {
         ensure!(
@@ -481,17 +494,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         );
         Ok(())
     }
-    pub(crate) fn may_contain_page(&self, page: &SelectedBlock<K, V>, key: &K) -> Result<bool> {
-        self.validate_page(page)?;
-        let present = self.cache.may_contain_key(&self.reference.schema, &page.leaf.block, key)?;
+    pub(super) fn may_contain_leaf(&self, leaf: &Leaf<(K, V)>, key: &K) -> Result<bool> {
+        let present = self.cache.may_contain_key(&self.reference.schema, &leaf.block, key)?;
         #[cfg(test)]
         if present {
-            self.cache.ranges.record_probe(
-                &self.reference.schema,
-                &page.leaf.pack.path,
-                &page.leaf,
-                key,
-            )?;
+            self.cache.ranges.record_probe(&self.reference.schema, &leaf.pack.path, leaf, key)?;
         }
         Ok(present)
     }

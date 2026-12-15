@@ -401,7 +401,6 @@ async fn prepared_pages_recheck_synopses_learned_after_metadata_selection() -> R
         ObjectBatch::<i64, i64>::open_with_cache(store, root, "late-synopsis", cache.clone())
             .await?;
     let selected = object.key_page(&3).await?.context("missing prepared page")?;
-    assert!(object.may_contain_page(&selected, &3)?);
     object.read(0).await?;
     cache.insert("other", "evict".into(), Arc::new(vec![((10_i64, 0_i64), 1)]), 16)?;
     let before = cache.stats()?;
@@ -419,6 +418,7 @@ async fn prepared_pages_recheck_synopses_learned_after_metadata_selection() -> R
     assert_eq!(after.decoded_bytes, before.decoded_bytes);
     assert_eq!(after.foreground_io.gets, before.foreground_io.gets);
     assert_eq!(after.filter_rejections, before.filter_rejections + 1);
+    assert!(object.key_page(&3).await?.is_none());
     let present = object.key_page(&4).await?.context("missing present page")?;
     assert!(
         Cursor::object_key_page(
@@ -446,7 +446,7 @@ async fn prepared_extents_keep_bounded_fences_across_cache_rebinding() -> Result
     let before = store.reads.load(std::sync::atomic::Ordering::SeqCst);
     assert!(extent.key_page(&36).await?.is_some());
     assert_eq!(
-        extent.select_page(|last| last.0 < 36).await?.context("missing extent page")?.ordinal,
+        extent.select_page(|last| last.0 < 36, None).await?.context("missing extent page")?.ordinal,
         4
     );
     for ordinal in 0..8 {

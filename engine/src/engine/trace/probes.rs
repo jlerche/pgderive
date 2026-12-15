@@ -116,15 +116,8 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         let ticket = ticket.filter(|_| !self.runs.is_empty());
         let mut pages = Vec::with_capacity(self.runs.len());
         for run in &self.runs {
-            let page = if let ProbeRun::Object(batch) = run {
-                let Some(page) = batch.key_page(key).await? else {
-                    pages.push(None);
-                    continue;
-                };
-                batch.may_contain_page(&page, key)?.then_some(page)
-            } else {
-                None
-            };
+            let page =
+                if let ProbeRun::Object(batch) = run { batch.key_page(key).await? } else { None };
             pages.push(page);
         }
         Ok(PreparedKey {

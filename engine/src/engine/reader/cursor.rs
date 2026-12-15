@@ -136,7 +136,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
         let loaded = if let Some(head) = previous.filter(|c| c.holds_block(&batch, block)) {
             head.indexed.clone().map_or_else(|| Page::Full(head.rows.clone()), Page::Indexed)
         } else {
-            if !batch.may_contain_page(page, key)? {
+            if !batch.may_contain_leaf(&page.leaf, key)? {
                 return Ok(None);
             }
             batch.load(&page.leaf, true, true).await?
@@ -160,7 +160,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
         lower: &K,
         upper: &K,
     ) -> Result<Option<Self>> {
-        let Some(page) = batch.select_page(|last| last.0 < *lower).await? else {
+        let Some(page) = batch.select_page(|last| last.0 < *lower, None).await? else {
             return Ok(None);
         };
         if page.leaf.block.first.0 > *upper {
@@ -253,7 +253,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
     pub async fn seek_key(&mut self, key: &K) -> Result<()> {
         let (block, rows) = match &self.batch {
             None => (0, self.rows.clone()),
-            Some(batch) => match batch.select_page(|last| last.0 < *key).await? {
+            Some(batch) => match batch.select_page(|last| last.0 < *key, None).await? {
                 Some(page) => (page.ordinal, batch.read_page(&page).await?),
                 None => (batch.block_count(), Arc::new(Vec::new())),
             },

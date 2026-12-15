@@ -143,11 +143,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             }
         }
         let start = self
-            .select_page(|last| last.0 < *lower)
+            .select_page(|last| last.0 < *lower, None)
             .await?
             .map_or_else(|| self.block_count(), |page| page.ordinal);
         // The block containing the upper fence belongs wholly to the merge.
-        let end = self.select_page(|last| last.0 <= *upper).await?.map_or_else(
+        let end = self.select_page(|last| last.0 <= *upper, None).await?.map_or_else(
             || self.block_count(),
             |page| page.ordinal + usize::from(page.leaf.block.first.0 <= *upper),
         );
