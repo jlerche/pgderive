@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**60/100 at engine revision `6832602`.** This is a
+**60/100 at engine revision `6c78367`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -545,3 +545,86 @@ safely and drained the journal. See `performance/derived-{growth,churn,recovery}
 
 Relative to `reserved-growth`, late response volume fell 39% and collection
 reads fell from 28 to 16. Preparation still took nearly as long per change.
+
+## Compact SQL statistics and contiguous fields (2026-12-15)
+
+Revision `e0385b7` stores one statistics vector per group or prefix and
+recovers grouping columns from the key. **Rebuild existing SQL registrations
+for v7.** Revision `6c78367` stores each row's fields in a sorted vector.
+It preserves JSON object encoding, nullable values and full tuple ordering.
+The full gate passed 1,035 Rust tests and 968 worker checks, including six
+COMMIT faults and five witnessed kills. Line coverage was 96.87%. See
+`engine/artifacts/flat-full.log` and `worker/run-FQWz8UQ1`.
+
+Optimized correctness and storage growth passed. The steady control passed.
+Fixed work still required 14 → 42 reads and 2,841,347 → 10,187,476 bytes
+when state doubled from 262,144 to 524,288 rows. Reducing the block target
+to 4 KiB increased large fixed maintenance reads to 27,492 and failed sparse
+decoding. The initial cache split failed two handoff assertions. A revised
+split reached 8,348,135 bytes of compressed cache charge in the steady probe
+(`payload-split-steady`), above the 4 MiB limit configured in
+`scripts/fast_longevity.py`. No longevity run was needed to reject that
+budget. Both experiments were removed.
+
+Across three optimized maintenance runs, small fixed passed once and missed
+CPU growth limits twice. Large fixed failed total and foreground reads per
+row. Large growing also failed uploaded bytes, maintenance time and comparable
+merge traffic checks. Absolute totals include the final drain. See
+`fast-validation/{derived,vector,flat}-maint*`.
+
+| Revision and case | Reads | Response bytes | PUTs | Uploaded bytes | Maintenance (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Derived output, fixed | 8,050 | 50,330,726 | 533 | 2,030,003 | 600–602 |
+| Contiguous fields, fixed | 4,885 | 30,099,027 | 514 | 1,285,839 | 269–271 |
+| Derived output, growing | 8,454 | 52,192,536 | 366 | 1,754,743 | 565–574 |
+| Contiguous fields, growing | 5,187 | 32,534,670 | 352 | 1,100,157 | 260–261 |
+
+All three default live runs used binary SHA-256 prefix `620d7a04b294` and
+harness prefix `345a4b82822e`. Each processed 600,127 changes in 600 seconds,
+matched native PostgreSQL and drained the journal with safe acknowledgement.
+See `performance/flat-{growth,churn,recovery}/`.
+
+- **Churn passed** with zero collection reads, peak RSS of 47,661,056 bytes
+  and a final checkpoint of 5,611.
+- **Recovery passed** with 1,001 source changes witnessed during each outage.
+  Replay recovered 29 and 54 epochs. All 66,724 and 133,694 respective sink
+  rows retained their physical identities. Catch-up took 1.80 seconds after
+  the ingestion crash and 2.69 seconds after the checkpoint PUT crash.
+  Both used the same slot. The final checkpoint was 5,432.
+- **Growth failed** five checks across 19 steady windows with 2.20× source
+  growth and four qualifying large checkpoints. Peak retained WAL was
+  25,843,024 bytes. Checkpoint and publication reached 5,439. The database
+  and object store dumps remain under `flat-growth/candidate/`.
+
+| Failed growth metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 13 | 35 | 20.50 |
+| Sink visibility p95 (ms) | 28.18 | 51.50 | 43.28 |
+| CPU (µs/change) | 37.67 | 66.35 | 47.19 |
+| Preparation including object I/O (µs/change) | 16.10 | 40.99 | 20.23 |
+| Response bytes per change | 8.42 | 14.95 | 12.63 |
+
+Class B requests rose from 193.1 to 226.6 per million changes, below the
+248.0 limit. Peak RSS fell from 353,775,616 bytes in `vector-growth` to
+159,195,136 in `flat-growth`, only 1.6% below the growth limit. This single
+pass leaves the memory plateau and explicit transient budgets unproven.
+
+In the first and last measured windows of `flat-growth/steady.json`, the
+statistics operator took 11.58 → 35.69 µs per change. This accounted for
+97% of the increase in preparation time. The cumulative decoded row counters
+in the published events increased by 282,732 and 4,780,450 respectively
+within those windows.
+
+### Recovery audit correction at `2c4b593`
+
+The original `vector-recovery` failed its seed-row comparison. Publication
+1,821 followed readiness at 1,820 by 27 ms. It included producer updates to
+books 427, 475, 115 and 907 inside the supposed stable set. The failed run
+and dumps remain in `performance/vector-recovery/`. A table-lock trial
+also blocked preparation of sink statements and was discarded.
+
+The [recovery audit](performance-benchmarks.md) now locks existing result
+rows during restart and checks the full published boundary and every row's
+identity before allowing catch-up. Both audits count toward recovery time.
+The source keeps committing. The same engine binary passed both default
+crashes in `vector-recovery-audit` before the contiguous-field change.
