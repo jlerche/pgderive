@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**60/100 at engine revision `6c78367`.** This is a
+**70/100 at revision `858cb72`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -29,7 +29,7 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 0 | Optimized `steady` passes both controls and all fixed-work growth limits |
-| Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
+| Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
 | Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
 | Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
@@ -44,6 +44,55 @@ defines the live rate, latency, state, WAL and cost limits.
 Baseline evidence is under `engine/artifacts/` in `scan-final-core.log`,
 `worker/run-vY8IluRy/replication-{paged,cohort,collection}` and
 `fast-validation/scan-final-*`. Raw traces and failed attempts stay local.
+
+## Qualification at `858cb72` (2026-12-15)
+
+**All three default 600-second live runs passed.** Each processed 600,127
+changes, matched native PostgreSQL and drained with safe acknowledgement and
+an empty journal. See `performance/owner-{growth,churn,recovery}/` under
+`engine/artifacts/`. Binary and harness SHA-256 prefixes were `9a791c9b0995`
+and `345a4b82822e`.
+
+- Growth covered 19 windows, 2.20× source growth and four qualifying
+  checkpoints. Publication and checkpoint reached 5,432.
+- Churn reached 5,614 with peak RSS of 49,364,992 bytes.
+- Recovery reached 5,407. The source committed 1,001 and 45 changes during
+  the ingestion and checkpoint PUT outages respectively. Catch-up took
+  1.79 and 3.39 seconds, with the same slot and preserved sink identities.
+
+| Growth metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 15 | 18 | 23.50 |
+| Sink visibility p95 (ms) | 28.22 | 36.13 | 43.33 |
+| CPU (µs/change) | 40.18 | 46.86 | 50.32 |
+| Preparation including object I/O (µs/change) | 18.18 | 21.58 | 22.83 |
+| Peak RSS (decimal MB) | 120.39 | 147.61 | 149.20 |
+| Response bytes/change | 8.42 | 11.91 | 12.63 |
+
+The 1.59 MB RSS margin is narrow. The preceding `verified-growth` run at
+`75acea4` failed RSS and response traffic. That revision searches previously
+verified pages by row offset and keeps the decompressed bytes with the probe
+head. Revision `474167f` lets scans borrow blocks across adjacent resident
+windows. A single live pass cannot establish a memory plateau or isolate
+the effect of either change.
+
+**Component limits still fail.** In `fast-validation/owner-steady`, doubling
+state from 262,144 to 524,288 rows increased foreground reads from 7 to 35,
+response bytes from 2,794,174 to 10,146,802 and virtual I/O from 100 to 320 ms.
+Decoded bytes grew 1%. Both optimized correctness and storage growth passed.
+All three `owner-maint*` runs failed the large fixed and growing cases.
+In large growing, foreground row deserializations fell from 5,186,350
+to 388,123 versus `flat-maint`, but total reads fell only from 5,187 to 5,091.
+Uploaded bytes stayed at 1,100,157. The discarded `dir-maintenance` index
+trial raised reads to 5,759.
+
+The root full gate passed 1,038 active engine tests and 968 worker checks
+with 96.85% line coverage (`owner-full.log`, `worker/run-ATzAm32e`).
+The earlier rotation failure in repository artifact
+`artifacts/control-plane/run-6Q3iLXJJ/rotation/compose.log` shows concurrent
+creation of the same storage schema. Revision `858cb72` removed the API's
+duplicate DDL. The manifest installer serializes creation under its existing
+transaction lock. The two-query rotation scenario passed in the full gate.
 
 ## Live growth at `58d7a09` (2026-12-14)
 
