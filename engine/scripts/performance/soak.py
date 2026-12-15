@@ -87,20 +87,7 @@ class SoakFixture(Fixture):
 
     def restart(self):
         self.generation += 1
-        first_event = len(self.events)
-        stderr = (self.directory/f'engine-{self.generation}.stderr').open('w')
-        self.files.append(stderr)
-        self.worker = subprocess.Popen([str(self.binary), 'query', 'restart', str(self.directory/'pgderive.toml')],
-            stdout=subprocess.PIPE, stderr=stderr, text=True,
-            env={**{key:value for key,value in os.environ.items() if not key.startswith('PGDERIVE__')},
-                 'PGDERIVE__POSTGRES__PASSWORD':'local', 'TMPDIR':str(self.directory/'scratch')})
-        self.processes.append(self.worker); self.pid = self.worker.pid
-        self.consume(self.worker, 'events.jsonl')
-        def ready():
-            if self.worker.poll() is not None:
-                raise ChildProcessError('Restart failed; inspect engine stderr')
-            return any(event['event'] == 'ready' for event in self.events[first_event:])
-        wait(ready)
+        self.launch_worker('restart', f'engine-{self.generation}.stderr')
 
     def mark_activity(self, activity):
         with self.metrics_lock:

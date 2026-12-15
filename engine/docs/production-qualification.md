@@ -12,6 +12,64 @@ DELETEs at most 256 paths per application batch. The default worker admits eight
 workspace phases and sixteen object-store API operations. These bound specific
 resources rather than whole-process retained bytes.
 
+## Readiness score
+
+**50/100 at engine revision `58d7a09`.** This is a
+weighted engineering checklist for the supported PostgreSQL deployment. It
+does not estimate uptime or the probability of a successful deployment.
+A row earns credit only with passing evidence for the candidate. A relevant
+code or configuration change reopens that row. An earlier full pass cannot
+qualify a newer reader. Failures, skipped checks and missing evidence get zero.
+
+| Qualification | Points | Earned | Required evidence |
+| --- | ---: | ---: | --- |
+| Common gate | 20 | 20 | Root `./scripts/check.sh`, including control plane, live PostgreSQL, independent histories and coverage |
+| Full release | 10 | 10 | `./scripts/check.sh --full` on the candidate, including fault, health and restart scenarios |
+| Garbage collection | 10 | 10 | Paged, cohort and collection live scenarios plus partial DELETE retry and mark integrity |
+| Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
+| Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
+| Growing-state probes | 10 | 0 | Optimized `steady` passes both controls and all fixed-work growth limits |
+| Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
+| Live churn | 5 | 0 | Default `churn` qualification at constant cardinality |
+| Live recovery | 5 | 0 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
+| Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
+| Extended operation | 5 | 0 | Repeat the qualified load through a 24-hour growing-state run with GC, resource, native and durability checks |
+
+The 95-point milestone requires every row through memory. Extended operation
+cannot substitute for any of them. At 100 points, readiness applies only to
+the measured workload, supported SQL and declared resource envelope. Keep
+operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
+defines the live rate, latency, state, WAL and cost limits.
+
+Baseline evidence is under `engine/artifacts/` in `scan-final-core.log`,
+`worker/run-vY8IluRy/replication-{paged,cohort,collection}` and
+`fast-validation/scan-final-*`. Raw traces and failed attempts stay local.
+
+## Live growth at `58d7a09` (2026-12-14)
+
+The default 600-second run **failed** seven growth checks. Source cardinality
+grew 2.20×. Four checkpoints each completed two merges of at least 65,536
+input rows. The worker sustained 600,127 changes at 1,000.21/s, passed the
+absolute freshness checks and matched native PostgreSQL at final verification.
+Checkpoint and publication both drained to 5,222 with an empty journal and
+safe acknowledgement. Peak retained WAL was 27,410,312 bytes and peak RSS was
+285,097,984 bytes. This finite RSS check does not establish a process budget.
+
+| Failed metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 27 | 56 | 41.5 |
+| Sink visibility p95 (ms) | 46.84 | 72.63 | 71.26 |
+| CPU (µs/change) | 64.85 | 107.82 | 81.16 |
+| Pending changes | 0 | 1,001 | 1,000 |
+| Preparation including object I/O (µs/change) | 34.72 | 67.87 | 43.50 |
+| Class B requests per million changes | 446.1 | 679.9 | 564.3 |
+| Response bytes per change | 24.86 | 53.55 | 37.29 |
+
+Foreground data fetches grew from 15.29 to 22.75 bytes/change and private
+scans from 8.59 to 27.36. Publication stayed near 17.2 µs/change.
+See `performance/growth-v6-a/{qualification,steady}.json` under the artifact
+root. The failed database and object store snapshots are in `candidate/`.
+
 ## Acceptance that must pass
 
 - The common gate covers Rust/Python checks, sequential PostgreSQL
@@ -41,7 +99,7 @@ ignored benchmark directories retain binaries, source hashes and raw results.
 
 The full v6 gate passed 1,021 Rust tests, 968 worker results, six COMMIT
 faults, a producer burst, five witnessed process kills and restart. Engine
-line coverage was 96.85%. See `engine/artifacts/v6-release-final.log`.
+line coverage was 96.86%. See `engine/artifacts/readiness-full.log`.
 
 The publication guard test now holds the fixture's lifecycle lock and witnesses
 the worker waiting at publication before mutating the catalog. The original
@@ -164,7 +222,7 @@ Small fixed passed twice and failed comparable CPU per row once.
 The optimized correctness and storage-growth profiles passed. Raw evidence
 is in the ignored `engine/artifacts/fast-validation/scan-final-*` directories.
 The earlier `scan-verified-maint` timing run overlapped compilation and was
-rejected. The previous full release result predates this change.
+rejected.
 The current core gate passed 1,021 Rust tests, 424 native-oracle histories,
 191 focused worker results plus rebuild and 96.86% engine line coverage.
 See `engine/artifacts/scan-final-core.log`.

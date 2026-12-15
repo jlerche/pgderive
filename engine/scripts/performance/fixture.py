@@ -173,17 +173,25 @@ class Fixture:
         config.write_text(template + '\n[worker.query]\nsql = ' + json.dumps(QUERY) + '\n')
         self.engine_config = effective_worker_config(config.read_text())
         scratch = self.directory / 'scratch'; scratch.mkdir()
-        stderr = (self.directory / 'engine.stderr').open('w'); self.files.append(stderr)
-        self.worker = subprocess.Popen([str(self.binary), 'query', 'create', str(config)],
-            stdout=subprocess.PIPE, stderr=stderr, text=True,
-            env={**{key: value for key, value in os.environ.items() if not key.startswith('PGDERIVE__')},
-                 'PGDERIVE__POSTGRES__PASSWORD': 'local', 'TMPDIR': str(scratch)})
-        self.processes.append(self.worker); self.pid = self.worker.pid
+        self.launch_worker('create', 'engine.stderr')
+
+    def launch_worker(self, action, log):
+        first_event = len(self.events)
+        stderr = (self.directory / log).open('w')
+        self.files.append(stderr)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('PGDERIVE__')}
+        env.update(PGDERIVE__POSTGRES__PASSWORD='local',
+                   PGDERIVE__TENANT_STORAGE__POSTGRES__PASSWORD='local',
+                   TMPDIR=str(self.directory / 'scratch'))
+        self.worker = subprocess.Popen([str(self.binary), 'query', action, str(self.directory / 'pgderive.toml')],
+            stdout=subprocess.PIPE, stderr=stderr, text=True, env=env)
+        self.processes.append(self.worker)
+        self.pid = self.worker.pid
         self.consume(self.worker, 'events.jsonl')
         def ready():
             if self.worker.poll() is not None:
-                raise ChildProcessError('Pgderive exited; inspect engine.stderr')
-            return any(event.get('event') == 'ready' for event in self.events)
+                raise ChildProcessError(f'Pgderive {action} exited; inspect {log}')
+            return any(event.get('event') == 'ready' for event in self.events[first_event:])
         wait(ready)
 
     def start_risingwave(self):

@@ -16,6 +16,27 @@ import fixture as fixture_module
 
 
 class ExecutionTests(unittest.TestCase):
+    def test_create_and_restart_use_only_owned_database_settings_and_new_ready_events(self):
+        with tempfile.TemporaryDirectory() as root:
+            fixture = fixture_module.Fixture('owned', pathlib.Path(root)/'case', None, 'pgderive')
+            fixture.events.append({'event': 'ready'})
+            fixture.consume = mock.Mock()
+            def observe(ready):
+                self.assertFalse(ready())
+                fixture.events.append({'event': 'ready'})
+                self.assertTrue(ready())
+            with mock.patch.dict('os.environ', {'PGDERIVE__POSTGRES__PORT': '1'}), \
+                 mock.patch('fixture.subprocess.Popen') as launch, mock.patch('fixture.wait', observe):
+                launch.return_value.poll.return_value = None
+                for action in ('create', 'restart'):
+                    fixture.launch_worker(action, action + '.stderr')
+                    self.addCleanup(fixture.files[-1].close)
+                    self.assertEqual(launch.call_args.args[0][2], action)
+                    env = launch.call_args.kwargs['env']
+                    self.assertNotIn('PGDERIVE__POSTGRES__PORT', env)
+                    self.assertEqual(env['PGDERIVE__POSTGRES__PASSWORD'], 'local')
+                    self.assertEqual(env['PGDERIVE__TENANT_STORAGE__POSTGRES__PASSWORD'], 'local')
+
     def execute(self, root, order, *, cleanup_failure=False, work_failure=False):
         events, active = [], set()
         class Fixture:
