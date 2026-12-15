@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**50/100 with resident GC dependencies, pending live requalification.** This is a
+**60/100 at engine revision `d149baa`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -30,8 +30,8 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 0 | Optimized `steady` passes both controls and all fixed-work growth limits |
 | Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
-| Live churn | 5 | 0 | Default `churn` qualification at constant cardinality |
-| Live recovery | 5 | 0 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
+| Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
+| Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
 | Extended operation | 5 | 0 | Repeat the qualified load through a 24-hour growing-state run with GC, resource, native and durability checks |
 
@@ -390,3 +390,47 @@ memtables while waiting for workspace admission. A partial extent supplies
 the entire physical root's dependencies. The collector prunes entries against
 the authoritative SQL snapshot and requires the same store and immutable
 identity before reuse. Paged indexes still require complete authentication.
+
+## Qualification at `d149baa` (2026-12-14)
+
+The full gate passed 1,025 Rust tests and 968 worker results, including six
+COMMIT faults, a producer burst, five witnessed process kills and restart.
+Engine line coverage was 96.87%. See `engine/artifacts/seed-full.log` and
+`worker/run-bT0QoLp5` under the same artifacts directory.
+
+Optimized correctness and storage growth passed. The steady control passed,
+but doubling from 262,144 to 524,288 rows still took 14 → 42 reads,
+2,841,347 → 10,187,476 downloaded bytes and 240 → 420 ms of virtual I/O
+for the same work. Decoded bytes grew 1.01×. See `fast-validation/seeded-*`.
+The collector change leaves the component maintenance failures open.
+
+Each live run used the same release binary (SHA-256 prefix `4ded5ace939f`)
+and processed 600,127 source changes in 600 seconds. All matched native
+PostgreSQL, drained the journal and acknowledged safely. Raw evidence is in
+`engine/artifacts/performance/seeded-{churn,growth,recovery}/`.
+
+**Churn passed.** Across three collections, metadata reads fell from eight
+(4,865 bytes) at `b56d36a` to zero. The collector deleted 337 objects.
+Peak RSS was 58,339,328 bytes. Publication and checkpoint reached 5,613.
+
+**Recovery passed.** Catch-up took 4.02 seconds after the ingestion crash
+and 6.03 seconds after the witnessed checkpoint PUT crash. Both preserved
+the slot and unchanged sink rows while input continued. Publication and
+checkpoint reached 5,178.
+
+**Growth failed six checks.** Source cardinality grew 2.20× with four
+checkpoints each completing at least two merges of 65,536 or more input rows
+each. Collection metadata reads fell from 34 to 28. Sink visibility
+p95 passed narrowly at 71.22 ms against 71.50 ms. Pending changes and
+upload volume also passed. Peak retained WAL was 22,860,344 bytes.
+Publication and checkpoint reached 5,211. The database and object-store
+dumps remain under `seeded-growth/candidate/`.
+
+| Failed metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 28 | 54 | 43 |
+| CPU (µs/change) | 66.51 | 108.89 | 83.24 |
+| Preparation including object I/O (µs/change) | 35.02 | 68.39 | 43.87 |
+| Peak RSS (bytes) | 269,025,280 | 317,009,920 | 312,705,024 |
+| Class B requests per million changes | 459.4 | 693.2 | 580.9 |
+| Response bytes per change | 23.91 | 46.13 | 35.87 |
