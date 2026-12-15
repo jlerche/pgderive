@@ -173,7 +173,7 @@ fn aggregate_plans_select_statistics_or_partition_state() -> Result<()> {
         &native,
     )?;
 
-    let linear_plan = relational::plan(&native, &linear, linear.relational())?;
+    let linear_plan = relational::plan(&native, &linear)?;
     assert!(linear_plan.definition().arrangements.iter().any(|entry| entry.node == "statistics"));
 
     let partition = compile(
@@ -181,7 +181,7 @@ fn aggregate_plans_select_statistics_or_partition_state() -> Result<()> {
         &native,
     )?;
 
-    let partition_plan = relational::plan(&native, &partition, partition.relational())?;
+    let partition_plan = relational::plan(&native, &partition)?;
 
     assert!(partition_plan.definition().arrangements.iter().any(|entry| entry.node == "partition"));
     Ok(())

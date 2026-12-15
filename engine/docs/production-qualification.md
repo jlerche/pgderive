@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**60/100 at engine revision `a2981dd`.** This is a
+**60/100 at engine revision `6832602`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -491,3 +491,57 @@ RSS bytes. Six checks still failed, including sink visibility. This single
 run earns no credit and runtime defaults remain unchanged. See
 `experimental-slots-growth-diagnostic.log` and
 `performance/experimental-slots-growth/`.
+
+## Derived SQL output at `6832602` (2026-12-14)
+
+The full gate passed 1,030 Rust tests and 968 worker checks with 96.87%
+line coverage. See `projected-full2.log` and `worker/run-YKpQJDT0`.
+The committed SQL planner drops a duplicate output arrangement only when
+the output is provably unique and recoverable by projection from retained
+state. Affected registrations must be rebuilt. Outputs with possible
+multiplicity still retain full weighted validation.
+
+Optimized correctness and storage growth passed. The fixed-work control
+passed, but doubling state from 262,144 to 524,288 rows still took 14 → 42
+reads, 2,841,347 → 10,187,476 response bytes and 240 → 420 ms of virtual
+I/O. See `fast-validation/derived-*`.
+
+All three small fixed maintenance runs passed. Both large cases failed
+all three times. Relative to `reserved-maint`, dropping the second copy
+halved merge input and reduced uploads. Reads include the final drain.
+
+| Large case | PUTs | Uploaded bytes | Reads | Maintenance time (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed | 1,054 → 533 | 3,465,161 → 2,030,003 | 8,587 → 8,050 | 968–978 → 600–602 |
+| Growing | 723 → 366 | 2,968,639 → 1,754,743 | 8,835 → 8,454 | 918–926 → 565–574 |
+
+Fixed-state misses and decoding improved more in the early window,
+so their growth checks failed alongside reads and index traffic. Growing
+state still exceeded traffic and maintenance time limits.
+
+All default 600-second profiles used binary SHA-256 prefix `2eede2088d57`.
+Each processed 600,127 changes, matched native PostgreSQL, acknowledged
+safely and drained the journal. See `performance/derived-{growth,churn,recovery}/`.
+
+- **Churn passed** at constant cardinality with zero collection reads,
+  55,529,472 bytes peak RSS and a final checkpoint of 5,614.
+- **Recovery passed** with catch-up in 3.22 seconds after the ingestion
+  crash and 4.93 seconds after the checkpoint PUT crash. Both preserved
+  the slot and unchanged sink rows. The final checkpoint was 5,238.
+- **Growth failed** seven checks across 19 steady windows with 2.20× source
+  growth. Four checkpoints each completed a merge of at least 65,536 rows.
+  Checkpoint and publication reached 5,269. Peak retained WAL was 24,887,872
+  bytes. The dumps remain under `derived-growth/candidate/`.
+
+| Failed growth metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 27 | 53 | 41.5 |
+| CPU (µs/change) | 59.76 | 98.28 | 74.80 |
+| Pending changes | 0 | 1,001 | 1,000 |
+| Preparation including object I/O (µs/change) | 34.62 | 65.85 | 43.38 |
+| Peak RSS (bytes) | 213,573,632 | 265,629,696 | 251,708,211 |
+| Class B requests per million changes | 213.1 | 339.9 | 273.0 |
+| Response bytes per change | 15.75 | 28.91 | 23.63 |
+
+Relative to `reserved-growth`, late response volume fell 39% and collection
+reads fell from 28 to 16. Preparation still took nearly as long per change.

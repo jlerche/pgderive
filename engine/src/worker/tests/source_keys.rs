@@ -8,7 +8,7 @@ const SQL: &str = "SELECT b.auction,COUNT(*),COUNT(b.price),SUM(b.price),AVG(b.p
 fn authoritative_linear_plan_omits_input_and_changes_physical_identity() -> Result<()> {
     let native = contract();
     let compiled = compile(SQL, &native)?;
-    let strict = relational::plan(&native, &compiled, compiled.relational())?;
+    let strict = relational::plan(&native, &compiled)?;
     let committed = relational::committed_plan(&native, &compiled)?;
     assert_eq!(strict.definition().arrangements.len(), 3);
     assert_eq!(committed.definition().arrangements.len(), 1);
@@ -18,7 +18,7 @@ fn authoritative_linear_plan_omits_input_and_changes_physical_identity() -> Resu
         "SELECT a.category,SUM(b.price) FROM source.auction a JOIN source.bid b ON a.id=b.auction GROUP BY a.category",
         &native,
     )?;
-    let strict = relational::plan(&native, &joined, joined.relational())?;
+    let strict = relational::plan(&native, &joined)?;
     let committed = relational::committed_plan(&native, &joined)?;
     assert_ne!(strict.definition().revision, committed.definition().revision);
     assert_eq!(
@@ -26,6 +26,28 @@ fn authoritative_linear_plan_omits_input_and_changes_physical_identity() -> Resu
         committed.definition().arrangements.len() + 2
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn restored_output_can_span_more_groups_than_one_tick() -> Result<()> {
+    let native = contract();
+    let compiled = compile(SQL, &native)?;
+    let mut options = settings();
+    options.limits.output_entries = 2;
+    for build in [relational::build, relational::build_committed] {
+        let mut query = build(&native, &compiled, &options)?;
+        for id in ["1", "2", "3"] {
+            let bid = row(&[("id", Some(id)), ("auction", Some(id)), ("price", None)]);
+            let delta = batch(vec![("bid", bid, 1)]);
+            let input = relational::inputs(&delta, compiled.relational(), query.time() + 1)?;
+            let work = query.prepare(input).await?;
+            query.commit(work)?;
+        }
+        let mut restored = build(&native, &compiled, &options)?;
+        restored.restore_checkpoint(query.checkpoint()?).await?;
+        assert_eq!(restored.materialize_output().await?.iter().count(), 3);
+    }
     Ok(())
 }
 
@@ -366,7 +388,7 @@ async fn certified_statistics_match_strict_when_rows_project_to_one_tuple() -> R
     ] {
         let compiled = compile(sql, &native)?;
         assert_ne!(
-            relational::plan(&native, &compiled, compiled.relational())?.definition().revision,
+            relational::plan(&native, &compiled)?.definition().revision,
             relational::committed_plan(&native, &compiled)?.definition().revision,
             "{sql}"
         );

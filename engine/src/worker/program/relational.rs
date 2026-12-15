@@ -30,7 +30,7 @@ pub(in crate::worker) fn build(
     settings: &Settings,
 ) -> Result<Query> {
     let ir = compiled.relational();
-    Query::new(plan(contract, compiled, ir)?, operators(ir, settings)?, settings)
+    Query::new(plan(contract, compiled)?, operators(ir, settings)?, settings)
 }
 /// Bind only an imported `PostgreSQL` snapshot and complete ordered CDC transactions.
 /// Generic/manual weighted callers must use `build`, retaining strict validation.
@@ -52,7 +52,7 @@ fn committed_layout(contract: &Contract, compiled: &Compiled) -> Result<(Plan, B
     let certified = facts.committed_statistics(ir)?;
     let output = ir.nodes.last().context("missing output")?;
     let unique = facts.edge(output.id())?.unique_rows();
-    Ok((declared_plan(contract, compiled, ir, &certified, unique)?, certified))
+    Ok((declared_plan(contract, compiled, &certified, unique)?, certified))
 }
 fn operators(ir: &Relational, settings: &Settings) -> Result<Operators<Key, Row>> {
     let native = crate::engine::value::NativeBudget::with_capacity(
@@ -301,20 +301,16 @@ fn insert_computed(mapped: &mut Row, name: &str, value: Option<String>) -> Resul
 }
 
 #[cfg(test)]
-pub(in crate::worker) fn plan(
-    contract: &Contract,
-    compiled: &Compiled,
-    ir: &Relational,
-) -> Result<Plan> {
-    declared_plan(contract, compiled, ir, &BTreeSet::new(), false)
+pub(in crate::worker) fn plan(contract: &Contract, compiled: &Compiled) -> Result<Plan> {
+    declared_plan(contract, compiled, &BTreeSet::new(), false)
 }
 fn declared_plan(
     contract: &Contract,
     compiled: &Compiled,
-    ir: &Relational,
     certified: &BTreeSet<String>,
     unique_output: bool,
 ) -> Result<Plan> {
+    let ir = compiled.relational();
     contract.validate()?;
     let identity =
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(contract, compiled, certified))?));
@@ -539,7 +535,7 @@ pub(in crate::worker) fn build_scanned(
         };
         operators.insert(id.clone(), Operator::Partition(operator));
     }
-    Query::new(plan(contract, compiled, ir)?, operators, settings)
+    Query::new(plan(contract, compiled)?, operators, settings)
 }
 
 #[cfg(test)]

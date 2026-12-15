@@ -290,14 +290,28 @@ impl<K: BatchData, V: BatchData> Relational<K, V> {
     }
     #[cfg(test)]
     pub(crate) async fn materialize_output(&self) -> Result<Batch<K, V>> {
+        use crate::engine::reader::BatchReader as _;
         let (member, path) =
             self.plan().definition().output_path().context("missing output state")?;
         let snapshot = self.snapshot();
-        let mut rows = Sealed::from(snapshot.trace(&member.id)?.materialize().await?);
-        for node in path {
-            rows = self.execution.unary_sealed(node, &snapshot, &rows, self.time()).await?;
+        let trace = snapshot.trace(&member.id)?;
+        if path.is_empty() {
+            return trace.materialize().await;
         }
-        rows.materialize(self.execution.limits).await
+        // Each linear projection distributes over the history. Only the final
+        // oracle bag spans ticks and can exceed a single tick's limits.
+        let mut output = crate::engine::BatchBuilder::default();
+        let mut cursor = trace.cursor().await?;
+        while let Some((key, value, weight)) = cursor.current() {
+            let row = Batch::from_canonical(vec![((key.clone(), value.clone()), weight)])?;
+            let mut rows = Sealed::from(row);
+            for node in path {
+                rows = self.execution.unary_sealed(node, &snapshot, &rows, self.time()).await?;
+            }
+            output.extend(&rows.materialize(self.execution.limits).await?);
+            cursor.advance().await?;
+        }
+        output.finish()
     }
     /// Stage one synchronized delta tick without changing visibility.
     ///
