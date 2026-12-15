@@ -43,8 +43,12 @@ estimated payload and map charge, plus a response of the same payload
 length for a miss. A single pin map holds the plan through consumption.
 Reservations survive resident eviction and become reclaimable on drop,
 including cancellation. Independent resident admission can charge the same
-payload again. If extra credits are unavailable the reader stops extending
-the plan and reads any uncovered rows on demand.
+payload again. If a reservation fails, ordered statistics consume the planned prefix
+before retrying the remaining keys with fresh pins. A key that cannot fit
+by itself advances with demand reads for any uncovered rows. A block crossing
+from a resident window into the next can reserve just the resident suffix.
+Narrowed copies are made on admission so a waiting plan does not hold an
+evicted full allocation for a partial charge.
 
 Point cursors report live pins for verified raw pages and selected rows
 even when the shared pool declines optional admission. Ordinary demand

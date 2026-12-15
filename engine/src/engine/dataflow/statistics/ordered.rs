@@ -46,18 +46,32 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
         let pending_budget = limits.resident_bytes.saturating_sub(allowance.min(64 * 1024)).max(1);
         let mut pending = Vec::new();
         let mut group = Vec::new();
-        while rows.current().is_some() {
+        while !pending.is_empty() || rows.current().is_some() {
+            let draining = !pending.is_empty();
             let mut bytes = 0_usize;
             let mut plans = Vec::new();
+            let mut planned = 0;
             let prefetch_probes = &probes;
             let prepare = |key, delta| async move {
                 let selected = prefetch_probes.prepare_key(&key, allowance).await?;
                 Ok::<_, anyhow::Error>((key, delta, selected))
             };
-            while pending.len() < limits.resident_entries
-                && !crate::engine::reader::ReadAhead::ready(&plans)
-                && bytes < pending_budget
-            {
+            let mut admitted = true;
+            while admitted {
+                // Retry an unreserved key with fresh pins after this prefix.
+                // A key too large for even an empty plan advances on demand.
+                if let Some((_, _, selected)) = pending.get(planned) {
+                    admitted = probes.plan_key(selected, &mut plans)?;
+                    planned += usize::from(admitted || planned == 0);
+                    continue;
+                }
+                if draining
+                    || pending.len() >= limits.resident_entries
+                    || crate::engine::reader::ReadAhead::ready(&plans)
+                    || bytes >= pending_budget
+                {
+                    break;
+                }
                 gather_deltas(
                     &mut accumulator,
                     &mut rows,
@@ -72,7 +86,6 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
                 // metadata group plus one resident budget of optional key-slice pins.
                 // Actual complete-key pins remain charged to each prepared key;
                 // the one active collector is reserved outside pending metadata.
-                let start = pending.len();
                 let mut prepared = FuturesOrdered::new();
                 #[expect(
                     clippy::iter_with_drain,
@@ -82,28 +95,16 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
                     prepared.push_back(prepare(key, delta));
                 }
                 while let Some(result) = prepared.next().await {
-                    pending.push(result?);
-                }
-                let mut admitted = true;
-                for (_, _, selected) in &pending[start..] {
+                    let item = result?;
                     bytes = bytes
-                        .checked_add(selected.charge()?)
+                        .checked_add(item.2.charge()?)
                         .ok_or_else(|| anyhow::anyhow!("statistics metadata charge overflow"))?;
-                    admitted &= probes.plan_key(selected, &mut plans)?;
-                }
-                if !admitted {
-                    break;
+                    pending.push(item);
                 }
             }
-            // Only nonzero measured deltas are prefetched. No speculative errors
-            // or reads for groups whose complete signed contribution cancels.
             let _read_ahead: crate::engine::reader::ReadGuard =
                 crate::engine::reader::ReadAhead::load(plans).await?;
-            #[expect(
-                clippy::iter_with_drain,
-                reason = "reuse the emptied pending allocation for the next read-ahead window"
-            )]
-            for (key, delta, selected) in pending.drain(..) {
+            for (key, delta, selected) in pending.drain(..planned) {
                 let before = read(probes.cursor_prepared(&selected).await?).await?;
                 let after = delta.apply(&key, before.as_ref())?;
                 replace(&mut changes, key, before, after)?;

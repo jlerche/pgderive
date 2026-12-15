@@ -72,15 +72,8 @@ pub(super) fn missing_after(
 }
 impl Group {
     pub(super) async fn load(self) -> Result<()> {
-        if let [(identity, Planned { bytes: Some((start, bytes)), length, .. })] =
-            self.windows.as_slice()
-        {
-            let end = identity
-                .1
-                .checked_add(u64::try_from(*length)?)
-                .context("cached window overflow")?;
-            let bytes = super::super::covered_bytes(*start, identity.1..end, bytes.clone())?;
-            return self.pin.insert(identity.clone(), Window::new(bytes));
+        if let [(identity, Planned { bytes: Some((_, bytes)), .. })] = self.windows.as_slice() {
+            return self.pin.insert(identity.clone(), Window::new(bytes.clone()));
         }
         self.load_contiguous().await
     }

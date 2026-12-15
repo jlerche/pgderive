@@ -504,3 +504,27 @@ async fn aligned_misses_overlap_both_warm_neighbors_without_losing_pins() -> Res
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
     Ok(())
 }
+
+#[tokio::test]
+async fn straddling_block_only_pins_the_resident_suffix() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let width = u64::try_from(MIN_WINDOW_BYTES)?;
+    let pack = packed(&remote, 2 * MIN_WINDOW_BYTES).await?;
+    let ranges = Arc::new(Ranges::new(2 * MIN_WINDOW_BYTES, 4));
+    ranges.read(&remote, &pack, 0..1).await?;
+    let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
+    let request = width - 7..width + 13;
+    assert!(plan.reserve(&remote, &pack, request.clone())?);
+    ranges.reclaim();
+    assert_eq!(plan.bytes, MIN_WINDOW_BYTES + 7);
+    let (start, bytes) =
+        plan.windows.values().find_map(|p| p.bytes.as_ref()).context("missing suffix")?;
+    assert_eq!((*start, bytes.len()), (request.start, 7));
+    let _guard = ReadAhead::load(vec![plan]).await?;
+    ranges.reclaim();
+    let expected = request.clone().map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(ranges.read(&remote, &pack, request).await?, expected);
+    assert_eq!(store.reads.load(Ordering::SeqCst), 2);
+    Ok(())
+}

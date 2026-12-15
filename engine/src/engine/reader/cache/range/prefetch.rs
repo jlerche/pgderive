@@ -67,7 +67,7 @@ impl ReadAhead {
             {
                 self.planning_steps += 1;
             }
-            let Some((identity, window)) = self.cover(store, pack, position)? else {
+            let Some((identity, window)) = self.cover(store, pack, position..requested.end)? else {
                 return Ok(false);
             };
             let end = identity
@@ -108,7 +108,16 @@ impl ReadAhead {
         self.ranges.metrics.requested(self.ranges.scan, requested.end - requested.start);
         Ok(true)
     }
-    fn admit_plan(&mut self, identity: Identity, window: Planned) -> Result<()> {
+    fn admit_plan(&mut self, identity: Identity, mut window: Planned) -> Result<()> {
+        if let Some((start, bytes)) = window.bytes.take() {
+            let end = identity
+                .1
+                .checked_add(u64::try_from(window.length)?)
+                .context("cached window overflow")?;
+            // Materialize only after reservation, before a wider backing
+            // allocation can be evicted while this plan waits to run.
+            window.bytes = Some((identity.1, super::covered_bytes(start, identity.1..end, bytes)?));
+        }
         self.missing = if self.ranges.coalesces() {
             coalesce::missing_after(&self.windows, &identity, &window, self.missing)?
         } else {
@@ -123,8 +132,9 @@ impl ReadAhead {
         &self,
         store: &Arc<dyn ObjectStore>,
         pack: &Pack,
-        position: u64,
+        request: Range<u64>,
     ) -> Result<Option<(Identity, Planned)>> {
+        let position = request.start;
         // Uploaded windows can be shorter than the aligned fetch width.
         // Reuse planned covers even if the resident copy has been evicted.
         let start = position.saturating_sub(u64::try_from(super::WINDOW_BYTES)?);
@@ -137,7 +147,7 @@ impl ReadAhead {
         let state =
             self.ranges.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         if let Some((identity, window)) = state.resident(pack, position, position + 1)? {
-            return self.cached_cover(store, position, identity.clone(), window).map(Some);
+            return self.cached_cover(store, request, identity.clone(), window).map(Some);
         }
         drop(state);
         let Some(width) = self.ranges.fitting_width(pack, position, self.width)? else {
@@ -153,21 +163,29 @@ impl ReadAhead {
     fn cached_cover(
         &self,
         store: &Arc<dyn ObjectStore>,
-        position: u64,
+        request: Range<u64>,
         identity: Identity,
         window: &Window,
     ) -> Result<(Identity, Planned)> {
-        let start = position / self.width * self.width;
+        let start = request.start / self.width * self.width;
         let end = start.saturating_add(self.width).min(identity.0.bytes);
+        let cached_end = identity
+            .1
+            .checked_add(u64::try_from(window.bytes.len())?)
+            .context("cached range overflow")?;
+        // A block straddling a cached window and a miss needs only the
+        // resident suffix. Do not carry the already consumed prefix into
+        // the next read-ahead reservation.
         let bytes = Some((identity.1, window.bytes.clone()));
-        let (identity, length) = if self.width < identity.2
-            && start >= identity.1
-            && end - identity.1 <= u64::try_from(window.bytes.len())?
-        {
-            ((identity.0, start, self.width), usize::try_from(end - start)?)
-        } else {
-            (identity, window.bytes.len())
-        };
+        let (identity, length) =
+            if self.width < identity.2 && start >= identity.1 && end <= cached_end {
+                ((identity.0, start, self.width), usize::try_from(end - start)?)
+            } else if request.start > identity.1 && request.end > cached_end {
+                let length = cached_end - request.start;
+                ((identity.0, request.start, length), usize::try_from(length)?)
+            } else {
+                (identity, window.bytes.len())
+            };
         Ok((identity, Planned { store: store.clone(), bytes, length }))
     }
     pub(crate) fn ready(plans: &[Self]) -> bool {

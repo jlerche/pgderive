@@ -170,3 +170,40 @@ async fn metadata_preparation_is_bounded_and_cancelled_groups_do_no_reads() -> R
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn ordered_statistics_coalesce_past_the_first_pin_budget() -> Result<()> {
+    use crate::engine::{
+        reader::{BlockCache, ObjectBatch},
+        tests::store::Store,
+        trace::{Run, TraceSnapshot},
+    };
+    use std::sync::atomic::Ordering;
+    let store = Arc::new(Store::unpaced());
+    let initial = Batch::from_updates((0..4096_i64).map(|k| ((Some(k), vec![1, 1, k * k]), 1)))?;
+    let root = ObjectBatch::write(store.clone(), &initial, "waves", 128).await?;
+    let keys = (0..4096_i64).step_by(128);
+    let input = TimedBatch {
+        time: 2,
+        batch: Batch::from_updates(keys.clone().map(|k| ((Some(k), (k, Some(1))), 1)))?,
+    };
+    let expected = Batch::from_updates(keys.flat_map(|k| {
+        [((Some(k), vec![1, 1, k * k]), -1), ((Some(k), vec![2, 2, k * k + 1]), 1)]
+    }))?;
+    let mut reads = Vec::new();
+    for entries in [1, 64] {
+        // Two aligned 4 KiB windows fit at a time. The full request spans many.
+        let cache = Arc::new(BlockCache::new(32 * 1024, 64));
+        let object =
+            ObjectBatch::open_with_cache(store.clone(), root.clone(), "waves", cache).await?;
+        let prior = TraceSnapshot::empty().append_runs_validated(vec![Run::Object(object)], 1)?;
+        let before = store.reads.load(Ordering::SeqCst);
+        let output = aggregate()
+            .evaluate(&input, &prior, Limits { resident_entries: entries, ..Limits::default() })
+            .await?;
+        assert_eq!(output.batch, expected);
+        reads.push(store.reads.load(Ordering::SeqCst) - before);
+    }
+    assert!(reads[1] > 1 && reads[1] + 1 < reads[0], "{reads:?}");
+    Ok(())
+}
