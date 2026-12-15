@@ -44,7 +44,9 @@ length for a miss. A single pin map holds the plan through consumption.
 Reservations survive resident eviction and become reclaimable on drop,
 including cancellation. Independent resident admission can charge the same
 payload again. If a reservation fails, ordered statistics consume the planned prefix
-before retrying the remaining keys with fresh pins. A key that cannot fit
+before retrying the remaining keys with fresh pins. Metadata for those keys
+stays charged while the next plan fills freed slots. This lets one GET span
+a metadata batch boundary. A key that cannot fit
 by itself advances with demand reads for any uncovered rows. A block crossing
 from a resident window into the next can reserve just the resident suffix.
 Narrowed copies are made on admission so a waiting plan does not hold an

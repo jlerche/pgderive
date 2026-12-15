@@ -191,7 +191,9 @@ async fn ordered_statistics_coalesce_past_the_first_pin_budget() -> Result<()> {
         [((Some(k), vec![1, 1, k * k]), -1), ((Some(k), vec![2, 2, k * k + 1]), 1)]
     }))?;
     let mut reads = Vec::new();
-    for entries in [1, 64] {
+    // A partially consumed metadata group can span the next pin boundary.
+    // Refilling its free slots should match a single group of all keys.
+    for entries in [1, 16, 64] {
         // Two aligned 4 KiB windows fit at a time. The full request spans many.
         let cache = Arc::new(BlockCache::new(32 * 1024, 64));
         let object =
@@ -204,6 +206,7 @@ async fn ordered_statistics_coalesce_past_the_first_pin_budget() -> Result<()> {
         assert_eq!(output.batch, expected);
         reads.push(store.reads.load(Ordering::SeqCst) - before);
     }
-    assert!(reads[1] > 1 && reads[1] + 1 < reads[0], "{reads:?}");
+    assert!(reads[2] > 1 && reads[2] + 1 < reads[0], "{reads:?}");
+    assert_eq!(reads[1], reads[2], "{reads:?}");
     Ok(())
 }

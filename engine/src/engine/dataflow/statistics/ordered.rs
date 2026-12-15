@@ -46,9 +46,10 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
         let pending_budget = limits.resident_bytes.saturating_sub(allowance.min(64 * 1024)).max(1);
         let mut pending = Vec::new();
         let mut group = Vec::new();
+        // Keep the outstanding suffix charged across guard drops so a new
+        // read plan can use free slots without losing the metadata bound.
+        let mut bytes = 0_usize;
         while !pending.is_empty() || rows.current().is_some() {
-            let draining = !pending.is_empty();
-            let mut bytes = 0_usize;
             let mut plans = Vec::new();
             let mut planned = 0;
             let prefetch_probes = &probes;
@@ -60,13 +61,12 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
             while admitted {
                 // Retry an unreserved key with fresh pins after this prefix.
                 // A key too large for even an empty plan advances on demand.
-                if let Some((_, _, selected)) = pending.get(planned) {
+                if let Some((_, _, selected, _)) = pending.get(planned) {
                     admitted = probes.plan_key(selected, &mut plans)?;
                     planned += usize::from(admitted || planned == 0);
                     continue;
                 }
-                if draining
-                    || pending.len() >= limits.resident_entries
+                if pending.len() >= limits.resident_entries
                     || crate::engine::reader::ReadAhead::ready(&plans)
                     || bytes >= pending_budget
                 {
@@ -95,16 +95,21 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
                     prepared.push_back(prepare(key, delta));
                 }
                 while let Some(result) = prepared.next().await {
-                    let item = result?;
+                    let (key, delta, selected) = result?;
+                    let metadata = selected
+                        .charge()?
+                        .checked_add(std::mem::size_of::<usize>())
+                        .ok_or_else(|| anyhow::anyhow!("statistics pending charge overflow"))?;
                     bytes = bytes
-                        .checked_add(item.2.charge()?)
+                        .checked_add(metadata)
                         .ok_or_else(|| anyhow::anyhow!("statistics metadata charge overflow"))?;
-                    pending.push(item);
+                    pending.push((key, delta, selected, metadata));
                 }
             }
             let _read_ahead: crate::engine::reader::ReadGuard =
                 crate::engine::reader::ReadAhead::load(plans).await?;
-            for (key, delta, selected) in pending.drain(..planned) {
+            for (key, delta, selected, metadata) in pending.drain(..planned) {
+                bytes -= metadata + delta.charge() + std::mem::size_of::<K>();
                 let before = read(probes.cursor_prepared(&selected).await?).await?;
                 let after = delta.apply(&key, before.as_ref())?;
                 replace(&mut changes, key, before, after)?;
