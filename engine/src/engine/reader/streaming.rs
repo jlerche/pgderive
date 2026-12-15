@@ -254,6 +254,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             rows.shrink_to_fit();
             self.cache.insert(&self.schema, block.hash.clone(), Arc::new(rows), decoded.len())?;
         } else {
+            self.cache.remember_keys(&self.schema, &block.hash, &self.rows)?;
             self.previous = self.rows.pop().map(|row| row.0);
             self.rows.clear();
         }

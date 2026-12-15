@@ -133,22 +133,19 @@ impl Filters {
                 return Ok(());
             }
         }
-        self.insert(identity, Bloom::new(rows)?)
-    }
-    pub(super) fn insert(&self, identity: Identity, bloom: Bloom) -> Result<()> {
-        self.insert_shared(identity, Arc::new(bloom))
+        self.insert_shared(identity, Arc::new(Bloom::new(rows)?))
     }
     fn insert_shared(&self, identity: Identity, bloom: Arc<Bloom>) -> Result<()> {
         let charge = std::mem::size_of::<(Identity, Identity, Cached)>()
             .checked_add(std::mem::size_of::<Bloom>() + 2 * std::mem::size_of::<usize>())
             .and_then(|n| n.checked_add(bloom.bits.capacity().checked_mul(8)?))
             .context("filter cache charge overflow")?;
+        if charge > self.bytes || self.entries == 0 {
+            return Ok(());
+        }
         if let Some(pool) = &self.capacity
             && !pool.retain(bloom.clone(), charge)?
         {
-            return Ok(());
-        }
-        if charge > self.bytes || self.entries == 0 {
             return Ok(());
         }
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;

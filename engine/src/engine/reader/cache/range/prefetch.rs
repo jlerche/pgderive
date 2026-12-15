@@ -1,7 +1,7 @@
 //! Reserve actual shared windows, rather than charging a maximum window per page.
-use super::{Identity, Pack, Ranges, ReadGuard, Window};
+use super::{CachedRange, Identity, Pack, Ranges, ReadGuard, Window, pins::Pinned};
 use anyhow::{Context as _, Result, ensure};
-use futures_util::{StreamExt as _, TryStreamExt as _, stream};
+use futures_util::{TryStreamExt as _, stream};
 use object_store::ObjectStore;
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
@@ -10,16 +10,18 @@ mod coalesce;
 pub struct ReadAhead {
     ranges: Arc<Ranges>,
     width: u64,
+    pin: Arc<Pinned>,
+    charge: usize,
     windows: BTreeMap<Identity, Planned>,
     bytes: usize,
     missing: usize,
     #[cfg(test)]
     planning_steps: usize,
 }
-#[cfg_attr(test, derive(Clone))]
+#[derive(Clone)]
 struct Planned {
     store: Arc<dyn ObjectStore>,
-    bytes: Option<Arc<Vec<u8>>>,
+    bytes: Option<CachedRange>,
     length: usize,
 }
 impl ReadAhead {
@@ -33,6 +35,8 @@ impl ReadAhead {
         Ok(Some(Self {
             ranges,
             width,
+            pin: Arc::default(),
+            charge: 0,
             windows: BTreeMap::new(),
             bytes: 0,
             missing: 0,
@@ -54,10 +58,10 @@ impl ReadAhead {
         if requested.end - requested.start > u64::try_from(self.ranges.bytes)? {
             return Ok(false);
         }
-        let mut pending = BTreeMap::new();
+        let mut pending = Vec::new();
         let mut position = requested.start;
-        let mut entries = 0_usize;
         let mut bytes = 0_usize;
+        let mut charge = self.charge;
         while position < requested.end {
             #[cfg(test)]
             {
@@ -70,18 +74,33 @@ impl ReadAhead {
                 .1
                 .checked_add(u64::try_from(window.length)?)
                 .context("prefetch window overflow")?;
-            if !self.windows.contains_key(&identity) && !pending.contains_key(&identity) {
-                entries += 1;
+            // Each step consumes the entire remainder of its window, so
+            // this request cannot select a pending window twice.
+            if !self.windows.contains_key(&identity) {
+                // Budget one pin plus the transient GET response. A resident
+                // cover is already charged, but narrowing it can require a copy.
+                let response = if window.bytes.is_none() { window.length } else { 0 };
+                charge = charge
+                    .checked_add(Window::charge(&identity, window.length))
+                    .and_then(|n| n.checked_add(response))
+                    .context("prefetch workspace overflow")?;
                 bytes = bytes.checked_add(window.length).context("prefetch charge overflow")?;
-                if entries > self.ranges.entries - self.windows.len()
+                if pending.len() >= self.ranges.entries - self.windows.len()
                     || bytes > self.ranges.bytes - self.bytes
                 {
                     return Ok(false);
                 }
+                pending.push((identity, window));
             }
-            pending.insert(identity, window);
             position = requested.end.min(end);
         }
+        if !pending.is_empty()
+            && let Some(pool) = &self.ranges.capacity
+            && !pool.try_admit(self.pin.clone(), charge)?
+        {
+            return Ok(false);
+        }
+        self.charge = charge;
         self.bytes += bytes;
         for (identity, window) in pending {
             self.admit_plan(identity, window)?;
@@ -90,9 +109,6 @@ impl ReadAhead {
         Ok(true)
     }
     fn admit_plan(&mut self, identity: Identity, window: Planned) -> Result<()> {
-        if self.windows.contains_key(&identity) {
-            return Ok(());
-        }
         self.missing = if self.ranges.coalesces() {
             coalesce::missing_after(&self.windows, &identity, &window, self.missing)?
         } else {
@@ -113,14 +129,7 @@ impl ReadAhead {
             let width = u64::try_from(width)?;
             let identity = (pack.clone(), position / width * width, width);
             if let Some(window) = self.windows.get(&identity) {
-                return Ok(Some((
-                    identity,
-                    Planned {
-                        store: window.store.clone(),
-                        bytes: window.bytes.clone(),
-                        length: window.length,
-                    },
-                )));
+                return Ok(Some((identity, window.clone())));
             }
         }
         let state =
@@ -148,41 +157,31 @@ impl ReadAhead {
     ) -> Result<(Identity, Planned)> {
         let start = position / self.width * self.width;
         let end = start.saturating_add(self.width).min(identity.0.bytes);
-        if self.width < identity.2
+        let bytes = Some((identity.1, window.bytes.clone()));
+        let (identity, length) = if self.width < identity.2
             && start >= identity.1
-            && end
-                <= identity
-                    .1
-                    .checked_add(u64::try_from(window.bytes.len())?)
-                    .context("cached cover overflow")?
+            && end - identity.1 <= u64::try_from(window.bytes.len())?
         {
-            let bytes = window.bytes
-                [usize::try_from(start - identity.1)?..usize::try_from(end - identity.1)?]
-                .to_vec();
-            let length = bytes.len();
-            return Ok((
-                (identity.0, start, self.width),
-                Planned { store: store.clone(), bytes: Some(Arc::new(bytes)), length },
-            ));
-        }
-        Ok((
-            identity,
-            Planned {
-                store: store.clone(),
-                bytes: Some(window.bytes.clone()),
-                length: window.bytes.len(),
-            },
-        ))
+            ((identity.0, start, self.width), usize::try_from(end - start)?)
+        } else {
+            (identity, window.bytes.len())
+        };
+        Ok((identity, Planned { store: store.clone(), bytes, length }))
     }
     pub(crate) fn ready(plans: &[Self]) -> bool {
         plans.iter().map(|plan| plan.missing).sum::<usize>()
             >= crate::engine::reader::READ_CONCURRENCY
     }
     pub(crate) async fn load(plans: Vec<Self>) -> Result<ReadGuard> {
-        let pins = stream::iter(coalesce::groups(plans)?)
-            .map(coalesce::Group::load)
-            .buffer_unordered(crate::engine::reader::READ_CONCURRENCY)
-            .try_collect::<Vec<_>>()
+        let mut pins = Vec::new();
+        for plan in &plans {
+            if !plan.windows.is_empty() {
+                plan.ranges.register(&plan.pin)?;
+                pins.push(plan.pin.clone());
+            }
+        }
+        stream::iter(coalesce::groups(plans)?.into_iter().map(Ok))
+            .try_for_each_concurrent(crate::engine::reader::READ_CONCURRENCY, coalesce::Group::load)
             .await?;
         Ok(ReadGuard { _pins: pins })
     }

@@ -345,6 +345,17 @@ impl BlockCache {
         drop(state);
         Ok(())
     }
+    pub(super) fn remember_keys<K: BatchData, V: BatchData>(
+        &self,
+        schema: &str,
+        hash: &str,
+        rows: &[Entry<K, V>],
+    ) -> Result<()> {
+        if self.admits_points() && !rows.is_empty() {
+            self.filters.remember(Self::filter_identity::<K, V>(schema, hash), rows)?;
+        }
+        Ok(())
+    }
     pub(super) fn insert<K: BatchData, V: BatchData>(
         &self,
         schema: &str,
@@ -352,6 +363,7 @@ impl BlockCache {
         rows: Arc<Vec<Entry<K, V>>>,
         encoded_bytes: usize,
     ) -> Result<()> {
+        self.remember_keys(schema, &hash, &rows)?;
         let charge = rows
             .capacity()
             .checked_mul(std::mem::size_of::<Entry<K, V>>())
@@ -379,13 +391,6 @@ impl BlockCache {
                 state.overflowed = true;
                 return Ok(());
             }
-        }
-        if self.bytes > 0
-            && self.entries > 0
-            && (self.parent.is_none() || self.staged)
-            && !rows.is_empty()
-        {
-            self.filters.remember(Self::filter_identity::<K, V>(schema, &identity.1), &rows)?;
         }
         state.admit(identity, rows, charge, (self.bytes, self.entries))
     }

@@ -66,3 +66,15 @@ fn filters_can_reclaim_their_own_previous_entries() -> Result<()> {
     assert_eq!(pool.stats()?.used, charge);
     Ok(())
 }
+
+#[test]
+fn oversized_page_does_not_reclaim_its_own_filter() -> Result<()> {
+    let pool = Pool::new(8192, 1024)?;
+    let owner = cache(&pool, "alice")?;
+    owner.insert("s", "frame".into(), Arc::new(vec![((1_i64, 2_i64), 1)]), 2048)?;
+    let stats = owner.stats()?;
+    assert_eq!(stats.entries, 0);
+    assert_eq!(stats.filter_entries, 1);
+    assert_eq!(pool.stats()?.used, stats.filter_bytes);
+    Ok(())
+}

@@ -7,25 +7,34 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+#[derive(Default)]
 pub(super) struct Pinned {
     pub(super) windows: Mutex<BTreeMap<Identity, Window>>,
 }
 /// Keeps planned payloads alive independently of long-lived cache admission.
-/// Each plan caps payload bytes and window count; identity and pin-map metadata
-/// are additional bounded working memory, outside the weighted resident cache.
+/// Pooled readers reserve the plan's payload, response and map charges before
+/// loading. Each reservation follows its pin through cancellation or guard drop.
 #[must_use = "hold the read-ahead guard through consumption of the planned rows"]
 pub struct ReadGuard {
     pub(super) _pins: Vec<Arc<Pinned>>,
 }
+impl Pinned {
+    pub(super) fn insert(&self, identity: Identity, window: Window) -> Result<()> {
+        self.windows
+            .lock()
+            .map_err(|_| anyhow::anyhow!("pinned range lock poisoned"))?
+            .insert(identity, window);
+        Ok(())
+    }
+}
 impl Ranges {
-    pub(super) fn pin(&self, windows: BTreeMap<Identity, Window>) -> Result<Arc<Pinned>> {
-        let pin = Arc::new(Pinned { windows: Mutex::new(windows) });
+    pub(super) fn register(&self, pin: &Arc<Pinned>) -> Result<()> {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         state.pins.retain(|pin| pin.strong_count() > 0);
-        state.pins.push(Arc::downgrade(&pin));
+        state.pins.push(Arc::downgrade(pin));
         drop(state);
-        Ok(pin)
+        Ok(())
     }
 }
 impl State {

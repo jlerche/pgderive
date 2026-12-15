@@ -1,20 +1,20 @@
 //! Merge only contiguous planned misses; never bridge unread gaps.
-use super::{Identity, Planned, Ranges, ReadAhead, Window};
+use super::{Identity, Pinned, Planned, Ranges, ReadAhead, Window};
 use anyhow::{Context as _, Result, ensure};
 use std::sync::Arc;
 
-type Loaded = Arc<super::super::pins::Pinned>;
 pub(super) struct Group {
     ranges: Arc<Ranges>,
+    pin: Arc<Pinned>,
     windows: Vec<(Identity, Planned)>,
 }
 pub(super) fn groups(plans: Vec<ReadAhead>) -> Result<Vec<Group>> {
     let mut groups: Vec<Group> = Vec::new();
     for plan in plans {
         for (identity, window) in plan.windows {
-            let previous = groups.last_mut().filter(|group| {
-                Arc::ptr_eq(&group.ranges, &plan.ranges) && plan.ranges.coalesces()
-            });
+            let previous = groups
+                .last_mut()
+                .filter(|group| Arc::ptr_eq(&group.pin, &plan.pin) && plan.ranges.coalesces());
             if let Some(previous) = previous
                 && adjacent(
                     {
@@ -26,8 +26,11 @@ pub(super) fn groups(plans: Vec<ReadAhead>) -> Result<Vec<Group>> {
             {
                 previous.windows.push((identity, window));
             } else {
-                groups
-                    .push(Group { ranges: plan.ranges.clone(), windows: vec![(identity, window)] });
+                groups.push(Group {
+                    pin: plan.pin.clone(),
+                    ranges: plan.ranges.clone(),
+                    windows: vec![(identity, window)],
+                });
             }
         }
     }
@@ -68,13 +71,20 @@ pub(super) fn missing_after(
         .context("invalid missing-window components")
 }
 impl Group {
-    pub(super) async fn load(self) -> Result<Loaded> {
-        if let [(identity, Planned { bytes: Some(bytes), .. })] = self.windows.as_slice() {
-            return self.ranges.pin([(identity.clone(), Window::new(bytes.clone()))].into());
+    pub(super) async fn load(self) -> Result<()> {
+        if let [(identity, Planned { bytes: Some((start, bytes)), length, .. })] =
+            self.windows.as_slice()
+        {
+            let end = identity
+                .1
+                .checked_add(u64::try_from(*length)?)
+                .context("cached window overflow")?;
+            let bytes = super::super::covered_bytes(*start, identity.1..end, bytes.clone())?;
+            return self.pin.insert(identity.clone(), Window::new(bytes));
         }
         self.load_contiguous().await
     }
-    async fn load_contiguous(self) -> Result<Loaded> {
+    async fn load_contiguous(self) -> Result<()> {
         // Use the same stripes as ordinary window fetches, in one global order.
         // Cancellation releases every guard without advancing a probe cursor.
         let mut stripes = self
@@ -125,23 +135,13 @@ impl Group {
             }
             self.load_span(first..position, &mut loaded).await?;
         }
-        for ((identity, _), window) in self.windows.iter().zip(&loaded) {
-            self.ranges.retain(
-                identity.clone(),
-                window.as_ref().context("missing coalesced window")?.clone(),
-            )?;
+        for ((identity, _), window) in self.windows.into_iter().zip(loaded) {
+            let window = window.context("missing coalesced window")?;
+            self.ranges.retain(identity.clone(), window.clone())?;
+            self.pin.insert(identity, window)?;
         }
-        let windows = self
-            .windows
-            .into_iter()
-            .zip(loaded)
-            .map(|((identity, _), window)| {
-                Ok((identity, window.context("missing coalesced window")?))
-            })
-            .collect::<Result<_>>()?;
-        let pin = self.ranges.pin(windows)?;
         drop(guards);
-        Ok(pin)
+        Ok(())
     }
 
     async fn load_span(
@@ -194,7 +194,7 @@ mod tests {
             );
             let window = Planned {
                 store: store.clone(),
-                bytes: cached.then(|| Arc::new(vec![0; 100_000])),
+                bytes: cached.then(|| (start, Arc::new(vec![0; 100_000]))),
                 length: usize::try_from(length)?,
             };
             plan.admit_plan(identity, window)?;

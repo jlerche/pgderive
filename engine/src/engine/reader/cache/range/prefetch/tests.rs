@@ -346,16 +346,63 @@ async fn scoped_pins_survive_eviction_release_and_invalidate() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn overlapping_plans_respect_tenant_and_process_credits() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let pack = packed(&remote, MIN_WINDOW_BYTES + 2048).await?;
+    let width = u64::try_from(MIN_WINDOW_BYTES)?;
+    let pool = crate::engine::capacity::Pool::new(16_384, 12_288)?;
+    let admission = pool.tenant("alice");
+    let cache = Arc::new(BlockCache::new(65_536, 4).with_capacity(Some(admission.clone()))?);
+    let owner: Arc<dyn crate::engine::capacity::Reclaim> = cache.clone();
+    admission.register(&owner)?;
+    cache.insert("hot", "page".into(), Arc::new(vec![((1_i64, 2_i64), 1)]), 512)?;
+    let baseline = pool.stats()?.used;
+    let alice = cache.ranges.clone();
+    let bob = BlockCache::new(65_536, 4).with_capacity(Some(pool.tenant("bob")))?;
+    let mut first = ReadAhead::new(alice.clone())?.context("missing plan")?;
+    let mut other = ReadAhead::new(bob.ranges)?.context("missing plan")?;
+    assert!(first.reserve(&remote, &pack, 0..1)?);
+    let reserved = pool.stats()?.used;
+    assert!(reserved >= baseline + 2 * MIN_WINDOW_BYTES);
+    assert!(first.reserve(&remote, &pack, 0..1)?);
+    // The short tail fits process headroom but exceeds Alice's ceiling.
+    assert!(!first.reserve(&remote, &pack, width..width + 1)?);
+    // Bob has tenant headroom for a full window, but the process does not.
+    assert!(!other.reserve(&remote, &pack, 0..1)?);
+    assert_eq!(pool.stats()?.used, reserved);
+    let before = store.reads.load(Ordering::SeqCst);
+    let guard = ReadAhead::load(vec![first]).await?;
+    assert_eq!(store.reads.load(Ordering::SeqCst), before + 1);
+    assert_eq!(alice.snapshot()?.0, 0);
+    assert_eq!(alice.read(&remote, &pack, 0..1).await?, vec![0]);
+    assert_eq!(store.reads.load(Ordering::SeqCst), before + 1);
+    assert!(!other.reserve(&remote, &pack, 0..1)?);
+    assert!(cache.peek::<i64, i64>("hot", "page")?.is_some());
+    drop(guard);
+    assert_eq!(pool.stats()?.used, baseline);
+    assert!(other.reserve(&remote, &pack, 0..1)?);
+    drop(other);
+    assert_eq!(pool.stats()?.used, baseline);
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancelled_partial_load_releases_registered_batches() -> Result<()> {
     let mut store = Store::unpaced();
     store.read_delay = Duration::from_millis(20);
     let store: Arc<dyn ObjectStore> = Arc::new(store);
     let pack = packed(&store, MIN_WINDOW_BYTES * 4).await?;
-    let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 2, 2));
+    let pool = crate::engine::capacity::Pool::new(32_768, 32_768)?;
+    let ranges = Arc::new(Ranges {
+        capacity: Some(pool.tenant("test")),
+        ..Ranges::new(MIN_WINDOW_BYTES * 2, 2)
+    });
     let width = u64::try_from(MIN_WINDOW_BYTES)?;
     ranges.read(&store, &pack, 0..1).await?;
     ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = MIN_WINDOW_BYTES;
+    let resident = pool.stats()?.used;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
     assert!(plan.reserve(&store, &pack, 0..1)?);
     assert!(plan.reserve(&store, &pack, width * 2..width * 2 + 1)?);
@@ -363,6 +410,7 @@ async fn cancelled_partial_load_releases_registered_batches() -> Result<()> {
         tokio::time::timeout(Duration::from_millis(5), ReadAhead::load(vec![plan])).await.is_err()
     );
     assert_eq!(ranges.take_diagnostics()?["active_batches"], 0);
+    assert_eq!(pool.stats()?.used, resident);
     ranges.read(&store, &pack, 0..1).await?;
     assert!(ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.pins.is_empty());
     Ok(())

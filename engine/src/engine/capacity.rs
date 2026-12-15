@@ -231,6 +231,11 @@ impl Admission {
         let Some(tenant_pressure) = self.admit_batch(&requested)? else {
             return Ok(true);
         };
+        // No eviction can fit a single allocation above the tenant ceiling,
+        // which is itself bounded by the process limit.
+        if bytes > self.pool.tenant_limit {
+            return Ok(false);
+        }
         let owners = {
             let mut state =
                 self.pool.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;

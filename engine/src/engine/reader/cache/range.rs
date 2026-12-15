@@ -179,7 +179,7 @@ impl Ranges {
             || self.entries == 0
             || range.end - range.start > u64::try_from(self.bytes)?
         {
-            return self.load(store, &pack.path, range).await;
+            return Ok(self.load(store, &pack.path, range).await?.to_vec());
         }
         let mut result = Vec::with_capacity(usize::try_from(range.end - range.start)?);
         let mut position = range.start;
@@ -197,7 +197,9 @@ impl Ranges {
                 let width =
                     if read_ahead { self.fitting_width(pack, position, maximum)? } else { None };
                 let Some(width) = width else {
-                    result.extend(self.load(store, &pack.path, position..range.end).await?);
+                    result.extend_from_slice(
+                        &self.load(store, &pack.path, position..range.end).await?,
+                    );
                     return Ok(result);
                 };
                 let start = position / width * width;
@@ -344,7 +346,7 @@ impl Ranges {
         store: &Arc<dyn ObjectStore>,
         path: &str,
         range: Range<u64>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<bytes::Bytes> {
         #[cfg(test)]
         {
             let mut state =
@@ -354,7 +356,7 @@ impl Ranges {
         self.metrics.fetching(self.scan);
         let bytes = store.get_range(&Path::from(path), range).await?;
         self.metrics.fetched(self.scan, u64::try_from(bytes.len())?);
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
     fn cached(
         &self,
@@ -401,7 +403,7 @@ impl Ranges {
             u64::try_from(bytes.len())? == end - identity.1,
             "cached pack range length mismatch"
         );
-        let bytes = Arc::new(bytes);
+        let bytes = Arc::new(bytes.to_vec());
         self.retain(identity, Window::new(bytes.clone()))?;
         Ok(bytes)
     }
@@ -412,8 +414,11 @@ impl Ranges {
         Ok(usize::try_from(hash.finish() % u64::try_from(STRIPES)?)?)
     }
     fn retain(&self, identity: Identity, window: Window) -> Result<()> {
+        // Retaining an optional window must not evict the entire query
+        // when a live prefetch pin already holds the available credits.
         if let Some(pool) = &self.capacity
-            && !pool.retain(window.bytes.clone(), Window::charge(&identity, window.bytes.len()))?
+            && !pool
+                .try_admit(window.bytes.clone(), Window::charge(&identity, window.bytes.len()))?
         {
             return Ok(());
         }

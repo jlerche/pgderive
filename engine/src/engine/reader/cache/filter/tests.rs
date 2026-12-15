@@ -148,6 +148,30 @@ async fn exclusions_survive_page_eviction_without_changing_weighted_identity() -
     Ok(())
 }
 #[tokio::test]
+async fn generated_filters_survive_decoded_workspace_overflow() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let cache = Arc::new(BlockCache::new(8192, 1));
+    let staged = BlockCache::output(cache.clone());
+    let rows = Batch::from_updates((0..6_i64).map(|i| ((i * 10, i), -2)))?;
+    let mut object =
+        ObjectBatch::write_resident(store.clone(), &rows, "staged", (None, 2), staged.clone())
+            .await?;
+    assert_eq!(staged.stats()?.entries, 1);
+    assert_eq!(staged.stats()?.filter_entries, 3);
+    assert_eq!(cache.stats()?.filter_entries, 0);
+    staged.promote()?;
+    object.share_cache(cache.clone());
+    let reads = store.reads.load(Ordering::SeqCst);
+    for key in [25, 45] {
+        assert_eq!(object.tuple_weight(&(key, 0)).await?, 0);
+    }
+    assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    assert_eq!(cache.stats()?.filter_rejections, 2);
+    assert_eq!(object.tuple_weight(&(50, 5)).await?, -2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn rejected_page_metadata_cannot_seed_or_reuse_an_exclusion() -> Result<()> {
     let store = Arc::new(Store::unpaced());
     let cache = Arc::new(BlockCache::new(64 * 1024, 1));
@@ -392,7 +416,7 @@ fn clock_eviction_work_is_amortized_and_replacements_remain_bounded() -> Result<
     assert!((512..=4608).contains(&steps));
     for key in 4096..4608_i64 {
         let identity = BlockCache::filter_identity::<i64, i64>("clock", &key.to_string());
-        filters.insert(identity, Bloom::new(&[((key, key), 1)])?)?;
+        filters.insert_shared(identity, Arc::new(Bloom::new(&[((key, key), 1)])?))?;
     }
     assert_eq!(filters.stats()?.1, 4096);
     Ok(())

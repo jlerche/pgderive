@@ -12,20 +12,28 @@ Neighboring pages and subsequent validation reuse those bytes. A page larger tha
 the compressed budget uses its original exact range. A disabled cache retains
 nothing and also uses exact range reads. No object format or write path changes.
 
-Compressed payload retention is bounded separately at one quarter of the decoded
-byte budget and the same entry cap: a 16 MiB decoded cache adds at most 4 MiB of
-retained compressed payload. Keys/entry metadata are bounded by entry count.
-This is an explicit resource addition, not part of CacheStats.bytes (which still
-reports decoded rows). Sixteen striped async locks coalesce matching requests;
-different stripes can fetch concurrently. There is no cache-state lock across
-I/O. Transient fetched windows and copies, caller block buffers, decoded cursor
-pins and the existing optional Foyer tier remain separate resource allowances.
-Stripes bound concurrent window fetches to sixteen, not all active caller buffers.
+Foreground windows have a separate weighted limit of one quarter of the
+decoded byte budget. A 16 MiB decoded cache allows 4 MiB of windows, including
+identity and metadata charges. The entry cap is the larger of the decoded
+entry cap and the number of 4 KiB cells in this allowance. Matching misses
+share one of 256 striped locks. A coalesced request takes its stripes in
+order and releases the cache state lock before I/O.
 
-Scans and checkpoint writers share the window cache without admitting cold scan
-bytes or promoting scan hits. Generated-output staging does not allocate another
-compressed tier. The existing optional Foyer block cache remains usable beneath
-the decoded tier; a Foyer hit avoids a range fetch entirely.
+In the worker, each read-ahead plan reserves shared process and tenant
+cache credits before loading. Each distinct planned window costs its
+estimated payload and map charge, plus a response of the same payload
+length for a miss. A single pin map holds the plan through consumption.
+Reservations survive resident eviction and become reclaimable on drop,
+including cancellation. Independent resident admission can charge the same
+payload again. If extra credits are unavailable the reader stops extending
+the plan and reads any uncovered rows on demand.
+
+These credits exclude ordinary demand buffers, private scans, decoded
+cursor workspace, upload buffers and allocator overhead. They cannot
+establish an RSS ceiling. Scans can borrow resident windows without
+promoting them. Writers retain negative key filters independently of
+decoded output workspace overflow. The filters remain private until
+promotion and obey their existing entry and byte limits.
 
 Window identity includes qualified pack path, content hash, trusted pack length
 and aligned offset. Windows can contain not-yet-used bytes, so they are not a
