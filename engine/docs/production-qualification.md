@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**70/100 at revision `f0f2c6f`.** This is a
+**80/100 at revision `f830b13`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -29,7 +29,7 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 10 | Optimized `steady` passes both controls and all fixed-work growth limits |
-| Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
+| Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
 | Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
 | Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
@@ -41,9 +41,60 @@ the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
 
-Baseline evidence is under `engine/artifacts/` in `scan-final-core.log`,
-`worker/run-vY8IluRy/replication-{paged,cohort,collection}` and
-`fast-validation/scan-final-*`. Raw traces and failed attempts stay local.
+## Qualification at `f830b13` (2026-12-15)
+
+All evidence paths below are under `engine/artifacts/`. The full root gate
+passed 1,037 active engine tests and 968 worker checks, with 96.89% Rust line
+coverage (`framed-full.log`, `worker/run-LrfIejmy`). The new row format
+requires a fresh build of previously registered views. See
+[storage configuration](storage-configuration.md).
+
+**All three default 600-second runs passed** at 600,127 source changes
+each. Each matched native PostgreSQL, drained with an empty journal and
+acknowledged safely. See `performance/framed-{growth,churn,recovery}/`.
+
+- Growth covered 19 windows and 2.20× source growth. Published and checkpoint
+  times reached 5,466. Outside the early and late comparison windows,
+  collection used 10 GETs for 84,091 bytes.
+- Churn reached 5,611 with peak RSS of 48,922,624 bytes.
+- Recovery reached 5,447. During ingestion and checkpoint PUT outages, the
+  source committed 1,001 and 12 more changes respectively. Catch-up took
+  1.79 and 3.19 seconds with unchanged slot and sink identities.
+
+| Growth metric | Early | Late | Limit |
+| --- | ---: | ---: | ---: |
+| Processing p95 (ms) | 12 | 15 | 19 |
+| Sink visibility p95 (ms) | 27.62 | 26.90 | 42.44 |
+| CPU (µs/change) | 38.42 | 43.21 | 48.13 |
+| Preparation including object I/O (µs/change) | 11.57 | 13.92 | 14.56 |
+| Peak RSS (decimal MB) | 60.33 | 68.03 | 83.14 |
+| Request body bytes/change | 9.02 | 12.36 | 13.54 |
+| Response bytes/change | 0 | 0 | 0.0000067 |
+
+**Memory remains unqualified.** Sampled RSS continued to increase in the
+last growth windows. The growth cache and memtable pools peaked at 26,977,117
+and 1,307,123 charged bytes. Published events sampled zero active page pins.
+These samples cannot bound peak transient reads, uploads or process RSS.
+
+Optimized correctness, storage growth and steady passed under
+`fast-validation/framed-*`. At 262,144 and 524,288 rows the foreground
+required zero GETs, while forced maintenance still read 749,586 and
+1,558,585 bytes. The initial row-format trial (`records-steady`) required
+two GETs for 703 bytes after eviction of a short pack tail. Distributing
+upload bytes evenly across windows preserved the configured cache limits.
+
+**Natural maintenance failed in all three isolated runs.** Both large cases
+failed each time. Median CPU ticks improved from 135 to 106 for large fixed
+and from 126 to 105 for growing versus `f0f2c6f`. The growing case still
+exceeded read, decoded-row, upload-byte and maintenance-time growth limits.
+Small fixed failed a CPU growth check twice. The totals below include drain.
+See `fast-validation/framed-maint{,-2,-3}`.
+
+| Case | Reads | Read bytes | PUTs | Uploaded bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Small fixed | 257 | 118,603 | 514 | 526,937 |
+| Large fixed | 4,717 | 29,425,069 | 514 | 1,288,811 |
+| Growing | 5,062 | 32,227,195 | 352 | 1,102,075 |
 
 ## Qualification at `f0f2c6f` (2026-12-15)
 
