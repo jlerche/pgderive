@@ -86,11 +86,14 @@ impl GcCache {
         batches: impl Iterator<Item = &'a ObjectBatch<K, V>>,
     ) -> Result<()> {
         self.bind(store, limits.metadata_bytes)?;
+        // Slices of a physical root share one traversal, including incomplete packs.
+        let mut visited = BTreeSet::new();
         for batch in batches.take(limits.roots) {
             tokio::task::consume_budget().await;
             let root = batch.reference();
-            if self.cached(root).is_none()
-                && let Some(paths) = batch.resident_dependencies(store)
+            if visited.insert(root.path())
+                && self.cached(root).is_none()
+                && let Some(paths) = batch.resident_dependencies(store).await?
             {
                 self.insert(root, Arc::new(paths))?;
             }

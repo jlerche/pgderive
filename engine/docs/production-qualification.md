@@ -590,7 +590,10 @@ The final boundary was 5,135 with safe acknowledgement and zero journal rows.
 ## Resident dependencies during collection
 
 The worker seeds its bounded dependency cache from authenticated inline
-heads when a current query generation is available. It does not hold
+heads and complete resident index packs when a current query generation
+is available. It checks every frame and hashes the pack in physical order.
+An absent frame leaves the root for ordinary object-store authentication.
+A checksum failure aborts collection. It does not hold
 memtables while waiting for workspace admission. A partial extent supplies
 the entire physical root's dependencies. The collector prunes entries against
 the authoritative SQL snapshot and requires the same store and immutable

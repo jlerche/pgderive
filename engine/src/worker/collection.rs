@@ -60,27 +60,28 @@ impl Collector {
         let workspaces = query.workspaces();
         // Waiting for a workspace must not pin an old generation of memtables.
         let snapshot = Arc::downgrade(&query.snapshot());
-        self.task = Some(tokio::spawn(async move {
-            timeout(Duration::from_secs(seconds), async move {
-                let _workspace = workspaces.background().await?;
-                let mut session = session.lock().await;
-                let CollectionSession { sql, roots } = &mut *session;
-                let limits = GcLimits::default();
-                if let Some(snapshot) = snapshot.upgrade() {
-                    let objects: Arc<dyn object_store::ObjectStore> = store.clone();
-                    roots.seed(&objects, limits, snapshot.objects()).await?;
-                }
-                let (result, service) = crate::engine::execution::service::scope(
-                    workspaces.clone(),
-                    catalog.collect(&mut sql.client, store, limits, roots),
-                )
+        let collect = async move {
+            let _workspace = workspaces.background().await?;
+            let mut session = session.lock().await;
+            let CollectionSession { sql, roots } = &mut *session;
+            let limits = GcLimits::default();
+            let (result, service) =
+                crate::engine::execution::service::scope(workspaces.clone(), async {
+                    if let Some(snapshot) = snapshot.upgrade() {
+                        let objects: Arc<dyn object_store::ObjectStore> = store.clone();
+                        roots.seed(&objects, limits, snapshot.objects()).await?;
+                    }
+                    catalog.collect(&mut sql.client, store, limits, roots).await
+                })
                 .await;
-                let cache_bytes = roots.resident_bytes();
-                drop(session);
-                result.map(|collection| (collection, cache_bytes, service))
-            })
-            .await
-            .context("worker background collection timed out")?
+            let cache_bytes = roots.resident_bytes();
+            drop(session);
+            result.map(|collection| (collection, cache_bytes, service))
+        };
+        self.task = Some(tokio::spawn(async move {
+            timeout(Duration::from_secs(seconds), collect)
+                .await
+                .context("worker background collection timed out")?
         }));
         Ok(())
     }

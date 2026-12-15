@@ -441,7 +441,7 @@ impl Cache {
             return Ok(std::sync::Arc::new(bytes));
         }
         self.metrics.requested(false, length);
-        if let Some(bytes) = self.frames.get(digest, length) {
+        if let Some(bytes) = self.frame(address) {
             return Ok(bytes);
         }
         self.metrics.fetching(false);
@@ -451,6 +451,9 @@ impl Cache {
         let bytes = std::sync::Arc::new(bytes.to_vec());
         self.frames.insert(digest, length, bytes.clone())?;
         Ok(bytes)
+    }
+    pub(super) fn frame<T>(&self, address: &Address<T>) -> Option<std::sync::Arc<Vec<u8>>> {
+        self.frames.get(&address.hash, address.length)
     }
     #[cfg(test)]
     pub(super) fn clear_encoded(&self) {

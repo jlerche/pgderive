@@ -504,3 +504,67 @@ async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()>
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn paged_collection_requires_complete_authenticated_frames_for_the_whole_root() -> Result<()>
+{
+    use crate::catalog::{GcCache, GcLimits};
+    use crate::engine::execution::{Workspaces, service};
+    use std::sync::atomic::Ordering;
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn object_store::ObjectStore> = store.clone();
+    let rows = Batch::from_updates((0..128_i64).map(|key| ((key, key), 1)))?;
+    let object = ObjectBatch::write_resident(
+        remote.clone(),
+        &rows,
+        "gc-frames",
+        (Some("pgderive/upload-v1/origin"), 1),
+        Arc::new(BlockCache::new(1024 * 1024, 4096)),
+    )
+    .await?;
+    assert!(object.index.pack.is_some());
+    let extent = object.slice(8..16).await?;
+    let limits = GcLimits::default();
+    let roots = vec![extent.reference().clone()];
+    let expected = GcCache::default().mark_snapshot(&remote, roots.clone(), limits).await?;
+    assert_eq!(expected.len(), 3);
+    let before = store.reads.load(Ordering::SeqCst);
+    let mut cache = GcCache::default();
+    cache.seed(&remote, limits, std::iter::once(&extent)).await?;
+    assert_eq!(cache.mark_snapshot(&remote, roots.clone(), limits).await?, expected);
+    assert_eq!(store.reads.load(Ordering::SeqCst), before);
+
+    let mut wrong = object.clone();
+    let pack = Arc::make_mut(&mut wrong.index).pack.as_mut().context("no index pack")?;
+    pack.path = format!("pgderive/pack/{}", "0".repeat(64));
+    assert!(wrong.resident_dependencies(&remote).await.is_err());
+    let other = object.slice(16..24).await?;
+    // Reopen the root into an empty frame cache. Leave only the first child cold,
+    // so reverse-order traversal must visit the other children before missing.
+    object.cache.index.reclaim();
+    let reopened = ObjectBatch::<i64, i64>::open_with_cache(
+        remote.clone(),
+        object.reference().clone(),
+        "gc-frames",
+        object.cache.clone(),
+    )
+    .await?;
+    for key in (16..128).step_by(16) {
+        reopened.key_page(&key).await?.context("missing key")?;
+    }
+    let before = store.reads.load(Ordering::SeqCst);
+    let mut cold = GcCache::default();
+    let pool = Arc::new(Workspaces::new(2)?);
+    let (one, single) =
+        service::scope(pool.clone(), cold.seed(&remote, limits, std::iter::once(&extent))).await;
+    one?;
+    let (two, repeated) =
+        service::scope(pool, cold.seed(&remote, limits, [&extent, &other].into_iter())).await;
+    two?;
+    assert!(single.work_bytes > 0);
+    assert_eq!(repeated.work_bytes, single.work_bytes);
+    assert_eq!(cold.resident_bytes(), 0);
+    assert_eq!(cold.mark_snapshot(&remote, roots, limits).await?, expected);
+    assert_eq!(store.reads.load(Ordering::SeqCst) - before, 2);
+    Ok(())
+}
