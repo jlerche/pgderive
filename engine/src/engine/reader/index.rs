@@ -243,18 +243,23 @@ async fn append<T: Ord + Clone + Serialize + Send + Sync>(
 }
 
 // Sparse shared packs use exact reads; mostly live packs retain scan coalescing.
-fn dense_packs<T>(packs: &[Pack], blocks: &[Block<T>]) -> Result<Vec<bool>> {
+pub(super) fn live_bytes<T>(packs: &[Pack], blocks: &[Block<T>]) -> Result<Vec<u64>> {
     let mut bytes = vec![0_u64; packs.len()];
     for block in blocks {
         let count = bytes.get_mut(block.pack).context("missing coverage pack")?;
         *count = count.checked_add(block.length).context("pack coverage overflow")?;
     }
-    Ok(bytes
+    Ok(bytes)
+}
+fn dense_packs<T>(packs: &[Pack], blocks: &[Block<T>]) -> Result<Vec<bool>> {
+    Ok(live_bytes(packs, blocks)?
         .iter()
         .zip(packs)
         .map(|(bytes, pack)| {
-            crate::engine::execution::service::coverage(pack.bytes, *bytes);
-            *bytes >= pack.bytes.div_ceil(2)
+            if *bytes != 0 {
+                crate::engine::execution::service::coverage(pack.bytes, *bytes);
+            }
+            pack.dense(*bytes)
         })
         .collect())
 }

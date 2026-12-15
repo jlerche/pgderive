@@ -583,3 +583,66 @@ async fn sparse_shared_packs_stay_local_in_later_compactions() -> Result<()> {
     assert!(range_totals(&store.take_ranges()?)?.0 < 4096, "shared cold pack was read ahead");
     cold_oracle(store, &second, &expected).await
 }
+
+#[tokio::test]
+async fn resident_sparse_blocks_move_into_dirty_output_without_reading_the_old_pack() -> Result<()>
+{
+    let mut backend = Store::unpaced();
+    backend.record_ranges();
+    let store = Arc::new(backend);
+    let base = object(
+        store.clone(),
+        (0..1024).map(|n| ((n, n), -2)).collect(),
+        "pgderive/upload-v1/resident-base",
+    )
+    .await?;
+    let cache = Arc::new(BlockCache::new(1024 * 1024, 32));
+    let mut warm = base.clone();
+    warm.share_cache(cache.clone());
+    let sparse = ObjectBatch::compact_resident(
+        store.clone(),
+        &[Run::Object(base.slice(0..2).await?)],
+        SCHEMA,
+        (Some("pgderive/upload-v1/resident-first"), limits()),
+        cache.clone(),
+    )
+    .await?;
+    assert!(!sparse[0].leaf(1).await?.dense_pack);
+    let old = sparse[0].block_range(1).await?;
+    let updates = Batch::from_updates([((0, 0), 3)])?;
+    let mut runs = sparse.into_iter().map(Run::Object).collect::<Vec<_>>();
+    runs.push(Run::Memory(Arc::new(updates.clone())));
+    let compact = || {
+        ObjectBatch::compact_resident(
+            store.clone(),
+            &runs,
+            SCHEMA,
+            (Some("pgderive/upload-v1/resident-next"), limits()),
+            cache.clone(),
+        )
+    };
+
+    // A verified first block may have pulled a corrupt neighbor into the window.
+    let leaf = base.leaf(1).await?;
+    let path = Path::from(leaf.pack.path);
+    let original = store.get(&path).await?.bytes().await?;
+    let mut damaged = original.to_vec();
+    damaged[usize::try_from(leaf.block.offset)?] ^= 1;
+    store.put(&path, damaged.into()).await?;
+    warm.read(0).await?;
+    store.put(&path, original.into()).await?;
+    assert!(
+        compact().await.is_err_and(|error| error.to_string().contains("repack checksum mismatch"))
+    );
+
+    // Invalidating the bad cover lets a different neighbor load repaired bytes.
+    warm.read(2).await?;
+    store.take_ranges()?;
+    let output = compact().await?;
+    assert!(store.take_ranges()?.is_empty());
+    assert_eq!(output[0].test_packs().await?.len(), 1);
+    assert_ne!(output[0].block_range(1).await?, old);
+    let mut expected = Batch::from_updates((0..64).map(|n| ((n, n), -2)))?;
+    expected.apply(&updates)?;
+    cold_oracle(store, &output, &expected).await
+}

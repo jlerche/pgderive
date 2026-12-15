@@ -69,6 +69,7 @@ struct Writer<K: BatchData, V: BatchData> {
     header_bytes: usize,
     payload: Vec<u8>,
     payload_pack: Option<usize>,
+    reused: Vec<usize>,
     packs: Vec<Pack>,
     pack_bytes: usize,
     resident: Vec<ObjectBatch<K, V>>,
@@ -130,6 +131,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             header_bytes: header_bytes(schema)?,
             payload: Vec::new(),
             payload_pack: None,
+            reused: Vec::new(),
             packs: Vec::new(),
             pack_bytes: pack_bytes()? + namespace.map_or(0, |namespace| namespace.len() + 1),
             resident: Vec::new(),
@@ -191,7 +193,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         let decoded = bounded::encode(&self.rows)?;
         ensure!(decoded.len() <= self.limits.block_bytes, "streaming block exceeds budget");
         super::work::spend(decoded.len()).await;
-        let (mut block, encoded) = super::format::encode_block::<(K, V), _>(&self.rows, &decoded)?;
+        let (mut block, encoded) = super::format::encode_block(&self.rows, &decoded)?;
         let first_fence = self.fence_charge(&block)?;
         let next =
             self.payload.len().checked_add(encoded.len()).context("packed object size overflow")?;
@@ -319,7 +321,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         );
         self.flush_block().await?;
         let mut block = leaf.block;
-        crate::engine::execution::service::retained(block.length);
         let pack_charge = bounded::encoded_len(&leaf.pack)?;
         let bytes = self
             .fence_charge(&block)?
@@ -349,7 +350,41 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         self.fence_bytes =
             self.fence_bytes.checked_add(bytes).context("reused fence bytes overflow")?;
         self.previous = Some(block.last.clone());
+        self.reused.push(self.blocks.len());
         self.blocks.push(block);
+        Ok(())
+    }
+    // Only the completed root tells us which source packs remain dense.
+    // Copy verified resident fragments into spare space in the pending PUT.
+    // The ordinal list is bounded by the writer's index block limit.
+    async fn repack(&mut self) -> Result<()> {
+        if self.reused.is_empty() {
+            return Ok(());
+        }
+        let live = super::index::live_bytes(&self.packs, &self.blocks)?;
+        for ordinal in self.reused.drain(..) {
+            super::work::spend(0).await;
+            let block = &mut self.blocks[ordinal];
+            let pack = &self.packs[block.pack];
+            let range = block.range()?;
+            if let Some(target) = self.payload_pack
+                && !pack.dense(live[block.pack])
+                && usize::try_from(block.length)?
+                    <= TARGET_OBJECT_BYTES.saturating_sub(self.payload.len())
+                && let Some(bytes) = self.cache.ranges.resident_block(pack, &range)?
+            {
+                super::work::spend(bytes.len()).await;
+                if !super::format::hash_matches(&bytes, &block.hash) {
+                    self.cache.invalidate_block(pack, &range)?;
+                    anyhow::bail!("repack checksum mismatch");
+                }
+                block.pack = target;
+                block.offset = u64::try_from(self.payload.len())?;
+                self.payload.extend_from_slice(&bytes);
+            } else {
+                crate::engine::execution::service::retained(block.length);
+            }
+        }
         Ok(())
     }
     async fn flush_root(&mut self) -> Result<()> {
@@ -361,6 +396,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             roots < self.limits.output_roots,
             crate::engine::execution::CapacityExceeded("streaming output root limit exceeded")
         );
+        self.repack().await?;
         self.flush_pack().await?;
         super::work::spend(self.fence_bytes).await;
         let packs = std::mem::take(&mut self.packs);

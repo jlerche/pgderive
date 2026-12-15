@@ -365,9 +365,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             return Ok(None);
         }
         let leaf = self.leaf(ordinal).await?;
-        let end =
-            leaf.block.offset.checked_add(leaf.block.length).context("block range overflow")?;
-        Ok(Some((leaf.pack.path.clone(), leaf.block.offset..end)))
+        Ok(Some((leaf.pack.path, leaf.block.range()?)))
     }
 
     #[cfg(test)]
@@ -530,20 +528,14 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
                 plans.push(plan);
                 plans.len() - 1
             };
-        plans[index].reserve(
-            &self.store,
-            &leaf.pack,
-            block.offset
-                ..block.offset.checked_add(block.length).context("prefetch range overflow")?,
-        )
+        plans[index].reserve(&self.store, &leaf.pack, block.range()?)
     }
     fn encoded_key(block: &Block<(K, V)>) -> String {
         format!("json-zstd-block:{}", block.hash)
     }
     async fn encoded(&self, leaf: &Leaf<(K, V)>, read_ahead: bool) -> Result<Vec<u8>> {
         let block = &leaf.block;
-        let range =
-            block.offset..block.offset.checked_add(block.length).context("block range overflow")?;
+        let range = block.range()?;
         let disk = self.cache.encoded.as_ref().map(|cache| (cache, Self::encoded_key(block)));
         let cached = match &disk {
             Some((cache, key)) => cache.get(key, &block.hash).await,

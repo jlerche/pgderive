@@ -91,20 +91,26 @@ impl super::BlockCache {
         let Some(parent) = self.parent.as_ref().filter(|_| self.ranges.scan) else {
             return Ok(None);
         };
-        let ranges = &parent.ranges;
-        if ranges.bytes == 0 || range.start >= range.end || range.end > pack.bytes {
+        parent.ranges.resident_block(pack, range)
+    }
+}
+impl Ranges {
+    pub(in crate::engine::reader) fn resident_block(
+        &self,
+        pack: &Pack,
+        range: &Range<u64>,
+    ) -> Result<Option<Vec<u8>>> {
+        if self.bytes == 0 || range.start >= range.end || range.end > pack.bytes {
             return Ok(None);
         }
-        let Some((start, bytes)) = ranges.cached(pack, range, false)? else {
+        let Some((start, bytes)) = self.cached(pack, range, false)? else {
             return Ok(None);
         };
         let first = usize::try_from(range.start - start)?;
         let last = usize::try_from(range.end - start)?;
-        self.ranges.metrics.requested(true, range.end - range.start);
+        self.metrics.requested(true, range.end - range.start);
         Ok(Some(bytes[first..last].to_vec()))
     }
-}
-impl Ranges {
     pub(in crate::engine::reader) fn new(bytes: usize, entries: usize) -> Self {
         Self {
             capacity: None,

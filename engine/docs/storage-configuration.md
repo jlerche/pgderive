@@ -67,7 +67,7 @@ including 255 keys already removed by the first attempt. This measures request
 amplification, not cloud latency or capacity. The durable object format is unchanged.
 
 Immutable blocks use canonical full-tuple weighted JSON compressed independently
-with Zstd level 3. The writer targets 16 KiB decoded JSON per block and packs
+with Zstd level 6. The writer targets 16 KiB decoded JSON per block and packs
 compressed blocks into `pgderive/pack/<sha256>` objects, targeting 4 MiB per
 pack. A root at `pgderive/batch/<sha256>` is a single Zstd frame containing
 JSON. Its digest covers the stored frame. Reads and garbage collection verify the
@@ -75,6 +75,14 @@ digest before decoding. The root holds an inline leaf or points to a paged index
 with block ranges, hashes and tuple fences. Empty batches have neither. Point
 reads fetch and authenticate the selected compressed ranges. Packs can contain multiple blocks, and roots
 can reference multiple packs. PostgreSQL stores coarse root membership.
+
+During compaction the writer estimates how much of each source pack the new
+root references. Below half coverage, it can move a complete cached block
+into an existing pending upload if the block fits. It verifies the compressed
+checksum before copying. A mismatch invalidates the cached window and fails
+the operation. A cache miss leaves the original block reference intact.
+No additional data GET or PUT is scheduled for the copy. The new index records
+the actual location, and collection still follows published root membership.
 
 Worker plans use revision v6. Pack descriptors contain the canonical path and
 size. The final path component is the SHA-256 digest. A separate digest field

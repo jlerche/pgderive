@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**60/100 at engine revision `8843021`.** This is a
+**50/100 after sparse pack consolidation, pending live requalification.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -30,8 +30,8 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Natural maintenance | 10 | 0 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
 | Growing-state probes | 10 | 0 | Optimized `steady` passes both controls and all fixed-work growth limits |
 | Live growth | 10 | 0 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
-| Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
-| Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
+| Live churn | 5 | 0 | Default `churn` qualification at constant cardinality |
+| Live recovery | 5 | 0 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
 | Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
 | Extended operation | 5 | 0 | Repeat the qualified load through a 24-hour growing-state run with GC, resource, native and durability checks |
 
@@ -292,3 +292,53 @@ increased reads at 524,288 rows from 503 to 644 and bytes from 21,965,790
 to 44,327,730. Using only estimated spare capacity still took 517 reads
 and 22,278,281 bytes. See `fast-validation/pack-warm*` and
 `fast-validation/pack-spare*` under the artifact root.
+
+## Sparse pack consolidation (2026-12-14)
+
+The writer uses Zstd level 6. At root completion it checks the live bytes of
+each referenced source pack. Where the new root would reference less than
+half of the pack, it can copy verified resident compressed blocks into the
+pending output. Missing blocks keep their original addresses. The writer
+does not open another pack for these copies. The corruption regression
+covers an unverified neighbor, invalidation, retry, no payload GET on a
+resident copy and exact cold reopen.
+
+Optimized correctness and storage growth passed. The unchanged steady
+control comparisons passed. The table totals two coalesced probe cycles
+per size and excludes the separate forced compaction.
+
+| Rows | Previous reads | Reads | Previous bytes | Bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 32,000 | 4 | 4 | 478,044 | 450,281 |
+| 64,000 | 15 | 13 | 947,099 | 1,036,401 |
+| 128,000 | 18 | 17 | 1,697,056 | 1,974,622 |
+| 262,144 | 76 | 14 | 2,983,404 | 2,841,347 |
+| 524,288 | 503 | 42 | 21,965,790 | 10,187,476 |
+
+At the largest size, data GETs below 1 KiB fell from 407 to one.
+Forced compaction went from 261 reads and 4,593,314 bytes to 78 reads
+and 2,645,154 bytes. Both versions issued 24 compaction PUTs. Upload
+bytes fell from 6,642,673 to 6,006,142. The intermediate sizes show
+a tradeoff. At 262,144 rows, compaction reads fell from 39 to 35 but
+bytes rose from 1,418,112 to 2,847,933. **Steady still failed.** Doubling
+state took 3.00× reads, 3.59× bytes, 1.75× simulated I/O time and 1.01×
+decoded bytes for fixed work. Only decoding met the 1.25× limit.
+
+All three isolated maintenance runs passed small fixed and failed both
+large cases. Including final drain, GETs fell from 9,590 to 8,651 on
+large fixed and 9,718 to 8,888 on growing. PUTs held at 1,054 and 723.
+Total maintenance time increased from 856 to 957–964 ms on large fixed
+and from 834 to 918–925 ms on growing, comparing the previous single run
+with three new runs. The growing run still exceeded the read and write byte,
+maintenance time and index limits. Largest-tier and comparable merges also
+exceeded GET and requested index byte limits.
+
+See `engine/artifacts/fast-validation/{ordered2,packed}-*`. Compression
+alone (`dense-six`) left 299 reads at the largest size. Choosing fragments
+using input density (`repack-six`) took 190 reads and 7,795,011 bytes.
+Key-order rewriting (`repack-order`) needed a second pack buffer and
+took 48 reads and 10,387,470 bytes. These alternatives were discarded.
+
+The full gate passed 1,024 Rust tests, 968 worker results, six COMMIT faults,
+five witnessed kills and restart with 96.86% line coverage. See
+`engine/artifacts/packed-full.log` and `worker/run-ZDLORpO7`.

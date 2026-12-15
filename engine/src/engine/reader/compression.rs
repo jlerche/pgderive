@@ -3,7 +3,7 @@ use anyhow::{Context as _, Result, ensure};
 
 pub(super) const STORED_LIMIT: usize = bounded::MAX_BYTES + 65_536;
 pub(super) fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
-    let encoded = zstd::bulk::compress(bytes, 3)?;
+    let encoded = zstd::bulk::compress(bytes, 6)?;
     ensure!(encoded.len() <= STORED_LIMIT, "compressed block exceeds stored byte limit");
     Ok(encoded)
 }

@@ -2,7 +2,6 @@ use super::{BatchData, Entry};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::borrow::Borrow;
 
 pub(super) const TARGET_OBJECT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -69,6 +68,10 @@ pub(super) fn validate<K: BatchData, V: BatchData>(rows: &[Entry<K, V>]) -> Resu
     Ok(())
 }
 impl<T> Block<T> {
+    pub(super) fn range(&self) -> Result<std::ops::Range<u64>> {
+        Ok(self.offset..self.offset.checked_add(self.length).context("block range overflow")?)
+    }
+
     pub(super) fn validate_address(&self) -> Result<()> {
         ensure!(
             self.rows > 0
@@ -91,29 +94,26 @@ pub(super) fn row_count<T>(blocks: &[Block<T>]) -> Result<usize> {
     })
 }
 type EncodedBlock<T> = (Block<T>, Vec<u8>);
-pub(super) fn encode_block<T: Clone, W: Borrow<i64>>(
-    rows: &[(impl Borrow<T>, W)],
-    decoded: &[u8],
-) -> Result<EncodedBlock<T>> {
+pub(super) fn encode_block<T: Clone>(rows: &[(T, i64)], decoded: &[u8]) -> Result<EncodedBlock<T>> {
     let encoded = super::compression::compress(decoded)?;
     let block = Block {
         pack: 0,
         offset: 0,
-        first: rows.first().context("empty immutable block")?.0.borrow().clone(),
-        last: rows.last().context("empty immutable block")?.0.borrow().clone(),
+        first: rows.first().context("empty immutable block")?.0.clone(),
+        last: rows.last().context("empty immutable block")?.0.clone(),
         length: u64::try_from(encoded.len())?,
         rows: rows.len(),
-        max_weight: rows
-            .iter()
-            .map(|(_, weight)| weight.borrow().unsigned_abs())
-            .max()
-            .unwrap_or(0),
+        max_weight: rows.iter().map(|(_, weight)| weight.unsigned_abs()).max().unwrap_or(0),
         hash: hash(&encoded),
     };
     Ok((block, encoded))
 }
 
 impl Pack {
+    pub(super) const fn dense(&self, live: u64) -> bool {
+        live >= self.bytes.div_ceil(2)
+    }
+
     pub(super) fn digest(&self) -> &str {
         self.path.rsplit_once('/').map_or("", |(_, digest)| digest)
     }
