@@ -563,8 +563,14 @@ qualification covers this workload and state range, not arbitrary datasets.
 For recovery, the producer continues committing through two worker SIGKILL/restarts. The second
 crash follows a witnessed checkpoint PUT hold and newer foreground publication.
 A commit after confirmed worker death proves that ingestion continued before
-recovery began. Restarts retain the source slot, and unchanged seed result rows
-must retain their CTIDs and xmin values. Every ten minutes and at input end, the
+recovery began. Restarts retain the source slot. After confirmed death the harness
+locks all current result rows FOR SHARE until readiness. This prevents a new
+publication from changing the seed groups before the identity check. The mixed
+producer continues to update these groups. Two READ COMMITTED observations
+must match on publication time, LSN, row count and the digest of every book ID,
+CTID and xmin. The crashed boundary must have published work beyond the durable checkpoint.
+Replay completion and readiness must report its exact published time and LSN,
+in that order. Recovery timing includes both audits and the row locks. Every ten minutes and at input end, the
 runner pauses source writes at a complete transaction boundary and compares both
 bags with native SQL using bidirectional EXCEPT ALL. Final graceful shutdown must
 leave the durable checkpoint equal to published logical time with an empty epoch

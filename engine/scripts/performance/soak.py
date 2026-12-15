@@ -54,7 +54,9 @@ class SoakFixture(Fixture):
                     event = json.loads(line)
                     event['_observed_at'] = time.monotonic()
                     stream.write(json.dumps(event) + '\n'); stream.flush()
-                    self.events.append({'event': event.get('event'), 'time': event.get('time')})
+                    if event.get('event') in ('replayed', 'ready'):
+                        self.events.append({'event': event['event'], 'time': event['time'],
+                                            'lsn': event.get('published_lsn', event.get('end_lsn'))})
                     with self.metrics_lock:
                         if event.get('event') == 'published':
                             self.timings['processing_ms'].append(event['elapsed_ms'])
@@ -224,11 +226,39 @@ def native_equal(fixture):
             'UNION ALL ((SELECT * FROM pgd.groups) EXCEPT ALL ('+QUERY+')))').fetchone()[0]
 
 
-def stable_audit(fixture):
-    with fixture.connect() as connection:
-        return connection.execute('''SELECT md5(string_agg(book_id::text||':'||ctid::text||':'||xmin::text,
-            ',' ORDER BY book_id)) FROM pgd.groups WHERE book_id BETWEEN 2 AND %s''',
-            (fixture.args.groups+1,)).fetchone()[0]
+def replay_audit(connection):
+    checkpoint, published, lsn, count, digest = connection.execute("""
+        SELECT q.logical_time, p.published_time, p.end_lsn::text, n, digest
+        FROM pgd.pgderive_progress p JOIN pgd.pgderive_queries q USING(query_id) CROSS JOIN (
+            SELECT count(*) AS n,
+                   md5(string_agg(book_id::text||':'||ctid::text||':'||xmin::text,
+                                  ',' ORDER BY book_id)) AS digest
+            FROM (SELECT book_id, ctid, xmin FROM pgd.groups FOR SHARE) locked
+        ) AS sink""").fetchone()
+    if not count or not digest:
+        raise AssertionError('Missing result rows during replay audit')
+    return dict(checkpoint_time=checkpoint,published_time=published,end_lsn=lsn,rows=count,identity=digest)
+
+
+def restart_audited(fixture):
+    # Mixed updates revisit seed groups. Hold new sink publication until ready
+    # so both READ COMMITTED observations cover the same published suffix.
+    # The source continues committing. Replay itself must never write the sink.
+    with fixture.connect() as connection, connection.transaction():
+        connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
+        before = replay_audit(connection)
+        if before['checkpoint_time'] >= before['published_time']:
+            raise AssertionError('Crash left no published suffix to replay')
+        start = len(fixture.events)
+        fixture.restart()
+        observed = [(e['event'],e['time'],e['lsn']) for e in fixture.events[start:]]
+        expected = [(kind,before['published_time'],before['end_lsn']) for kind in ('replayed','ready')]
+        if observed != expected:
+            raise AssertionError(f'Replay boundary mismatch: {observed} != {expected}')
+        after = replay_audit(connection)
+        if any(before[k] != after[k] for k in ('published_time','end_lsn','rows','identity')):
+            raise AssertionError(f'Replay changed published state: {before} -> {after}')
+        return before
 
 
 def verify(fixture, traffic):
@@ -253,7 +283,7 @@ def crash(fixture, traffic, upload):
     fixture.mark_activity('checkpoint-crash' if upload else 'ingestion-crash')
     traffic.check()
     if traffic.rows <= 3*(fixture.args.groups+1):
-        raise RuntimeError('Stable audit keys still overlap the growing producer')
+        raise RuntimeError('Insufficient mixed traffic before crash')
     if traffic.done.is_set(): raise RuntimeError('Crash must occur during active ingestion')
     before = wait(lambda:pending_boundary(fixture),30)
     held = None
@@ -267,7 +297,6 @@ def crash(fixture, traffic, upload):
         advanced = boundary(fixture)
         if advanced['checkpoint_time'] != held['checkpoint_time'] or not advanced['ack_safe']:
             raise AssertionError('Held checkpoint advanced unexpectedly')
-    audit = stable_audit(fixture)
     rows = traffic.rows
     fixture.expected_downtime.set()
     fixture.worker.kill(); fixture.worker.wait(timeout=10)
@@ -279,12 +308,10 @@ def crash(fixture, traffic, upload):
     down_baseline = traffic.rows
     wait(lambda:traffic.rows > down_baseline,30)
     while_down = traffic.rows
-    fixture.restart()
+    audit = restart_audited(fixture)
     ready_seconds=time.monotonic()-started
     recovery_target=traffic.rows
     fixture.expected_downtime.clear()
-    if stable_audit(fixture) != audit:
-        raise AssertionError('Replay rewrote unchanged result rows')
     wait(lambda:traffic.visible>=recovery_target,60)
     traffic.check()
     if boundary(fixture)['slot'] != before['slot']: raise AssertionError('Recovery replaced the source slot')
@@ -295,7 +322,7 @@ def crash(fixture, traffic, upload):
             'source_changes_at_confirmed_death':down_baseline,
             'source_changes_while_engine_down':while_down,'source_changes_after':traffic.rows,
             'before':before,'held':held,'after':boundary(fixture),
-            'unchanged_sink_rows_preserved':True}
+            'unchanged_sink_rows_preserved':True,'replay_audit':audit}
 
 
 def validate_sample(sample, args):

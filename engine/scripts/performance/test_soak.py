@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
-from soak import FreshnessExceeded, Sampler, SoakFixture, cleanup_owned, interrupted, pending_boundary, process_observation, validate_sample
+from soak import FreshnessExceeded, Sampler, SoakFixture, cleanup_owned, interrupted, pending_boundary, process_observation, restart_audited, validate_sample
 
 
 class SoakTests(unittest.TestCase):
@@ -90,6 +90,28 @@ class SoakTests(unittest.TestCase):
             result=json.loads((root/'qualification.json').read_text())
             self.assertFalse(result['passed'])
             self.assertEqual(result['cleanup_errors'],errors)
+
+    def test_replay_requires_the_crashed_suffix_and_unchanged_sink(self):
+        fixture = mock.MagicMock()
+        fixture.events = []
+        audit = dict(checkpoint_time=3, published_time=5, end_lsn='0/20', rows=7, identity='abc')
+        events = [dict(event=name, time=5, lsn='0/20') for name in ('replayed', 'ready')]
+        for observed, before, after in [
+            (events, audit, audit | dict(checkpoint_time=5)),
+            (events, audit | dict(checkpoint_time=5), audit),
+            (events[::-1], audit, audit),
+            (events[1:], audit, audit),
+            ([events[0] | dict(lsn='0/10'), events[1]], audit, audit),
+            (events, audit, audit | dict(identity='changed')),
+            (events, audit, audit | dict(published_time=6)),
+        ]:
+            fixture.restart.side_effect = lambda: fixture.events.extend(observed)
+            with mock.patch('soak.replay_audit', side_effect=[before, after]):
+                if before == audit and after['checkpoint_time'] == 5:
+                    self.assertEqual(restart_audited(fixture), audit)
+                else:
+                    with self.assertRaises(AssertionError):
+                        restart_audited(fixture)
 
     def test_pending_boundary_uses_one_consistent_sql_observation(self):
         with mock.patch('soak.boundary',return_value={'published_time':2,'checkpoint_time':1}) as read:
