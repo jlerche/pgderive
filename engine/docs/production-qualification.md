@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**90/100 at revision `1b53e29`.** This is a
+**95/100 at revision `7e5241e`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -32,7 +32,7 @@ qualify a newer reader. Failures, skipped checks and missing evidence get zero.
 | Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
 | Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
 | Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
-| Memory | 5 | 0 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
+| Memory | 5 | 5 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
 | Extended operation | 5 | 0 | Repeat the qualified load through a 24-hour growing-state run with GC, resource, native and durability checks |
 
 The 95-point milestone requires every row through memory. Extended operation
@@ -40,6 +40,68 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `7e5241e` (2026-12-16)
+
+**The score applies to the single-query workload on Linux with glibc 2.43.**
+For all five live runs, launch with `MALLOC_ARENA_MAX=2` and
+`MALLOC_MMAP_THRESHOLD_=131072`, default worker threads, 1,000 changes/s
+and proxy scale 1. These allocator settings are external to the manifests
+and do not change product defaults. Both allocation behavior and code changed
+since the prior qualification, so the RSS improvement cannot be attributed
+to code alone.
+
+The full gate passed 1,044 active engine tests and 968 worker checks with
+96.86% line coverage (`sparse-slot-full.log`, `worker/run-joBdYXNc`).
+All seven optimized runs passed (`fast-validation/slots-final-*`).
+Growing maintenance used 3,939 GETs and 30,133,137 bytes. Default growth,
+churn and recovery each passed 600,127 changes. Growth witnessed two or more
+qualifying large merges. Both recovery restarts caught up within 2.38 seconds
+on the same slot. An earlier growth run at `0d784ce` sampled 1,001 pending
+changes against a limit of 1,000 (`performance/credits-growth`). The candidate
+passed the unchanged check, but recurrence remains possible.
+
+### Memory evidence
+
+Across `performance/slots-{growth,churn,recovery,sustained,churn90}`, all
+225,369 capacity observations, including 111,464 publications, stayed within
+the four 128 MiB limits per process and per tenant. Peak charges in bytes
+were 134,111,475 for retained cache including prefetch, 2,155,910 for memtables
+including pinned immutable data, 70,028,939 for decoded read pins and
+6,307,954 for uploads. Cache headroom was under 104 KiB. Charges can outlive
+allocations until a sweep. These limits cover accounted resources only.
+The separate 4 GiB RSS check uses periodic samples and can miss brief spikes.
+
+Each 90-minute run used one uninterrupted worker and passed nine native
+comparisons. All five runs ended with safe acknowledgement, matching
+publication and checkpoint times and empty journals. The following medians
+use the final 30 pre-drain RSS samples in consecutive groups of ten at
+30-second intervals.
+
+| Workload | Changes | Final source rows | RSS medians in MiB, minutes 75–90 | Peak RSS in bytes |
+| --- | ---: | ---: | --- | ---: |
+| Growth | 5,384,800 | 1,806,933 | 69.953 / 69.791 / 69.846 | 74,514,432 |
+| Churn | 5,399,711 | 12,001 | 38.898 / 38.951 / 39.004 | 40,898,560 |
+
+Growth went from 1,512,972 to 1,802,869 rows during those samples. Both
+runs passed their relative RSS limits. The observed plateau earns the memory
+points for this interval only. Earlier growth showed a roughly 2 MiB step,
+and longer runs could expose further increases.
+
+### Deployment blockers
+
+**Sustained churn passed. Sustained growth failed.** Sink visibility p95
+rose from 30.09 to 169.50 ms against a 46.13 ms limit. Processing p95 rose
+from 15 to 142 ms against 23.5 ms. Both medians, CPU, preparation, Class B
+requests, attempts and response bytes per change also failed growth limits.
+The last ten intervals including drain fetched 17.97 times the requested
+foreground bytes. Resolve amplification and processing cost before the
+24-hour qualification. No extended-operation credit is awarded.
+
+For fast iteration, the same 5,400,055 logical changes took 141 seconds
+with input reuse (`fast-validation/virtual-sparse-slots`). Foreground GETs
+fell from 49,067 to 48,154 and bytes from 15,323,422,707 to 15,148,933,665
+versus `virtual-growth`. This replay earns no live credit.
 
 ## Qualification at `1b53e29` (2026-12-16)
 
