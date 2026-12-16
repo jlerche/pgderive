@@ -18,8 +18,8 @@ cache admission, publication order or the set of object-store operations.
   Partition releases temporary input owners after callbacks and validation, so
   identity outputs can become uniquely owned. Clone-count tests check both
   ownership cases and preservation of pinned batches.
-- SQL statistics reserve the known vector width once. All emitted scalar values
-  and native cache normalization/accounting remain unchanged.
+- SQL statistics reserve the known vector width once. Emitted scalar values
+  retain their canonical encoding.
 
 ## Measurement and qualification
 

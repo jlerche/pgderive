@@ -154,7 +154,7 @@ existing captured snapshots, sealed values and proof handles can remain alive.
 
 These are active-phase and API-operation bounds. Aggregate retained-byte/RSS
 qualification remains separate: bootstrap folds, sealed results, decoded and
-compressed cache pins, native caches, transport/runtime buffers and allocator
+compressed cache pins, transport/runtime buffers and allocator
 retention have lifetimes beyond an active permit. Existing encoded-record,
 contribution, scratch, cache and memtable limits remain necessary. This slice
 controls concurrency amplification without claiming a whole-process byte cap.

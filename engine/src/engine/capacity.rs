@@ -180,8 +180,6 @@ impl Admission {
     pub(crate) fn reserve(&self, bytes: usize) -> Result<bool> {
         let mut state = self.pool.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
         state.check()?;
-        // Optional native retention never scans unrelated weak allocations.
-        // Pressure/reporting paths retire those credits; canonical decoding is safe meanwhile.
         if !state.fits(&self.tenant, bytes, &self.pool) {
             return Ok(false);
         }

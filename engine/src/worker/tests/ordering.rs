@@ -196,7 +196,7 @@ fn offset_oracle(
     Batch::from_updates(rows[start..end].iter().map(|(_, _, row)| {
         (
             (
-                relational::Key::new(),
+                relational::Key::default(),
                 [
                     ("0:auction".into(), row["auction"].clone()),
                     ("0:price".into(), row["price"].clone()),
@@ -219,7 +219,7 @@ fn oracle(state: &RowState, limit: Option<usize>) -> Result<super::RowBatch> {
     }
     rows.sort_by_key(|(price, id, _)| (price.is_none(), price.map(std::cmp::Reverse), *id));
     Batch::from_updates(rows.into_iter().take(limit.unwrap_or(usize::MAX)).map(|(_, _, row)| {
-        ((relational::Key::new(), [("0:auction".into(), row["auction"].clone())].into()), 1)
+        ((relational::Key::default(), [("0:auction".into(), row["auction"].clone())].into()), 1)
     }))
 }
 
@@ -276,7 +276,7 @@ async fn nested_limits_preserve_scope_and_filter_placement() -> Result<()> {
             prepared.output().batch,
             Batch::from_updates(expected.into_iter().map(|(value, weight)| {
                 (
-                    (relational::Key::new(), [("0:auction".into(), Some(value.into()))].into()),
+                    (relational::Key::default(), [("0:auction".into(), Some(value.into()))].into()),
                     weight,
                 )
             }))?
@@ -491,7 +491,7 @@ async fn distinct_on_winners_retract_as_unit_occurrences_after_restore() -> Resu
                         (columns[0].column.name.clone(), Some(id.0.to_string())),
                         (columns[1].column.name.clone(), price.map(|price| price.to_string())),
                     ];
-                    ((relational::Key::new(), winner.into()), 1)
+                    ((relational::Key::default(), winner.into()), 1)
                 }))
             },
             super::apply_rows,

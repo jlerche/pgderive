@@ -57,9 +57,9 @@ async fn fixed_bands_visit_only_matches_as_both_inputs_grow() -> Result<()> {
         assert_eq!(
             actual,
             Batch::from_updates([
-                ((Key::new(), super::super::relational::joined_row(&left(1), &right(6))?), -2),
-                ((Key::new(), super::super::relational::joined_row(&left(1), &right(7))?), 4),
-                ((Key::new(), super::super::relational::joined_row(&left(2), &right(7))?), 2),
+                ((Key::default(), super::super::relational::joined_row(&left(1), &right(6))?), -2),
+                ((Key::default(), super::super::relational::joined_row(&left(1), &right(7))?), 4),
+                ((Key::default(), super::super::relational::joined_row(&left(2), &right(7))?), 2),
             ])?
         );
         // The runtime boundary also validates both complete input changes.

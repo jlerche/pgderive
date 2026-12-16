@@ -21,8 +21,8 @@ See [PostgreSQL numeric.c](https://github.com/postgres/postgres/blob/REL_17_STAB
 
 The existing 4,096-character numeric input/result limits still apply. Intermediate
 summaries use exact coefficients; final display limits are not applied to partial
-cancellation or a hidden finite total masked by NaN/infinity. Record, work, output
-and native cache limits account for the entire scale histogram. Cold persisted
+cancellation or a hidden finite total masked by NaN/infinity. Record, work and output
+limits account for the entire scale histogram. Cold persisted
 state validates scales and counters before performing scale arithmetic.
 
 Committed PostgreSQL input can use the existing full-primary-key proof to omit
@@ -35,8 +35,7 @@ Exact decimal integers and compact numeric summary JSON contain no raw spaces.
 The decoder checks the vector width and canonical spelling of each scalar.
 Group columns come from the retained key during finalization, including after
 cold reopen. Numeric key scales still come from their reversible summaries.
-Existing SQL registrations require rebuilding. The native cache domains are
-v3 for grouped statistics and v2 for prefix summaries.
+Registrations predating the vector layout require rebuilding.
 
 Validation includes mixed integer/numeric/DISTINCT histories, scale-only changes,
 NULL/FILTER, special removals, exact signed cancellation, spilling, cold restart,

@@ -55,7 +55,7 @@ fn updates(
 ) -> Result<TimedBatch<Batch<Key, Row>>> {
     assert_eq!(column.oid, 17);
     let batch =
-        Batch::from_updates(rows.into_iter().map(|(row, weight)| ((Key::new(), row), weight)))?;
+        Batch::from_updates(rows.into_iter().map(|(row, weight)| ((Key::default(), row), weight)))?;
     bindings::key_by(std::slice::from_ref(column)).evaluate(&TimedBatch { time, batch })
 }
 
@@ -112,7 +112,7 @@ async fn fixed_join(left: &ColumnRef, right: &ColumnRef, unrelated: usize) -> Re
         .await?;
     let after = cache.stats()?;
     let token = native_key(left, &a)?.context("expected non-NULL bytea key")?;
-    let key = Key::from(vec![token]);
+    let key = Key::from([Some(token)]);
     assert_eq!(
         result.batch,
         Batch::from_updates([((key.clone(), (a.clone(), b)), -4), ((key, (a, b2)), -2)])?

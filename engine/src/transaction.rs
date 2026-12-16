@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 mod fields;
-pub type Row = crate::engine::value::Value<fields::Fields>;
+pub use fields::Fields as Row;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

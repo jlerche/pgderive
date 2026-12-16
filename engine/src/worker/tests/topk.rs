@@ -61,7 +61,7 @@ fn oracle(
             if !equality || index + 1 == limit {
                 expected.push((
                     (
-                        crate::worker::program::relational::Key::new(),
+                        crate::worker::program::relational::Key::default(),
                         [
                             ("0:auction".into(), row["auction"].clone()),
                             ("0:price".into(), row["price"].clone()),

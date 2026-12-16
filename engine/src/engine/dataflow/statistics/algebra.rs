@@ -2,7 +2,6 @@
 use crate::engine::{
     execution::{Limits, paired_record_size, record_size, weighted_record_size},
     reader::BatchData,
-    value::Decoded,
 };
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
@@ -43,8 +42,8 @@ impl Additive for BigInt {
     }
 }
 type Measure<K, V, A> = dyn Fn(&K, &V) -> Result<Vec<A>> + Send + Sync;
-type Decode<S, A> = dyn Fn(&S) -> Result<Decoded<Vec<A>>> + Send + Sync;
-type Encode<K, S, A> = dyn Fn(&K, &[A]) -> Result<Option<S>> + Send + Sync;
+type Decode<S, A> = dyn Fn(&S) -> Result<Vec<A>> + Send + Sync;
+type Encode<K, S, A> = dyn Fn(&K, Vec<A>) -> Result<Option<S>> + Send + Sync;
 pub(super) type FoldState<K, V, S> = Box<dyn Accumulator<K, V, S>>;
 pub(super) struct Algebra<K, V, S, A> {
     pub(super) width: usize,
@@ -56,8 +55,8 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> Algebra<K, V, S, A> 
     pub(super) fn new(
         width: usize,
         measure: impl Fn(&K, &V) -> Result<Vec<A>> + Send + Sync + 'static,
-        decode: impl Fn(&S) -> Result<Decoded<Vec<A>>> + Send + Sync + 'static,
-        encode: impl Fn(&K, &[A]) -> Result<Option<S>> + Send + Sync + 'static,
+        decode: impl Fn(&S) -> Result<Vec<A>> + Send + Sync + 'static,
+        encode: impl Fn(&K, Vec<A>) -> Result<Option<S>> + Send + Sync + 'static,
     ) -> Self {
         Self {
             width,
@@ -140,7 +139,7 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> Finalize<K, S> for P
                 total.add_scaled(value, 1)?;
             }
         }
-        (self.algebra.encode)(key, &self.values)
+        (self.algebra.encode)(key, self.values)
     }
 }
 

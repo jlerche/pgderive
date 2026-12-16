@@ -58,7 +58,7 @@ async fn numeric_average_recovers_scales_and_finite_values_after_special_retract
                     .zip(values)
                     .map(|(column, value)| (column.column.name.clone(), value.map(str::to_owned)))
                     .collect();
-                ((relational::Key::new(), row), 1)
+                ((relational::Key::default(), row), 1)
             }))?;
             let changes = batch(changes);
             let work = query

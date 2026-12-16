@@ -82,7 +82,11 @@ pub(super) fn first(spec: &Spec) -> OrderedSelection<Key, Row> {
     OrderedSelection::first(Project::new(move |key: &Key, row: &Row| {
         let group_width = width(&spec)?;
         ensure!(key.len() == group_width + 1, "ordered selection key width mismatch");
-        let index = key.last().context("missing ordered aggregate index")?.parse::<usize>()?;
+        let index = key
+            .last()
+            .and_then(Option::as_deref)
+            .context("missing ordered aggregate index")?
+            .parse::<usize>()?;
         let aggregate = spec.aggregates.get(index).context("invalid ordered aggregate index")?;
         let value = row.get(VALUE).context("missing ordered selected value")?.clone();
         let (expected, expected_value) = measure(aggregate, row)?;
@@ -109,7 +113,7 @@ pub(super) fn first(spec: &Spec) -> OrderedSelection<Key, Row> {
 pub(super) fn group() -> Project<Key, Row, Key, Row> {
     Project::new(|key: &Key, row: &Row| {
         let (_, group) = key.split_last().context("missing ordered aggregate index")?;
-        Ok(Some((Key::from_canonical(group.into()), row.clone())))
+        Ok(Some((Key::from(group), row.clone())))
     })
 }
 pub(super) fn finalize(spec: &Spec) -> Partition<Key, Row> {

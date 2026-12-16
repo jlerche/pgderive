@@ -79,7 +79,7 @@ fn oracle(
         }
         (
             (
-                relational::Key::new(),
+                relational::Key::default(),
                 compiled
                     .output()
                     .columns
@@ -342,7 +342,7 @@ async fn nested_using_field_is_null_extended_once() -> Result<()> {
     let expected = row(&[(&columns[0].column.name, Some("1")), (&columns[1].column.name, None)]);
     assert_eq!(
         prepared.output().batch,
-        Batch::from_updates([((relational::Key::new(), expected), 1)])?
+        Batch::from_updates([((relational::Key::default(), expected), 1)])?
     );
     Ok(())
 }

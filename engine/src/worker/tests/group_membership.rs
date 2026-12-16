@@ -14,7 +14,7 @@ fn oracle(state: &BTreeMap<Row, i64>) -> Result<Bag> {
     Batch::from_updates(memberships.into_iter().map(|(auction, _)| {
         (
             (
-                crate::worker::program::relational::Key::new(),
+                crate::worker::program::relational::Key::default(),
                 [("0:auction".into(), auction)].into(),
             ),
             1,

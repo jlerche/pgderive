@@ -56,9 +56,9 @@ pub fn counts<K: BatchData, L: BatchData, R: BatchData, G: BatchData>(
     let statistics = Arc::new(Statistics::with_measure(
         1,
         |_, _: &(L, R)| Ok(vec![1.into()]),
-        |count: &i64| Ok(vec![(*count).into()]),
+        |count: &i64| Ok(vec![num_bigint::BigInt::from(*count)]),
         |_: &G, values| {
-            let count = i64::try_from(values[0].clone()).context("group count overflow")?;
+            let count = i64::try_from(&values[0]).context("group count overflow")?;
             Ok((count != 0).then_some(count))
         },
     ));

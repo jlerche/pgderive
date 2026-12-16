@@ -34,19 +34,17 @@ pub(super) fn input(spec: &Input) -> Project<Key, Row, Key, Row> {
             .keys
             .iter()
             .map(|column| crate::compiler::native_key(column, row))
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Key>>()?;
         let side = if spec.left { "left" } else { "right" };
-        let key = components.into_iter().collect::<Option<Vec<_>>>().map_or_else(
-            || vec!["null".into(), side.into()],
-            |values| {
-                let mut key = vec!["match".into()];
-                key.extend(values);
-                key
-            },
-        );
+        // SQL NULLs never match across sides. A matchable key has only present fields.
+        let key = if components.iter().any(Option::is_none) {
+            Key::from([None, Some(side.into())])
+        } else {
+            components
+        };
         let mut tagged = row.clone();
         tagged.insert(SIDE.into(), Some(side.into()));
-        Ok(Some((key.into(), tagged)))
+        Ok(Some((key, tagged)))
     })
 }
 #[cfg(test)]

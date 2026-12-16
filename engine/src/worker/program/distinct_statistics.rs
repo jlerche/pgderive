@@ -71,7 +71,10 @@ pub(super) fn counts(spec: &Partition) -> Statistics<Key, Row> {
         },
         move |key: &Key, values: &[BigInt]| {
             ensure!(key.len() == width(&encoded)? + 1, "distinct state key width mismatch");
-            let member = key.last().context("missing distinct navigation suffix")?;
+            let member = key
+                .last()
+                .and_then(Option::as_ref)
+                .context("missing distinct navigation suffix")?;
             payload(&encoded, member)?;
             let count = values.first().context("missing distinct count")?;
             ensure!(count >= &BigInt::from(0), "negative distinct occurrence count");
@@ -93,14 +96,14 @@ pub(super) fn membership(spec: &Partition) -> Project<Key, Row, Key, Row> {
             row.get(MEMBER).and_then(Option::as_deref).context("missing distinct member")?;
         payload(&spec, member)?;
         let (suffix, group) = key.split_last().context("missing distinct suffix")?;
-        ensure!(suffix == member, "distinct state key/member mismatch");
+        ensure!(suffix.as_deref() == Some(member), "distinct state key/member mismatch");
         let count: BigInt = row
             .get(COUNT)
             .and_then(Option::as_deref)
             .context("missing distinct occurrence count")?
             .parse()?;
         ensure!(count > BigInt::from(0), "nonpositive distinct membership count");
-        let group = Key::from_canonical(group.into());
+        let group = Key::from(group);
         Ok(Some((group, Row::from([(MEMBER.into(), Some(member.into()))]))))
     })
 }
@@ -174,10 +177,7 @@ mod tests {
             ]);
             let input = TimedBatch {
                 time: 1,
-                batch: Batch::from_updates([(
-                    (vec!["null".into(), suffix.into()].into(), state),
-                    1,
-                )])?,
+                batch: Batch::from_updates([((vec![None, Some(suffix.into())].into(), state), 1)])?,
             };
             assert!(operator.evaluate(&input).is_err());
         }
@@ -196,7 +196,7 @@ mod tests {
                 (MEMBER.into(), Some("[0,1]".into())),
                 (COUNT.into(), Some(count.into())),
             ]);
-            let key: super::Key = vec!["null".into(), "[0,1]".into()].into();
+            let key: super::Key = vec![None, Some("[0,1]".into())].into();
             let initial =
                 TimedBatch { time: 1, batch: Batch::from_updates([((key.clone(), state), 1)])? };
             let prior = writer.stage(&writer.empty(), &initial).await?;

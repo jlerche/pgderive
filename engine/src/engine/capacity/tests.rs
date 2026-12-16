@@ -94,3 +94,50 @@ fn increasing_existing_charge_can_reclaim_from_another_tenant() -> Result<()> {
     assert_eq!(pool.stats()?.used, 0);
     Ok(())
 }
+
+fn sample_pool(
+    pool: &crate::engine::capacity::Pool,
+    active: &Admission,
+    expected: usize,
+) -> Result<(u128, u128, u128)> {
+    use std::time::Instant;
+    let began = Instant::now();
+    for _ in 0..20_000 {
+        assert!(active.reserve(256)?);
+        active.release(256);
+    }
+    let active_us = began.elapsed().as_micros();
+    let expected_json = serde_json::json!(expected);
+    let began = Instant::now();
+    for _ in 0..1000 {
+        let observed = serde_json::to_value(pool.observation("active")?)?;
+        assert_eq!(observed["used"], expected_json);
+    }
+    let diagnostics_us = began.elapsed().as_micros();
+    let began = Instant::now();
+    for _ in 0..1000 {
+        assert_eq!(pool.stats()?.used, expected);
+    }
+    Ok((active_us, diagnostics_us, began.elapsed().as_micros()))
+}
+
+#[test]
+#[ignore = "manual weak-cache retained-state admission scaling evidence"]
+fn pooled_weak_cache_admission_scaling() -> Result<()> {
+    let pool = crate::engine::capacity::Pool::new(64 * 1024 * 1024, 64 * 1024 * 1024)?;
+    let admission = pool.tenant("idle");
+    let rows = (0..100_000).map(|_| Arc::new(vec![42_u8])).collect::<Vec<_>>();
+    for row in &rows {
+        assert!(admission.try_admit(row.clone(), 256)?);
+    }
+    let active = pool.tenant("active");
+    let expected = 256 * rows.len();
+    let (active_us, diagnostics_us, stats_us) = sample_pool(&pool, &active, expected)?;
+    eprintln!(
+        "{}",
+        serde_json::json!({"retained_cache_entries":rows.len(),"active_20k_us":active_us,"diagnostics_1k_us":diagnostics_us,"explicit_stats_1k_us":stats_us})
+    );
+    drop(rows);
+    assert_eq!(pool.stats()?.used, 0);
+    Ok(())
+}

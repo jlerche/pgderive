@@ -20,7 +20,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-pub(in crate::worker) type Key = crate::engine::value::Value<Box<[String]>>;
+pub(in crate::worker) type Key = Box<[Option<String>]>;
 pub(in crate::worker) type Inputs = TimedBatch<Vec<crate::engine::execution::Sealed<Key, Row>>>;
 pub(in crate::worker) type Query = Circuit<Key, Row>;
 #[cfg(test)]
@@ -55,13 +55,9 @@ fn committed_layout(contract: &Contract, compiled: &Compiled) -> Result<(Plan, B
     Ok((declared_plan(contract, compiled, &certified, unique)?, certified))
 }
 fn operators(ir: &Relational, settings: &Settings) -> Result<Operators<Key, Row>> {
-    let native = crate::engine::value::NativeBudget::with_capacity(
-        settings.limits.native_cache_bytes,
-        settings.capacity.as_ref().map(|capacity| capacity.cache.clone()),
-    );
     let mut operators = Operators::new();
     for node in &ir.nodes {
-        if let Some(operator) = bind(node, &ir.output, settings, &native)? {
+        if let Some(operator) = bind(node, &ir.output, settings)? {
             operators.insert(node.id().to_owned(), operator);
         }
     }
@@ -72,7 +68,6 @@ fn bind(
     node: &Node,
     projected: &Projected,
     settings: &Settings,
-    native: &std::sync::Arc<crate::engine::value::NativeBudget>,
 ) -> Result<Option<Operator<Key, Row>>> {
     Ok(Some(match node {
         Node::Source { .. } | Node::Union { .. } => return Ok(None),
@@ -80,21 +75,19 @@ fn bind(
         Node::Sorted { .. } => anyhow::bail!("sort marker survived planning"),
         Node::Values { .. } => anyhow::bail!("VALUES survived constant planning"),
         Node::Constant { rows, .. } => Operator::Constant(Batch::from_updates(
-            rows.iter().cloned().map(|row| ((Key::new(), row), 1)),
+            rows.iter().cloned().map(|row| ((Key::default(), row), 1)),
         )?),
         Node::PrefixInput { spec, .. } => Operator::Project(super::prefix::input(spec)),
         Node::PrefixStatistics { spec, .. } => {
-            Operator::IndexedStatistics(super::prefix::statistics(spec, native.clone()))
+            Operator::IndexedStatistics(super::prefix::statistics(spec))
         }
-        Node::PrefixWindow { spec, .. } => {
-            Operator::Window(super::prefix::window(spec, native.clone()))
-        }
+        Node::PrefixWindow { spec, .. } => Operator::Window(super::prefix::window(spec)),
         Node::LookupInput { spec, .. } => Operator::Project(super::lookup::input(spec)),
         Node::Lookup { spec, .. } => Operator::Partition(lookup_operator(spec, settings)),
         Node::Expand { series, .. } => Operator::Project(expand(series)),
         Node::Filter { predicate, .. } => Operator::Project(filter(predicate)),
         Node::Map { computed, .. } => Operator::Project(map(computed)),
-        Node::PartitionBy { keys, .. } => Operator::Project(partition_by(keys, native.clone())),
+        Node::PartitionBy { keys, .. } => Operator::Project(partition_by(keys)),
         Node::Rebind { fields, .. } => Operator::Project(super::bindings::rebind(fields)),
         Node::CrossKey { .. } => Operator::Project(super::bindings::cross_key()),
         Node::EquijoinKey { keys, .. } => Operator::Project(super::bindings::key_by(keys)),
@@ -123,12 +116,8 @@ fn bind(
         Node::DistinctMembership { spec, .. } => {
             Operator::Project(super::distinct_statistics::membership(spec))
         }
-        Node::Statistics { spec, .. } => {
-            Operator::Statistics(super::statistics::operator(spec, native.clone()))
-        }
-        Node::Finalize { spec, .. } => {
-            Operator::Project(super::statistics::finalize(spec, native.clone()))
-        }
+        Node::Statistics { spec, .. } => Operator::Statistics(super::statistics::operator(spec)),
+        Node::Finalize { spec, .. } => Operator::Project(super::statistics::finalize(spec)),
         Node::TopKInput { spec, .. } => Operator::Project(super::topk::input(spec)),
         Node::TopK { spec, .. } => Operator::Ordered(super::topk::operator(spec)),
         Node::OrderedInput { spec, .. } => Operator::Project(super::ordered::input(spec)),
@@ -173,7 +162,7 @@ fn output(output: &Projected) -> Project<Key, Row, Key, Row> {
                 Ok((name.clone(), row.get(name).context("missing output column")?.clone()))
             })
             .collect::<Result<Row>>()?;
-        Ok(Some((Key::new(), selected)))
+        Ok(Some((Key::default(), selected)))
     })
 }
 
@@ -314,9 +303,9 @@ fn declared_plan(
     contract.validate()?;
     let identity =
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(contract, compiled, certified))?));
-    // v8 frames each immutable block as a sequence of JSON rows. Older registrations must rebuild.
+    // v9 stores nullable SQL key fields directly. Older registrations must rebuild.
     let revision =
-        if certified.is_empty() { "relational-additive-v8" } else { "source-key-statistics-v8" };
+        if certified.is_empty() { "relational-additive-v9" } else { "source-key-statistics-v9" };
     let Some(Node::Output { id: output, .. }) = ir.nodes.last() else {
         anyhow::bail!("relational program must end in an output node");
     };
@@ -399,7 +388,7 @@ fn visit_sources(
                     .filter(|(name, _)| ir.projection[source].contains(*name))
                     .map(|(name, value)| (field(source, name), value.clone()))
                     .collect();
-                visit(ordinal, Key::new(), row, update.weight)?;
+                visit(ordinal, Key::default(), row, update.weight)?;
             }
         }
     }
@@ -464,14 +453,10 @@ pub(in crate::worker) async fn deltas(
     Deltas::bag(&Batch::from_updates(updates)?)
 }
 
-fn partition_by(
-    keys: &[crate::compiler::ColumnRef],
-    native: std::sync::Arc<crate::engine::value::NativeBudget>,
-) -> Project<Key, Row, Key, Row> {
+fn partition_by(keys: &[crate::compiler::ColumnRef]) -> Project<Key, Row, Key, Row> {
     let keys = keys.to_vec();
-    let codec = super::keys::GroupCodec::new(native);
     Project::new(move |_: &Key, row: &Row| {
-        let values = keys
+        let key = keys
             .iter()
             .map(|key| {
                 row.get(&key.name)
@@ -490,8 +475,7 @@ fn partition_by(
                     })
                     .transpose()
             })
-            .collect::<Result<Vec<_>>>()?;
-        let key = codec.group(values)?;
+            .collect::<Result<Key>>()?;
         Ok(Some((key, row.clone())))
     })
 }

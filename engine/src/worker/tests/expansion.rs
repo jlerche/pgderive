@@ -69,8 +69,8 @@ async fn hopping_preserves_weighted_memberships_nulls_and_restart() -> Result<()
         Batch::from_updates(
             buckets
                 .iter()
-                .map(|bucket| ((Key::new(), output(Some(bucket), 2, Some("14"))), 1))
-                .chain([((Key::new(), output(None, 15, None)), 1)])
+                .map(|bucket| ((Key::default(), output(Some(bucket), 2, Some("14"))), 1))
+                .chain([((Key::default(), output(None, 15, None)), 1)])
         )?
     );
     query.commit(prepared)?;
@@ -82,9 +82,9 @@ async fn hopping_preserves_weighted_memberships_nulls_and_restart() -> Result<()
     assert_eq!(
         prepared.output().batch,
         Batch::from_updates([
-            ((Key::new(), output(Some(buckets[4]), 2, Some("14"))), -1),
-            ((Key::new(), output(Some("2000-01-01 00:00:02+00"), 2, Some("14"))), 1),
-            ((Key::new(), output(None, 15, None)), -1)
+            ((Key::default(), output(Some(buckets[4]), 2, Some("14"))), -1),
+            ((Key::default(), output(Some("2000-01-01 00:00:02+00"), 2, Some("14"))), 1),
+            ((Key::default(), output(None, 15, None)), -1)
         ])?
     );
     query.commit(prepared)?;
@@ -163,7 +163,7 @@ async fn expanded_rows_require_explicit_composite_order_and_match_neighbors() ->
     let expected = (0..3).map(|ordinal| {
         (
             (
-                Key::new(),
+                Key::default(),
                 [
                     ("0:id".into(), Some("1".into())),
                     ("@series_0".into(), Some(ordinal.to_string())),
@@ -220,7 +220,7 @@ async fn plain_series_projection_preserves_expansion_and_weights() -> Result<()>
                 ("0:auction".into(), Some("17".into())),
             ]
             .into();
-            ((Key::new(), output), weight)
+            ((Key::default(), output), weight)
         }))?;
         assert_eq!(prepared.output().batch, expected);
         query.commit(prepared)?;
@@ -246,11 +246,17 @@ async fn descending_series_preserves_value_and_ordinality_on_retraction() -> Res
             query.prepare(relational::inputs(&delta, compiled.relational(), time)?).await?;
         let expected = Batch::from_updates([
             (
-                (Key::new(), row(&[(FIELD, Some("-9223372036854775806")), (ORDINAL, Some("1"))])),
+                (
+                    Key::default(),
+                    row(&[(FIELD, Some("-9223372036854775806")), (ORDINAL, Some("1"))]),
+                ),
                 weight,
             ),
             (
-                (Key::new(), row(&[(FIELD, Some("-9223372036854775808")), (ORDINAL, Some("2"))])),
+                (
+                    Key::default(),
+                    row(&[(FIELD, Some("-9223372036854775808")), (ORDINAL, Some("2"))]),
+                ),
                 weight,
             ),
         ])?;
@@ -279,7 +285,7 @@ async fn plain_series_projection_filters_before_expansion() -> Result<()> {
             ("0:auction".into(), Some("17".into())),
         ]
         .into();
-        ((Key::new(), output), 3)
+        ((Key::default(), output), 3)
     }))?;
     assert_eq!(prepared.output().batch, expected);
     Ok(())

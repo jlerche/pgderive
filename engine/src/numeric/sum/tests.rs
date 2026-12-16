@@ -73,6 +73,5 @@ fn malformed_persisted_summaries_are_rejected_before_arithmetic() -> Result<()> 
     bad.scales.insert(0, 1.into());
     assert!(bad.canonical(&1.into()).is_err());
     assert!(valid.canonical(&2.into()).is_err());
-    assert!(valid.heap_bytes()? > 0);
     Ok(())
 }

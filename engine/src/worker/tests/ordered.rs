@@ -90,7 +90,7 @@ fn oracle(
         let positive = values.iter().filter(|value| **value > 0).min().map(ToString::to_string);
         (
             (
-                crate::worker::program::relational::Key::new(),
+                crate::worker::program::relational::Key::default(),
                 row(&[
                     ("0:auction", group.as_deref()),
                     ("@aggregate_0", lo.as_deref()),

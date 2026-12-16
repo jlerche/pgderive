@@ -49,7 +49,7 @@ fn oracle(state: &BTreeMap<Row, i64>, numbered: bool, layered: bool) -> Result<B
             {
                 outputs.push((
                     (
-                        crate::worker::program::relational::Key::new(),
+                        crate::worker::program::relational::Key::default(),
                         [("0:price".into(), row["price"].clone())].into(),
                     ),
                     1,

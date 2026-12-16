@@ -31,7 +31,7 @@ fn oracle(state: &BTreeMap<Row, i64>) -> Result<Bag> {
             ("@aggregate_2", (count != 0).then(|| format!("{sum}/{count}")).as_deref()),
             ("@aggregate_3", Some(&distinct.len().to_string())),
         ]);
-        ((crate::worker::program::relational::Key::new(), output), 1)
+        ((crate::worker::program::relational::Key::default(), output), 1)
     }))
 }
 #[tokio::test]
@@ -223,7 +223,7 @@ fn shared_arguments_keep_each_guard_and_its_error_position() -> Result<()> {
             time: 1,
             batch: Batch::from_updates([(
                 (
-                    relational::Key::new(),
+                    relational::Key::default(),
                     row(&[("0:id", Some("2")), ("0:auction", Some("1")), ("0:price", price)]),
                 ),
                 1,

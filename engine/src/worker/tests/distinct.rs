@@ -26,7 +26,7 @@ fn oracle(state: &BTreeMap<Row, i64>, mean_field: &str) -> Result<Batch<relation
             ("@aggregate_3", total.as_deref()),
             (mean_field, mean),
         ]);
-        ((crate::worker::program::relational::Key::new(), output), 1)
+        ((crate::worker::program::relational::Key::default(), output), 1)
     }))
 }
 #[tokio::test]
@@ -111,7 +111,7 @@ async fn unread_distinct_arguments_do_not_run_in_derived_groups() -> Result<()> 
             row(&[(&columns[0].column.name, Some("7")), (&columns[1].column.name, Some("0"))]);
         assert_eq!(
             prepared.output().batch,
-            Batch::from_updates([((relational::Key::new(), expected), 1)])?
+            Batch::from_updates([((relational::Key::default(), expected), 1)])?
         );
     }
     Ok(())

@@ -27,7 +27,10 @@ async fn string_agg_tracks_ordered_occurrences_and_row_delimiters() -> Result<()
             }
         }
         Batch::from_updates([(
-            (crate::worker::program::relational::Key::new(), Row::from([(name.clone(), result)])),
+            (
+                crate::worker::program::relational::Key::default(),
+                Row::from([(name.clone(), result)]),
+            ),
             1,
         )])
     };

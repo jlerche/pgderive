@@ -49,7 +49,7 @@ fn oracle(state: &BTreeMap<Row, i64>, window: bool) -> Result<Bag> {
                     Some(prices.iter().filter(|value| **value < 0).count().to_string()),
                 );
             }
-            outputs.push(((crate::worker::program::relational::Key::new(), output), 1));
+            outputs.push(((crate::worker::program::relational::Key::default(), output), 1));
         }
     }
     Batch::from_updates(outputs)
@@ -167,7 +167,7 @@ async fn accepted_frame_boundaries_match_independent_positions() -> Result<()> {
                 ("@aggregate_0".into(), Some((right - left).max(0).to_string())),
             ]
             .into();
-            ((crate::worker::program::relational::Key::new(), output), 1)
+            ((crate::worker::program::relational::Key::default(), output), 1)
         }))?;
         let prepared = query.prepare(relational::inputs(&changes, ir, 1)?).await?;
         assert_eq!(prepared.output().batch, expected, "{sql}");
@@ -233,7 +233,7 @@ async fn integer_numeric_statistics_preserve_exact_weighted_state() -> Result<()
     assert_eq!(
         candidate.output().batch,
         Batch::from_updates([(
-            (crate::worker::program::relational::Key::new(), expected.clone()),
+            (crate::worker::program::relational::Key::default(), expected.clone()),
             1
         )])?
     );
@@ -248,8 +248,8 @@ async fn integer_numeric_statistics_preserve_exact_weighted_state() -> Result<()
     assert_eq!(
         candidate.output().batch,
         Batch::from_updates([
-            ((crate::worker::program::relational::Key::new(), expected), -1),
-            ((crate::worker::program::relational::Key::new(), empty), 1)
+            ((crate::worker::program::relational::Key::default(), expected), -1),
+            ((crate::worker::program::relational::Key::default(), empty), 1)
         ])?
     );
     query.commit(candidate)?;
@@ -325,8 +325,8 @@ async fn compiled_date_bins_retract_groups_and_preserve_nulls_across_restart() -
     assert_eq!(
         candidate.output().batch,
         Batch::from_updates([
-            ((crate::worker::program::relational::Key::new(), before.clone()), 1),
-            ((crate::worker::program::relational::Key::new(), null.clone()), 1)
+            ((crate::worker::program::relational::Key::default(), before.clone()), 1),
+            ((crate::worker::program::relational::Key::default(), null.clone()), 1)
         ])?
     );
     query.commit(candidate)?;
@@ -336,11 +336,11 @@ async fn compiled_date_bins_retract_groups_and_preserve_nulls_across_restart() -
     assert_eq!(
         candidate.output().batch,
         Batch::from_updates([
-            ((crate::worker::program::relational::Key::new(), before), -1),
-            ((crate::worker::program::relational::Key::new(), null), -1),
+            ((crate::worker::program::relational::Key::default(), before), -1),
+            ((crate::worker::program::relational::Key::default(), null), -1),
             (
                 (
-                    crate::worker::program::relational::Key::new(),
+                    crate::worker::program::relational::Key::default(),
                     output(Some("2000-01-01 00:00:10+00"), 1)
                 ),
                 1
@@ -529,7 +529,7 @@ async fn boolean_aggregates_preserve_filter_and_empty_input_semantics() -> Resul
             .zip(expected)
             .map(|(column, value)| (column.column.name.clone(), value.map(str::to_owned)))
             .collect::<Row>();
-        let expected = Batch::from_updates([((relational::Key::new(), values), 1)])?;
+        let expected = Batch::from_updates([((relational::Key::default(), values), 1)])?;
         assert_eq!(prepared.output().batch, expected, "{sql}");
     }
     Ok(())
@@ -667,7 +667,7 @@ async fn different_frames_keep_one_peer_order_for_the_same_sort_keys() -> Result
             ("@aggregate_1", Some("1")),
             ("@aggregate_2", Some("2")),
         ]);
-        ((relational::Key::new(), output), 1)
+        ((relational::Key::default(), output), 1)
     }))?;
     super::check_row_history(
         (&native, &compiled, &options),
@@ -729,7 +729,7 @@ async fn unread_prefix_window_payload_is_pruned_but_its_order_is_retained() -> R
     assert_eq!(prefix_nodes, 3);
     let input = row(&[("id", Some("1")), ("auction", None), ("price", None)]);
     let output = row(&[("0:id", Some("1")), ("@aggregate_0", Some("1"))]);
-    let expected = Batch::from_updates([((relational::Key::new(), output), 1)])?;
+    let expected = Batch::from_updates([((relational::Key::default(), output), 1)])?;
     super::check_row_history(
         (&native, &compiled, &settings()),
         [batch(vec![("bid", input, 1)])],

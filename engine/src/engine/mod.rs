@@ -20,5 +20,3 @@ pub mod tests;
 pub mod search;
 
 mod batch_size;
-
-pub mod value;

@@ -5,32 +5,25 @@ use crate::{
         Aggregate, Function, Mode, Partition,
         statistics::{count, key_scale, sum, width},
     },
-    engine::{
-        dataflow::{Project, Statistics},
-        value::{Decoded, NativeBudget},
-    },
+    engine::dataflow::{Project, Statistics},
     transaction::Row,
 };
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigInt;
-use std::sync::Arc;
 mod scalar;
 pub(super) use scalar::Scalar;
-pub(super) fn operator(spec: &Partition, budget: Arc<NativeBudget>) -> Statistics<Key, Row> {
+pub(super) fn operator(spec: &Partition) -> Statistics<Key, Row> {
     let width = width(spec.aggregates.len());
-    let codec = super::native::Vector::new("sql-additive-statistics-v3", width, budget);
-    let encoded_codec = codec.clone();
     let measured = spec.clone();
-    Statistics::with_algebra(
+    Statistics::with_measure(
         width,
         move |_, row| measure(&measured, row),
-        move |row| decode(row, width, &codec),
-        move |_, values| {
-            let mut values = values.to_vec();
+        move |row| scalar::decode_fields(row, width),
+        |_, mut values| {
             if !scalar::normalize(&mut values)? {
                 return Ok(None);
             }
-            Ok(Some(encoded_codec.retain(scalar::encode_fields(&values)?, &values)?))
+            Ok(Some(scalar::encode_fields(&values)?))
         },
     )
 }
@@ -61,9 +54,6 @@ pub(super) fn measure(spec: &Partition, row: &Row) -> Result<Vec<Scalar>> {
         values.extend([Scalar::Integer(state.count), Scalar::Integer(state.sum)]);
     }
     Ok(values)
-}
-fn decode(row: &Row, width: usize, codec: &super::native::Vector) -> Result<Decoded<Vec<Scalar>>> {
-    codec.decode(row, |row| scalar::decode_fields(row, width))
 }
 pub(super) fn validate_count(rows: &BigInt, count: &BigInt) -> Result<()> {
     ensure!(count >= &BigInt::default() && count <= rows, "invalid statistics non-NULL count");
@@ -109,24 +99,18 @@ fn rescale_key(output: &mut Row, aggregate: &Aggregate, sum: &Scalar) -> Result<
     Ok(())
 }
 
-pub(super) fn finalize(spec: &Partition, budget: Arc<NativeBudget>) -> Project<Key, Row, Key, Row> {
+pub(super) fn finalize(spec: &Partition) -> Project<Key, Row, Key, Row> {
     let spec = spec.clone();
-    let codec = super::native::Vector::new(
-        "sql-additive-statistics-v3",
-        width(spec.aggregates.len()),
-        budget.clone(),
-    );
     Project::new(move |key: &Key, row: &Row| {
-        let values = decode(row, width(spec.aggregates.len()), &codec)?;
+        let values = scalar::decode_fields(row, width(spec.aggregates.len()))?;
         let Mode::Grouped { keys } = &spec.mode else {
             anyhow::bail!("statistics require grouped mode");
         };
         ensure!(keys.len() == key.len(), "statistics grouping key width mismatch");
-        let fields = super::keys::values(key, &budget)?;
         let mut output = keys
             .iter()
-            .zip(fields.iter())
-            .map(|(column, value)| (column.name.clone(), value.clone()))
+            .zip(key)
+            .map(|(column, field)| (column.name.clone(), field.clone()))
             .collect::<Row>();
         for (index, aggregate) in spec.aggregates.iter().enumerate() {
             let count = &values[count(index)];

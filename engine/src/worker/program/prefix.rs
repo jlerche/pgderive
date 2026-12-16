@@ -3,7 +3,6 @@ mod codec;
 mod evaluate;
 mod rows;
 use super::relational::Key;
-use crate::engine::value::NativeBudget;
 use crate::{
     compiler::partition::{Mode, Partition},
     engine::dataflow::{Binary, IndexedStatistics, Project, Statistics},
@@ -28,9 +27,10 @@ fn order(spec: &Partition, row: &Row) -> Result<u64> {
 }
 fn split(key: &Key) -> Result<(Key, u64)> {
     let (token, base) = key.split_last().context("missing prefix ordering token")?;
+    let token = token.as_ref().context("null prefix ordering token")?;
     let value = u64::from_str_radix(token, 16)?;
     ensure!(*token == format!("{value:016x}"), "noncanonical prefix ordering token");
-    Ok((Key::from_canonical(base.into()), value))
+    Ok((Key::from(base), value))
 }
 pub(super) fn input(spec: &Partition) -> Project<Key, Row, Key, Row> {
     let spec = spec.clone();
@@ -39,44 +39,35 @@ pub(super) fn input(spec: &Partition) -> Project<Key, Row, Key, Row> {
         Ok(Some((key, row.clone())))
     })
 }
-pub(super) fn statistics(
-    spec: &Partition,
-    budget: Arc<NativeBudget>,
-) -> IndexedStatistics<Key, Row> {
+pub(super) fn statistics(spec: &Partition) -> IndexedStatistics<Key, Row> {
     let spec = spec.clone();
     let size = width(&spec);
-    let native = super::native::Vector::new("sql-prefix-statistics-v2", size, budget);
-    let expanded = native.clone();
-    let measured = native.clone();
-    let decoded = native.clone();
     let expand = Project::expand(move |key: &Key, row: &Row, emit| {
         let (base, value) = split(key)?;
         ensure!(value == order(&spec, row)?, "prefix ordering disagrees with retained row");
         let values = measure(&spec, row)?;
-        let payload = expanded.retain(encode(&values), &values)?;
+        let payload = encode(&values);
         for prefix in path(value) {
             emit((node(&base, prefix), payload.clone()))?;
         }
         Ok(())
     });
-    let stats = Statistics::with_algebra(
+    let stats = Statistics::new(
         size,
-        move |_, row| measured.decode(row, |row| decode(row, size)).map(|values| values.to_vec()),
-        move |row| decoded.decode(row, |row| decode(row, size)),
+        move |row| decode(row, size),
+        move |row| decode(row, size),
         move |_, values| {
             codec::validate(values)?;
-            (values[0] != 0.into()).then(|| native.retain(encode(values), values)).transpose()
+            Ok((values[0] != 0.into()).then(|| encode(values)))
         },
     );
     IndexedStatistics::new(expand, stats)
 }
-pub(super) fn window(spec: &Partition, budget: Arc<NativeBudget>) -> Binary<Key, Row> {
-    let native = super::native::Vector::new("sql-prefix-statistics-v2", width(spec), budget);
+pub(super) fn window(spec: &Partition) -> Binary<Key, Row> {
     let spec = Arc::new(spec.clone());
     Binary::new(move |input, work| {
         let spec = Arc::clone(&spec);
-        let native = native.clone();
-        Box::pin(async move { evaluate::evaluate(&spec, input, work, &native).await })
+        Box::pin(async move { evaluate::evaluate(&spec, input, work).await })
     })
 }
 

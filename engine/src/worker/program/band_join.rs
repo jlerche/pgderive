@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use num_bigint::BigInt;
 
 fn key(value: i64) -> Key {
-    vec![format!("{:016x}", super::order::biased(value, false))].into()
+    Key::from([Some(format!("{:016x}", super::order::biased(value, false)))])
 }
 
 pub(super) fn input(column: &ColumnRef) -> Project<Key, Row, Key, Row> {
@@ -53,7 +53,8 @@ struct Probe {
 
 impl Probe {
     fn bounds(&self, origin: &Key) -> Result<[Key; 2]> {
-        let token = origin.first().context("missing ordered band token")?;
+        let token =
+            origin.first().and_then(Option::as_deref).context("missing ordered band token")?;
         let biased = u64::from_str_radix(token, 16)?;
         let value = i64::from_be_bytes((biased ^ (1 << 63)).to_be_bytes());
         // Centers are int2/int4. Saturation in the inverse probe therefore
@@ -106,7 +107,7 @@ impl Probe {
         work.charge(1)?;
         let (left, right) = if self.reversed { (b, a) } else { (a, b) };
         let row = super::relational::joined_row(left, right)?;
-        output.add((Key::new(), row), BigInt::from(wa) * wb)
+        output.add((Key::default(), row), BigInt::from(wa) * wb)
     }
 }
 

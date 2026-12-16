@@ -56,7 +56,7 @@ async fn intermediate_average_is_rendered_once_before_numeric_arithmetic() -> Re
         let output = compiled.output().columns[1].column.name.clone();
         let expected = crate::engine::Batch::from_updates([(
             (
-                crate::worker::program::relational::Key::new(),
+                crate::worker::program::relational::Key::default(),
                 row(&[("0:auction", None), (&output, Some(total))]),
             ),
             weight,
@@ -166,7 +166,7 @@ fn join_expected(
         }
     };
     crate::engine::Batch::from_updates([(
-        (crate::worker::program::relational::Key::new(), output),
+        (crate::worker::program::relational::Key::default(), output),
         weight,
     )])
 }
@@ -205,7 +205,7 @@ async fn independent_scopes(inner: &str, expected: &str) -> Result<()> {
             .map(|column| (column.column.name.clone(), Some(expected.into())))
             .collect();
         let expected = crate::engine::Batch::from_updates([(
-            (crate::worker::program::relational::Key::new(), output),
+            (crate::worker::program::relational::Key::default(), output),
             weight,
         )])?;
         assert_eq!(prepared.output().batch, expected);

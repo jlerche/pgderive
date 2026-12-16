@@ -13,6 +13,12 @@ type Field = (String, Option<String>);
 /// Sorted, nullable SQL fields. Even an empty row encodes as a JSON object.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct Fields(Map);
+impl Fields {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
 
 impl Deref for Fields {
     type Target = Map;

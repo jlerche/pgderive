@@ -11,7 +11,6 @@ mod lookup;
 #[cfg(test)]
 mod membership;
 mod membership_counts;
-mod native;
 mod navigation;
 mod order;
 mod ordered;

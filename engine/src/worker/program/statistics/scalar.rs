@@ -76,14 +76,6 @@ fn integer_json_size(value: &BigInt) -> Result<usize> {
         Ok(bytes + usize::try_from(limb.checked_ilog10().map_or(1, |digits| digits + 1))?)
     })
 }
-impl super::super::native::NativeValue for Scalar {
-    fn heap_bytes(&self) -> Result<usize> {
-        match self {
-            Self::Integer(value) => value.heap_bytes(),
-            Self::Numeric(value) => value.heap_bytes(),
-        }
-    }
-}
 pub(super) fn numeric(aggregate: &Aggregate) -> bool {
     matches!(aggregate.function, Function::Sum | Function::Average)
         && aggregate.argument.as_ref().is_some_and(|arg| arg.oid == 1700)

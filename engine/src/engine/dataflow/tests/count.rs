@@ -11,9 +11,9 @@ fn counter<K: crate::engine::reader::BatchData, V: crate::engine::reader::BatchD
     let operator = Arc::new(Statistics::with_measure(
         1,
         |_, _: &V| Ok(vec![1.into()]),
-        |count: &i64| Ok(vec![(*count).into()]),
+        |count: &i64| Ok(vec![num_bigint::BigInt::from(*count)]),
         |_: &K, values| {
-            let count = i64::try_from(values[0].clone()).context("count overflow")?;
+            let count = i64::try_from(&values[0]).context("count overflow")?;
             Ok((count != 0).then_some(count))
         },
     ));

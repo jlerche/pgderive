@@ -51,7 +51,7 @@ fn oracle(state: &RowState, offset: usize, limit: Option<usize>) -> Result<super
         |(_, _, row)| {
             (
                 (
-                    relational::Key::new(),
+                    relational::Key::default(),
                     [
                         ("0:auction".into(), row["auction"].clone()),
                         ("0:price".into(), row["price"].clone()),

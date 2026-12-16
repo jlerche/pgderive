@@ -89,7 +89,8 @@ Copies are limited to three times the new payload in the pending pack.
 No additional data GET or PUT is scheduled for the copy. The new index records
 the actual location, and collection still follows published root membership.
 
-Worker plans use revision v8. Older registrations must rebuild. There is
+Worker plans use revision v9. SQL keys store nullable strings directly.
+Older registrations must rebuild. There is
 no reader for the previous JSON row array format. Pack descriptors contain the canonical path and
 size. The final path component is the SHA-256 digest. A separate digest field
 is rejected. Inline leaves can hold more than 16 blocks within 16 KiB of

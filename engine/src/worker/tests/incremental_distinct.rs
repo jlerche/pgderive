@@ -30,7 +30,7 @@ async fn distinct_occurrence_counts_exceed_i64_without_narrowing_membership() ->
         assert_eq!(
             prepared.output().batch,
             Batch::from_updates([(
-                (crate::worker::program::relational::Key::new(), expected.clone()),
+                (crate::worker::program::relational::Key::default(), expected.clone()),
                 weight
             )])?
         );
@@ -145,7 +145,7 @@ fn mixed_oracle(
             ),
             ("@aggregate_5", Some(if key.is_some() { "1" } else { "0" })),
         ]);
-        ((crate::worker::program::relational::Key::new(), output), 1)
+        ((crate::worker::program::relational::Key::default(), output), 1)
     }))
 }
 #[tokio::test]

@@ -33,11 +33,10 @@ fn spec(function: Function, oid: u32) -> Partition {
 }
 fn evaluate(spec: &Partition, values: &[&str]) -> Result<Option<String>> {
     let row = pack(values.join(" "));
-    let output =
-        finalize(spec, crate::engine::value::NativeBudget::new(4096)).evaluate(&TimedBatch {
-            time: 1,
-            batch: Batch::from_updates([((vec![].into(), row), 1)])?,
-        })?;
+    let output = finalize(spec).evaluate(&TimedBatch {
+        time: 1,
+        batch: Batch::from_updates([((vec![].into(), row), 1)])?,
+    })?;
     output
         .batch
         .iter()
@@ -79,11 +78,11 @@ fn integer_cannot_replace_a_numeric_group_scale() -> Result<()> {
     let input = TimedBatch {
         time: 1,
         batch: Batch::from_updates([(
-            (vec![serde_json::to_string("1")?].into(), pack("1 1 1".into())),
+            (vec![Some("1".to_owned())].into(), pack("1 1 1".into())),
             1,
         )])?,
     };
-    let result = finalize(&spec, crate::engine::value::NativeBudget::new(4096)).evaluate(&input);
+    let result = finalize(&spec).evaluate(&input);
     assert!(result.is_err_and(|e| e.to_string().contains("expected numeric key-scale")));
     Ok(())
 }
@@ -121,11 +120,7 @@ fn finalizer_validates_other_slots_and_does_not_skip_errors_on_retractions() -> 
             time: 1,
             batch: Batch::from_updates([((vec![].into(), row.clone()), weight)])?,
         };
-        assert!(
-            finalize(&spec, crate::engine::value::NativeBudget::new(4096))
-                .evaluate(&input)
-                .is_err()
-        );
+        assert!(finalize(&spec).evaluate(&input).is_err());
     }
     Ok(())
 }

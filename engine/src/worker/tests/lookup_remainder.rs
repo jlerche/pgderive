@@ -76,7 +76,7 @@ fn oracle(
         let value = chosen.and_then(|(right, _)| right["value"].as_deref());
         output.push((
             (
-                crate::worker::program::relational::Key::new(),
+                crate::worker::program::relational::Key::default(),
                 super::row(&[("0:auction", left["auction"].as_deref()), ("1:value", value)]),
             ),
             *weight,

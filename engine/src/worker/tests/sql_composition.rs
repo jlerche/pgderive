@@ -22,7 +22,7 @@ fn output(
             .zip(values)
             .map(|(column, value)| (column.column.name.clone(), value))
             .collect();
-        ((relational::Key::new(), row), weight)
+        ((relational::Key::default(), row), weight)
     }))
 }
 fn changes() -> Vec<crate::weighted::Batch> {

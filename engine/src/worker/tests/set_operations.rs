@@ -33,7 +33,7 @@ fn expected(compiled: &Compiled, state: &JoinedState, operation: &str) -> Result
         (weight > 0).then(|| {
             (
                 (
-                    relational::Key::new(),
+                    relational::Key::default(),
                     Row::from([(compiled.output().columns[0].column.name.clone(), value)]),
                 ),
                 weight,

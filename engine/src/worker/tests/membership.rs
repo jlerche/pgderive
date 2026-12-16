@@ -22,8 +22,9 @@ fn oracle(
             continue;
         }
         let row = [("0:category".into(), a["category"].clone())].into();
-        *output.entry((crate::worker::program::relational::Key::new(), row)).or_insert(0_i64) +=
-            weight;
+        *output
+            .entry((crate::worker::program::relational::Key::default(), row))
+            .or_insert(0_i64) += weight;
     }
     Batch::from_updates(
         output.into_iter().map(|(tuple, weight)| (tuple, if distinct { 1 } else { weight })),
@@ -162,7 +163,7 @@ async fn compound_self_existence_and_repeated_distinct_columns_preserve_null_sem
             .map(|(row, _)| {
                 (
                     (
-                        crate::worker::program::relational::Key::new(),
+                        crate::worker::program::relational::Key::default(),
                         [("0:auction".into(), row["auction"].clone())].into(),
                     ),
                     1,
@@ -224,7 +225,7 @@ async fn distinct_threshold_retains_full_rows_without_narrowing_occurrence_total
         } else {
             Batch::from_updates([(
                 (
-                    crate::worker::program::relational::Key::new(),
+                    crate::worker::program::relational::Key::default(),
                     [("0:category".into(), None)].into(),
                 ),
                 weight,
@@ -642,7 +643,7 @@ fn ordered_probe_oracle(
             rhs["price"].as_ref().map(|_| if rhs["price"] == outer["other"] { "t" } else { "f" })
         });
         let output = row(&[("0:id", outer["id"].as_deref()), (field, member)]);
-        ((relational::Key::new(), output), *weight)
+        ((relational::Key::default(), output), *weight)
     }))
 }
 

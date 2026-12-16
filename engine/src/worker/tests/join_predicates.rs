@@ -20,7 +20,7 @@ fn oracle(state: &super::JoinedState, outer: bool) -> Result<Batch<relational::K
                 matched = true;
                 updates.push((
                     (
-                        relational::Key::new(),
+                        relational::Key::default(),
                         row(&[
                             ("0:category", a["category"].as_deref()),
                             ("1:price", b["price"].as_deref()),
@@ -33,7 +33,7 @@ fn oracle(state: &super::JoinedState, outer: bool) -> Result<Batch<relational::K
         if outer && !matched {
             updates.push((
                 (
-                    relational::Key::new(),
+                    relational::Key::default(),
                     row(&[("0:category", a["category"].as_deref()), ("1:price", None)]),
                 ),
                 *aw,

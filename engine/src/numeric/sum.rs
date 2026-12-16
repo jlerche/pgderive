@@ -120,28 +120,6 @@ impl Sum {
         let count_i64 = i64::try_from(count).context("AVG non-NULL count overflow")?;
         Ok(self.value(count)?.map(|sum| format!("{}/{count_i64}", sum.text())))
     }
-    pub(crate) fn heap_bytes(&self) -> Result<usize> {
-        // Charge a complete maximum-size BTree node per occupied entry, including
-        // spare keys/values and child pointers. Conservative for sparse nodes.
-        let node = std::mem::size_of::<(u32, BigInt)>()
-            .checked_mul(12)
-            .and_then(|bytes| bytes.checked_add(16 * std::mem::size_of::<usize>()))
-            .context("numeric scale node size overflow")?;
-        let tree =
-            node.checked_mul(self.scales.len()).context("numeric scale tree size overflow")?;
-        [&self.coefficient, &self.nan, &self.positive, &self.negative]
-            .into_iter()
-            .chain(self.scales.values())
-            .try_fold(tree, |bytes, value| {
-                bytes
-                    .checked_add(
-                        usize::try_from(value.bits().div_ceil(64))?
-                            .checked_mul(8)
-                            .context("numeric integer size overflow")?,
-                    )
-                    .context("numeric summary size overflow")
-            })
-    }
 }
 
 #[cfg(test)]

@@ -46,7 +46,7 @@ fn oracle(state: &BTreeMap<Row, i64>) -> Result<Batch<relational::Key, Row>> {
         let average = sum.as_ref().map(|sum| format!("{sum}/{count}"));
         updates.push((
             (
-                crate::worker::program::relational::Key::new(),
+                crate::worker::program::relational::Key::default(),
                 row(&[
                     ("0:id", Some(&id.to_string())),
                     ("@aggregate_0", Some(&rows.to_string())),
@@ -62,12 +62,6 @@ fn oracle(state: &BTreeMap<Row, i64>) -> Result<Batch<relational::Key, Row>> {
 }
 #[tokio::test]
 async fn prefix_signed_peer_histories_match_independent_scan_and_restore() -> Result<()> {
-    for bytes in [0, 1, 4 * 1024 * 1024] {
-        prefix_history(bytes).await?;
-    }
-    Ok(())
-}
-async fn prefix_history(native_cache_bytes: usize) -> Result<()> {
     let mut native = contract();
     native.relations[1].columns[1].oid = 20;
     native.relations[1].columns[1].nullable = false;
@@ -76,8 +70,7 @@ async fn prefix_history(native_cache_bytes: usize) -> Result<()> {
     assert!(
         compiled.relational().nodes.iter().any(|node| matches!(node, Node::PrefixWindow { .. }))
     );
-    let mut options = settings();
-    options.limits.native_cache_bytes = native_cache_bytes;
+    let options = settings();
     let scan = relational::build_scanned(&native, &compiled, &options)?;
     let mut a =
         row(&[("id", Some("1")), ("auction", Some("-9223372036854775808")), ("price", Some("2"))]);

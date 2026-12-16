@@ -201,12 +201,7 @@ async fn rejected_page_metadata_cannot_seed_or_reuse_an_exclusion() -> Result<()
     Ok(())
 }
 #[test]
-fn native_views_have_the_same_hash_and_cache_budgets_evict_safely() -> Result<()> {
-    use crate::engine::value::{NativeBudget, Value};
-    let native = Value::from_native("key".into(), 7_i64, &NativeBudget::new(4096), 8, |v| *v);
-    let plain = Value::from_canonical(7_i64);
-    let bloom = Bloom::new(&[((native, ()), 1)])?;
-    assert!(bloom.contains(&plain)?);
+fn filter_cache_budgets_evict_safely() -> Result<()> {
     let cache = BlockCache::new(4096, 1);
     for key in 0..100_i64 {
         cache.insert("s", key.to_string(), Arc::new(vec![((key, ()), 1)]), 16)?;

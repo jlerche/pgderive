@@ -23,21 +23,24 @@ pub(super) fn rebind(fields: &[Binding]) -> Project<Key, Row, Key, Row> {
                 "duplicate scoped output field"
             );
         }
-        Ok(Some((Key::new(), output)))
+        Ok(Some((Key::default(), output)))
     })
 }
 pub(super) fn key_by(keys: &[ColumnRef]) -> Project<Key, Row, Key, Row> {
     let keys = keys.to_vec();
     Project::new(move |_: &Key, row: &Row| {
-        let key = keys
-            .iter()
-            .map(|column| crate::compiler::native_key(column, row))
-            .collect::<anyhow::Result<Option<Vec<_>>>>()?;
-        Ok(key.map(|key| (key.into(), row.clone())))
+        let mut key = Vec::with_capacity(keys.len());
+        for column in &keys {
+            let Some(value) = crate::compiler::native_key(column, row)? else {
+                return Ok(None);
+            };
+            key.push(Some(value));
+        }
+        Ok(Some((key.into(), row.clone())))
     })
 }
 
 /// A Cartesian product uses one constant navigation key, including NULL tuples.
 pub(super) fn cross_key() -> Project<Key, Row, Key, Row> {
-    Project::new(|_: &Key, row: &Row| Ok(Some((Key::new(), row.clone()))))
+    Project::new(|_: &Key, row: &Row| Ok(Some((Key::default(), row.clone()))))
 }

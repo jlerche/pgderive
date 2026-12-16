@@ -19,10 +19,7 @@ pub(super) fn input(spec: &Input) -> Project<Key, Row, Key, Row> {
         let keys = spec
             .keys
             .iter()
-            .map(|column| {
-                serde_json::to_string(row.get(&column.name).context("missing lookup key")?)
-                    .map_err(Into::into)
-            })
+            .map(|column| row.get(&column.name).cloned().context("missing lookup key"))
             .collect::<Result<_>>()?;
         let mut row = row.clone();
         ensure!(

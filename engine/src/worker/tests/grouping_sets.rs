@@ -91,7 +91,7 @@ async fn grouping_set_deltas_keep_repeated_groups_and_generated_nulls() -> Resul
             let values = [key, Some(mask.into()), Some(count.to_string())];
             (
                 (
-                    crate::worker::program::relational::Key::new(),
+                    crate::worker::program::relational::Key::default(),
                     names.iter().cloned().zip(values).collect::<Row>(),
                 ),
                 2,
@@ -134,7 +134,7 @@ async fn false_having_keeps_other_grouping_branches_live() -> Result<()> {
     let oracle = |state: &JoinedState| {
         let count = state.0.values().sum::<i64>();
         let item = (
-            crate::worker::program::relational::Key::new(),
+            crate::worker::program::relational::Key::default(),
             names.iter().cloned().zip([Some("b".into()), Some(count.to_string())]).collect(),
         );
         Batch::from_updates((count > 0).then_some((item, 1)))

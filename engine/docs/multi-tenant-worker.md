@@ -42,9 +42,8 @@ a stopped worker's cache directory cannot produce cross-tenant or cross-catalog
 hits. Worker reads never fall back to unscoped cache entries.
 
 Charges follow retained allocation owners, including evicted rows pinned by readers,
-old memtables, candidates and checkpoints. Retained cache families and native-value
-retention use the shared cache pool. Native credits release with their last
-owner; other allocation credits are swept on pressure and sampled diagnostics.
+old memtables, candidates and checkpoints. Retained cache families use the shared cache
+pool. Pressure and sampled diagnostics retire expired allocation credits.
 Diagnostic usage and high-water credits may conservatively include expired
 weak-backed reservations awaiting a sweep; these are not physical memory peaks. Pressure evicts disposable cache data and
 requests checkpoints; tenant-only pressure targets that tenant, while exhausted
@@ -99,14 +98,11 @@ Historical process-sharing measurements are in [the experiment notes](multi-quer
 They predate pooled capacity and are not measurements of this implementation's
 steady-state memory or capacity isolation.
 
-The manual retained-state microbenchmarks exercise the production native-value
-reservation and diagnostic paths at up to 100,000 retained values across 64 query
-budgets, plus 100,000 weak-backed cache entries:
+The manual capacity test measures reservation and diagnostic cost with
+100,000 weak-backed cache entries.
 
 ```sh
 cargo test --locked --lib pooled_ -- --ignored --nocapture
 ```
 
-They report admission and diagnostic bookkeeping cost. Use end-to-end workload
-measurements for billing estimates. Native admission uses running tenant/process
-credits; weak-backed cache admission can still sweep the registry under pressure.
+Under pressure, admitting a cache entry can trigger a registry sweep.

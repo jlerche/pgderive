@@ -115,7 +115,7 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> SnapshotFold<K, V, S
                 if current.as_ref().is_some_and(|(prior, _)| *prior != key)
                     && let Some((prior, values)) = current.take()
                 {
-                    emit(&self.algebra, &mut budget, &mut output, prior, &values)?;
+                    emit(&self.algebra, &mut budget, &mut output, prior, values)?;
                 }
                 let (_, values) = current
                     .get_or_insert_with(|| (key.clone(), vec![A::default(); self.algebra.width]));
@@ -131,11 +131,11 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> SnapshotFold<K, V, S
                 Ok(())
             })?;
             if let Some((key, values)) = current {
-                emit(&self.algebra, &mut budget, &mut output, key, &values)?;
+                emit(&self.algebra, &mut budget, &mut output, key, values)?;
             }
         } else {
             for (key, group) in self.groups {
-                emit(&self.algebra, &mut budget, &mut output, key, &group.values)?;
+                emit(&self.algebra, &mut budget, &mut output, key, group.values)?;
             }
         }
         output.seal()
@@ -147,9 +147,9 @@ fn emit<K: BatchData, V: BatchData, S: BatchData, A: Additive>(
     budget: &mut Budget,
     output: &mut Consolidator<(K, S)>,
     key: K,
-    values: &[A],
+    values: Vec<A>,
 ) -> Result<()> {
-    budget.finish(&key, values)?;
+    budget.finish(&key, &values)?;
     if let Some(row) = (algebra.encode)(&key, values)? {
         output.add((key, row), 1)?;
     }
@@ -177,7 +177,7 @@ mod tests {
             2,
             |_: &i64, v: &i64| Ok(vec![BigInt::from(1), BigInt::from(*v)]),
             |_: &String| Ok(vec![BigInt::from(0); 2]),
-            move |_: &i64, v: &[BigInt]| {
+            move |_: &i64, v: Vec<BigInt>| {
                 encoded.fetch_add(1, Ordering::SeqCst);
                 Ok(Some(format!("{}:{}", v[0], v[1])))
             },

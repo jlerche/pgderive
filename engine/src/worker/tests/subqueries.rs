@@ -72,7 +72,7 @@ fn outputs(
             .map(|(row, weight)| {
                 Ok((
                     (
-                        relational::Key::new(),
+                        relational::Key::default(),
                         names.iter().cloned().zip(values(row, &right)?).collect::<Row>(),
                     ),
                     *weight,

@@ -11,7 +11,7 @@ use std::{
 };
 
 // Bind exclusions to the verified tuple fences and statistics without pinning
-// two full application rows (or their native views) per cached page.
+// two full application rows per cached page.
 pub(super) fn identity<T: serde::Serialize + 'static>(
     schema: &str,
     leaf: &crate::engine::reader::index::Leaf<T>,

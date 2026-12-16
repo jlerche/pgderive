@@ -7,7 +7,6 @@ use crate::engine::{
     execution::Limits,
     reader::BatchData,
     trace::{KeyCursor, TraceSnapshot},
-    value::Decoded,
 };
 use anyhow::{Result, ensure};
 pub use bootstrap::SnapshotFold;
@@ -55,27 +54,23 @@ impl<K: BatchData, V: BatchData> Statistics<K, V> {
         decode: impl Fn(&V) -> Result<Vec<BigInt>> + Send + Sync + 'static,
         encode: impl Fn(&K, &[BigInt]) -> Result<Option<V>> + Send + Sync + 'static,
     ) -> Self {
-        Self::with_measure(width, move |_, value| measure(value), decode, encode)
+        Self::with_measure(
+            width,
+            move |_, value| measure(value),
+            decode,
+            move |key, values| encode(key, &values),
+        )
     }
 }
 impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
-    /// Bind a keyed measure and an independent persisted sufficient-statistics type.
-    pub fn with_measure(
-        width: usize,
-        measure: impl Fn(&K, &V) -> Result<Vec<BigInt>> + Send + Sync + 'static,
-        decode: impl Fn(&S) -> Result<Vec<BigInt>> + Send + Sync + 'static,
-        encode: impl Fn(&K, &[BigInt]) -> Result<Option<S>> + Send + Sync + 'static,
-    ) -> Self {
-        Self::with_algebra(width, measure, move |row| Ok(Decoded::transient(decode(row)?)), encode)
-    }
     /// Bind a reversible additive scalar algebra to the shared statistics traversal.
     /// Its canonical persisted codec and all interpretation parameters must bind
     /// the owning durable plan identity.
-    pub fn with_algebra<A: Additive>(
+    pub fn with_measure<A: Additive>(
         width: usize,
         measure: impl Fn(&K, &V) -> Result<Vec<A>> + Send + Sync + 'static,
-        decode: impl Fn(&S) -> Result<Decoded<Vec<A>>> + Send + Sync + 'static,
-        encode: impl Fn(&K, &[A]) -> Result<Option<S>> + Send + Sync + 'static,
+        decode: impl Fn(&S) -> Result<Vec<A>> + Send + Sync + 'static,
+        encode: impl Fn(&K, Vec<A>) -> Result<Option<S>> + Send + Sync + 'static,
     ) -> Self {
         let algebra = Arc::new(Algebra::new(width, measure, decode, encode));
         let snapshot = algebra.clone();

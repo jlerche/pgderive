@@ -58,11 +58,11 @@ Short comparisons show startup and initial churn costs, not memory plateaus.
 Even long fixed-state runs do not qualify growing source/group cardinalities.
 This branch changes no live demo configuration or service.
 
-## Memory budgets are private per query
+## Historical memory budgets per query
 
 `cache_bytes=32 MiB` caps the main decoded cache's charged structural/payload
-retention, not all caches or process RSS. With these settings, each query also
-has nominal 8 MiB budgets for index navigation, compressed ranges, negative
+retention, not all caches or process RSS. In this experiment, each query also
+had nominal 8 MiB budgets for index navigation, compressed ranges, negative
 filters and complete-key reuse, plus the default 4 MiB native-value retention
 budget. Adding the separate 32 MiB memtable gives about 100 MiB of nominal
 retention budgets per query, or 600 MiB across six queries. Entry limits can

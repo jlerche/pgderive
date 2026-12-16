@@ -50,7 +50,7 @@ async fn numeric_grouped_history_uses_raw_scale_and_cold_restart() -> Result<()>
         } else {
             Batch::from_updates([(
                 (
-                    crate::worker::program::relational::Key::new(),
+                    crate::worker::program::relational::Key::default(),
                     [
                         ("0:auction".into(), Some("1".into())),
                         ("@aggregate_0".into(), Some(values.len().to_string())),
@@ -183,7 +183,7 @@ fn numeric_key_extrema(state: &super::RowState, aggregates: &str) -> Result<supe
             for (index, value) in values.into_iter().enumerate() {
                 output.insert(format!("@aggregate_{index}"), Some(value.to_string()));
             }
-            Ok(((relational::Key::new(), output), 1))
+            Ok(((relational::Key::default(), output), 1))
         })
         .collect::<Result<Vec<_>>>()?;
     Batch::from_updates(rows)
@@ -258,12 +258,6 @@ async fn numeric_sum_retracts_highest_scale_and_special_inputs() -> Result<()> {
 #[tokio::test]
 async fn mixed_numeric_statistics_keep_scale_null_filters_and_distinct_through_restart()
 -> Result<()> {
-    for bytes in [0, 1, 4 * 1024 * 1024] {
-        mixed_statistics_history(bytes).await?;
-    }
-    Ok(())
-}
-async fn mixed_statistics_history(native_cache_bytes: usize) -> Result<()> {
     let native = numeric_contract();
     let compiled = compile(
         "SELECT auction,COUNT(*),COUNT(price),SUM(price),SUM(id),AVG(id),SUM(price) FILTER(WHERE id<2),COUNT(DISTINCT id) FROM source.bid GROUP BY auction",
@@ -271,7 +265,6 @@ async fn mixed_statistics_history(native_cache_bytes: usize) -> Result<()> {
     )?;
     assert_additive_graph(&compiled);
     let mut options = settings();
-    options.limits.native_cache_bytes = native_cache_bytes;
     options.limits.resident_entries = 1;
     let mut query = relational::build(&native, &compiled, &options)?;
     for (changes, expected) in mixed_changes().into_iter().zip(MIXED_EXPECTED) {
