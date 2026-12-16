@@ -6,13 +6,17 @@ use foyer::{
 use serde::Deserialize;
 use std::{fs::File, path::PathBuf, sync::Arc};
 
+// One Foyer flusher rotates two aligned buffers. Keep the write queue
+// small even for large disk caches. Oversized blocks bypass this tier.
+const IO_BYTES: usize = 256 * 1024;
+
 /// Optional disposable encoded-block cache. Use a dedicated directory per worker.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CacheConfig {
     /// Dedicated local directory; never put authoritative data here.
     pub directory: PathBuf,
-    /// Memory capacity in encoded bytes, separate from the decoded-block budget.
+    /// Weighted memory tier in bytes, at least 256 KiB.
     pub memory_bytes: usize,
     /// Local disk capacity in bytes (at least 64 MiB, a multiple of 16 MiB).
     pub disk_bytes: usize,
@@ -30,10 +34,15 @@ struct DeviceOwnership {
     _capacity: Option<Arc<()>>,
 }
 impl CacheConfig {
+    pub(crate) fn reservation(&self) -> Result<usize> {
+        // Two write buffers, the corresponding retained input pieces, the
+        // submission threshold and one extra entry crossing that threshold.
+        self.memory_bytes.checked_add(6 * IO_BYTES).context("encoded cache reservation overflow")
+    }
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             !self.directory.as_os_str().is_empty()
-                && self.memory_bytes > 0
+                && self.memory_bytes >= IO_BYTES
                 && self.disk_bytes >= 64 * 1024 * 1024
                 && self.disk_bytes.is_multiple_of(16 * 1024 * 1024),
             "invalid Foyer cache directory or capacity"
@@ -62,10 +71,18 @@ impl CacheConfig {
         let cache = HybridCache::<String, Vec<u8>>::builder()
             .with_name("pgderive-encoded-v1")
             .memory(self.memory_bytes)
+            // Foyer retains at least one entry per shard even when overweight.
+            // One shard fits every admissible frame, including disk promotions.
+            .with_shards(1)
             .with_weighter(move |key: &String, value: &Vec<u8>| charge(&ownership.lock, key, value))
             .storage()
             .with_io_engine_config(PsyncIoEngineConfig::new())
-            .with_engine_config(BlockEngineConfig::new(device).with_block_size(16 * 1024 * 1024))
+            .with_engine_config(
+                BlockEngineConfig::new(device)
+                    .with_block_size(16 * 1024 * 1024)
+                    .with_buffer_pool_size(IO_BYTES)
+                    .with_submit_queue_size_threshold(IO_BYTES),
+            )
             .build()
             .await?;
         Ok(EncodedCache { cache, namespace, _ownership: lock })
@@ -83,8 +100,8 @@ impl EncodedCache {
         self.cache.contains(&self.key(key))
     }
 
-    pub(super) async fn get(&self, key: &str, digest: &str) -> Option<Vec<u8>> {
-        let key = self.key(key);
+    pub(super) async fn get(&self, digest: &str) -> Option<Vec<u8>> {
+        let key = self.key(digest);
         let entry = self.cache.get(&key).await.ok().flatten()?;
         if !hash_matches(entry.value(), digest) {
             self.cache.remove(&key);
@@ -92,8 +109,12 @@ impl EncodedCache {
         }
         Some(entry.value().clone())
     }
-    pub(super) fn insert(&self, key: &str, value: Vec<u8>) {
-        self.cache.insert(self.key(key), value);
+    pub(super) fn insert(&self, key: &str, value: &[u8]) {
+        let key = self.key(key);
+        // Leave room for the serialized entry header and alignment.
+        if key.len().saturating_add(value.len()) <= IO_BYTES - 4096 {
+            self.cache.insert(key, value.to_vec());
+        }
     }
 }
 

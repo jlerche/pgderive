@@ -118,8 +118,11 @@ disk_bytes = 268435456
 ```
 
 Use a dedicated directory per worker. Disk capacity must be a multiple of 16 MiB
-and at least 64 MiB. The existing execution cache limits still bound decoded
-blocks; the Foyer memory budget is additional. A directory lease prevents
+and at least 64 MiB. The weighted memory tier must be at least 256 KiB.
+Each worker reserves `memory_bytes` plus 1.5 MiB for disk write staging from
+the shared cache pool. The charge follows the directory lease through asynchronous
+shutdown. A key and payload larger than 252 KiB combined bypass this tier.
+Decoded blocks have a separate execution cache limit. A directory lease prevents
 concurrent recovery/writes, including asynchronous cache shutdown.
 
 After a successful data pack PUT or byte-for-byte collision check, each writer

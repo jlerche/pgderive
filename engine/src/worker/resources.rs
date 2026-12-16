@@ -143,7 +143,7 @@ pub(super) fn install(
         let encoded = if let Some(cache) = &config.encoded_cache {
             let reservation = Arc::new(());
             ensure!(
-                query.cache.try_admit(reservation.clone(), cache.memory_bytes)?,
+                query.cache.try_admit(reservation.clone(), cache.reservation()?)?,
                 "encoded cache exceeds process or tenant cache capacity"
             );
             Some(reservation)

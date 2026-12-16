@@ -529,7 +529,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             return Ok(true);
         }
         if let Some(cache) = &self.cache.encoded
-            && cache.may_contain(&Self::encoded_key(block))
+            && cache.may_contain(&block.hash)
         {
             return Ok(true);
         }
@@ -550,15 +550,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             self.span.is_none() && leaf.dense_pack,
         )
     }
-    pub(super) fn encoded_key(block: &Block<(K, V)>) -> String {
-        format!("json-zstd-block:{}", block.hash)
-    }
     async fn encoded(&self, leaf: &Leaf<(K, V)>, read_ahead: bool) -> Result<Vec<u8>> {
         let block = &leaf.block;
         let range = block.range()?;
-        let disk = self.cache.encoded.as_ref().map(|cache| (cache, Self::encoded_key(block)));
-        let cached = match &disk {
-            Some((cache, key)) => cache.get(key, &block.hash).await,
+        let cached = match &self.cache.encoded {
+            Some(cache) => cache.get(&block.hash).await,
             None => None,
         };
         let bytes = if let Some(bytes) = cached {
@@ -577,9 +573,9 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
                 anyhow::bail!("object block checksum mismatch");
             }
             if self.cache.admits_encoded()
-                && let Some((cache, key)) = &disk
+                && let Some(cache) = &self.cache.encoded
             {
-                cache.insert(key, bytes.clone());
+                cache.insert(&block.hash, &bytes);
             }
             bytes
         };

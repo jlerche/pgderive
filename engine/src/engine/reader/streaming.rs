@@ -308,7 +308,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                         .get(usize::try_from(range.start)?..usize::try_from(range.end)?)
                         .context("block exceeds uploaded pack")?;
                     super::work::spend(bytes.len()).await;
-                    cache.insert(&ObjectBatch::encoded_key(block), bytes.to_vec());
+                    cache.insert(&block.hash, bytes);
                 }
             }
         }

@@ -35,8 +35,12 @@ Each tenant may borrow up to the whole pool by default. Set smaller tenant ceili
 for a shared SaaS process. Query cache and memtable settings remain additional
 local ceilings. Unused shared capacity can be borrowed by another query or tenant.
 No decoded cache entries or logical state are shared between tenants. Encoded
-Foyer cache memory is conservatively reserved at its configured size until the
-cache releases ownership; that reservation is not dynamically loaned. Persisted
+Foyer caches reserve their weighted memory tier plus 1.5 MiB per directory
+until shutdown releases ownership. That allowance covers two 256 KiB disk
+buffers, their input payloads, a 256 KiB submission threshold and one extra
+entry. The threshold is a pressure check, so concurrent submissions can
+overshoot. Reserve additional RSS headroom for transient copies, simultaneous
+submissions, allocator overhead and Foyer’s disk index. Persisted
 encoded-cache keys include the tenant ID and durable catalog UUID, so reassigning
 a stopped worker's cache directory cannot produce cross-tenant or cross-catalog
 hits. Worker reads never fall back to unscoped cache entries.

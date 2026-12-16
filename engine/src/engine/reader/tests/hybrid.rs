@@ -15,22 +15,48 @@ async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
     assert!(settings.open_with_capacity(None, None).await.is_err());
     let payload = vec![42; 1024];
     let digest = hash(&payload);
-    cache.insert("block", payload.clone());
-    assert_eq!(cache.get("block", &digest).await, Some(payload.clone()));
-    cache.insert("bad", vec![0]);
-    assert!(cache.get("bad", &digest).await.is_none());
-    assert!(cache.get("missing", &digest).await.is_none());
+    assert_eq!(settings.reservation()?, 2_621_440);
+    let mut oversized = settings.clone();
+    oversized.memory_bytes = usize::MAX;
+    assert!(oversized.reservation().is_err());
+    cache.insert("oversized", &vec![0; super::IO_BYTES]);
+    assert!(!cache.may_contain("oversized"));
+    cache.insert(&digest, &payload);
+    assert_eq!(cache.get(&digest).await, Some(payload.clone()));
+    cache.insert(&hash(&[1]), &[0]);
+    assert!(cache.get(&hash(&[1])).await.is_none());
+    assert!(cache.get(&hash(&[2])).await.is_none());
     // No explicit close: the directory lease must survive asynchronous drop.
     drop(cache);
     let reopened = reopen(&settings).await?;
-    assert_eq!(reopened.get("block", &digest).await, Some(payload));
+    assert_eq!(reopened.get(&digest).await, Some(payload));
     reopened.cache.close().await?;
     drop(reopened);
     let mut invalid = settings;
-    invalid.memory_bytes = 0;
+    invalid.memory_bytes = super::IO_BYTES - 1;
     if invalid.open_with_capacity(None, None).await.is_ok() {
         bail!("accepted invalid cache limits");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn large_entries_cannot_overcommit_the_smallest_memory_tier() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let settings = CacheConfig {
+        directory: directory.path().into(),
+        memory_bytes: super::IO_BYTES,
+        disk_bytes: 64 * 1024 * 1024,
+    };
+    let cache = settings.open_with_capacity(None, None).await?;
+    for byte in 0..16 {
+        let payload = vec![byte; 192 * 1024];
+        let digest = hash(&payload);
+        cache.insert(&digest, &payload);
+        assert_eq!(cache.get(&digest).await, Some(payload));
+        assert!(cache.cache.memory().usage() <= settings.memory_bytes);
+    }
+    cache.cache.close().await?;
     Ok(())
 }
 
@@ -235,18 +261,18 @@ async fn persisted_cache_reuse_never_crosses_tenant_or_catalog_scope() -> Result
     let bytes = vec![42; 1024];
     let digest = hash(&bytes);
     let alice = reopen_scoped(&settings, Some("alice/catalog-a")).await?;
-    alice.insert("same-hash", bytes.clone());
-    assert!(alice.may_contain("same-hash"));
+    alice.insert(&digest, &bytes);
+    assert!(alice.may_contain(&digest));
     alice.cache.close().await?;
     drop(alice);
     for namespace in ["bob/catalog-b", "alice/catalog-b"] {
         let foreign = reopen_scoped(&settings, Some(namespace)).await?;
-        assert!(foreign.get("same-hash", &digest).await.is_none());
+        assert!(foreign.get(&digest).await.is_none());
         foreign.cache.close().await?;
         drop(foreign);
     }
     let alice = reopen_scoped(&settings, Some("alice/catalog-a")).await?;
-    assert_eq!(alice.get("same-hash", &digest).await, Some(bytes));
+    assert_eq!(alice.get(&digest).await, Some(bytes));
     alice.cache.close().await?;
     Ok(())
 }

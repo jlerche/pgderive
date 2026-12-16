@@ -95,6 +95,10 @@ def qualify(output, command):
         assert any(row['event']=='checkpoint_backpressure' and row.get('reason')=='shared_memtable' for row in events), 'shared memtable pressure was not exercised'
         identities = {row['worker']['tenant_id'] for row in events if 'worker' in row}
         assert identities == {'tenant-0', 'tenant-1', 'tenant-2'}, identities
+        # The encoded tier and write staging stay reserved across cache evictions.
+        held = [row['capacity']['cache']['tenant_used'] for row in events
+                if 'capacity' in row and row.get('worker', {}).get('tenant_id') == 'tenant-0']
+        assert held and min(held) >= 1048576 + 1572864, 'missing encoded cache reservation'
         for name in ('upload', 'pins'):
             samples = [row['capacity'][name] for row in events if 'capacity' in row]
             assert any(stats['peak'] > 0 for stats in samples), f'no {name} reservations observed'
