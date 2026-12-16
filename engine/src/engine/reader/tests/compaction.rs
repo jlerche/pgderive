@@ -104,6 +104,7 @@ async fn broad_root_reuses_cold_addresses_without_extra_puts() -> Result<()> {
                     .ok_or_else(|| anyhow::anyhow!("missing reused range"))?;
                 assert!(original_ranges.contains(&(path, range.start, range.end)));
                 assert!(output.leaf(ordinal).await?.dense_pack);
+                assert!(!output.canonical_pack);
                 reused += 1;
             }
         }
@@ -676,4 +677,47 @@ async fn relocation_cannot_multiply_a_small_edit_into_a_full_pack_rewrite() -> R
     let mut expected = Batch::from_updates((0..22 * 32).map(|n| ((n, n), -2)))?;
     expected.apply(&delta)?;
     cold_oracle(store, &compacted, &expected).await
+}
+
+#[tokio::test]
+async fn only_generated_packs_can_seek_without_a_resident_filter() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let rows = (0..4096).map(|i| ((i / 3, i), if i % 2 == 0 { 2 } else { -3 })).collect();
+    let input = object(store.clone(), rows, "pgderive/upload-v1/verified").await?;
+    let lazy =
+        ObjectBatch::<i64, i64>::open(store.clone(), input.reference().clone(), SCHEMA).await?;
+    let outputs = ObjectBatch::compact_resident(
+        store.clone(),
+        &[Run::Object(lazy.clone())],
+        SCHEMA,
+        (Some("pgderive/upload-v1/copied"), limits()),
+        cache(),
+    )
+    .await?;
+    let [reused] = outputs.as_slice() else { anyhow::bail!("expected single reused root") };
+    for (reader, full) in [(&input, false), (&lazy, true), (reused, true)] {
+        let before = reader.cache.stats()?.decoded_rows;
+        assert_eq!(reader.cache.stats()?.filter_entries, 0);
+        let trace = snapshot(&[Run::Object(reader.clone())])?;
+        let mut cursor = trace.key_cursor(&201).await?;
+        for n in 603..606 {
+            assert_eq!(cursor.current(), Some((&201, &n, if n % 2 == 0 { 2 } else { -3 })));
+            cursor.advance().await?;
+        }
+        assert!(cursor.current().is_none());
+        let decoded = reader.cache.stats()?.decoded_rows - before;
+        assert_eq!(decoded == 32, full);
+        assert!(decoded > 0 && decoded <= 32);
+    }
+    // Values 606..608 cross from block 18 to 19.
+    let trace = snapshot(&[Run::Object(input.slice(18..20).await?)])?;
+    let mut cursor = trace.key_cursor(&202).await?;
+    for n in 606..609 {
+        assert_eq!(cursor.current(), Some((&202, &n, if n % 2 == 0 { 2 } else { -3 })));
+        cursor.advance().await?;
+    }
+    assert!(cursor.current().is_none());
+    crate::engine::tests::store::corrupt_block(store.as_ref(), &input, 18).await?;
+    assert!(snapshot(&[Run::Object(input)])?.key_cursor(&201).await.is_err());
+    Ok(())
 }

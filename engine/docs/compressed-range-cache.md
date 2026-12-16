@@ -68,8 +68,16 @@ and aligned offset. Windows can contain not-yet-used bytes, so they are not a
 semantic integrity boundary. Each selected page still passes its exact length,
 SHA-256 and decompression checks. A point probe may search a page by row
 offset when a retained filter binds the verified contents to the schema,
-row type, fences, count and weight bound. Otherwise the reader validates
-the full page, including canonical order and weights, before exposure. A failed page checksum invalidates overlapping windows so a
+row type, fences, count and weight bound. The same search is safe for a
+packed index generated entirely from canonical rows by the resident writer.
+The writer checks order and weights and derives the fences and hashes.
+Index pages authenticate those descriptors. Slices preserve this property.
+It expires on reopen and never extends to a root with reused or relocated
+blocks. Without either proof the reader validates the full page before
+exposure. Skipping materialization also skips rebuilding an evicted filter,
+so repeated absent probes may read more compressed data.
+
+A failed page checksum invalidates overlapping windows so a
 repair/retry can refetch. Failed or canceled GETs release their flight lock and do
 not admit partial windows. Valid immutable cached bytes may survive a later
 external storage corruption; cold recovery still authenticates storage anew.

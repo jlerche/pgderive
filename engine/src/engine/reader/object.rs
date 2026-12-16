@@ -105,6 +105,9 @@ pub struct ObjectBatch<K: BatchData, V: BatchData> {
     pub(super) reference: Arc<ObjectRef>,
     pub(super) index: Arc<Root<(K, V)>>,
     pub(super) head: Head<K, V>,
+    // Only canonical writer output with authenticated packed index pages.
+    // A lazy open or a root containing reused blocks earns no such proof.
+    pub(super) canonical_pack: bool,
     pub(super) rows: usize,
     pub(super) max_weight: u64,
     pub(super) cache: Arc<BlockCache>,
@@ -227,6 +230,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             store,
             reference: Arc::new(reference),
             head,
+            canonical_pack: false,
             index: Arc::new(index),
             rows,
             max_weight,
@@ -616,7 +620,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let offsets = super::format::record_offsets(&decoded, block.rows)?;
         let proof = point.then(|| super::cache::filter::identity(schema, leaf)).transpose()?;
         if let Some(identity) = proof
-            && self.cache.verified(&identity)?
+            && (self.canonical_pack || self.cache.verified(&identity)?)
         {
             let page = Arc::new(Indexed { decoded, offsets, identity });
             self.cache.record_decode(page.len(), 0)?;

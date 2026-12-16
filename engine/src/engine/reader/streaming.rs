@@ -420,6 +420,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             roots < self.limits.output_roots,
             crate::engine::execution::CapacityExceeded("streaming output root limit exceeded")
         );
+        let generated = self.reused.is_empty();
         self.repack().await?;
         self.flush_pack().await?;
         super::work::spend(self.fence_bytes).await;
@@ -440,6 +441,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             reference: Arc::new(reference),
             rows,
             max_weight,
+            canonical_pack: generated && index.pack.is_some(),
             index: Arc::new(index),
             head,
             cache: self.cache.clone(),
