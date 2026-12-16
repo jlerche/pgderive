@@ -4,23 +4,32 @@ use super::{BatchData, BlockCache, Entry, ObjectBatch, SelectedBlock};
 use anyhow::Result;
 use std::sync::Arc;
 
-// A previously validated page can be searched without materializing every
-// application value. Keep its offsets with the reusable head, never in the
-// filter cache, so they disappear when the probe moves to another page.
+// Keep one contiguous page for point reads. Its proof binds the original
+// validated fences, count and weight bound even after synopsis eviction.
 pub(super) struct Indexed {
-    decoded: Vec<u8>,
-    offsets: Vec<usize>,
+    pub(super) decoded: Vec<u8>,
+    pub(super) offsets: Vec<usize>,
+    pub(super) identity: super::cache::filter::Identity,
 }
 impl Indexed {
-    pub(super) fn new(decoded: Vec<u8>, count: usize) -> Result<Self> {
-        let offsets = super::format::record_offsets(&decoded, count)?;
-        Ok(Self { decoded, offsets })
+    pub(super) fn check<K: BatchData, V: BatchData>(
+        &self,
+        schema: &str,
+        leaf: &super::index::Leaf<(K, V)>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            self.identity == super::cache::filter::identity(schema, leaf)?,
+            "cached page metadata mismatch"
+        );
+        Ok(())
     }
     pub(super) const fn len(&self) -> usize {
         self.decoded.len()
     }
     pub(super) const fn charge(&self) -> usize {
-        self.decoded.capacity() + self.offsets.capacity() * std::mem::size_of::<usize>()
+        std::mem::size_of::<Self>()
+            + self.decoded.capacity()
+            + self.offsets.capacity() * std::mem::size_of::<usize>()
     }
     fn select<K: BatchData, V: BatchData>(
         &self,

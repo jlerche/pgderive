@@ -595,3 +595,57 @@ async fn full_reads_reject_uncredited_pins() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn compact_hits_validate_metadata_after_filter_eviction() -> Result<()> {
+    use crate::engine::reader::object::Page;
+    let store = Arc::new(Store::unpaced());
+    let cache = Arc::new(BlockCache::new(64 * 1024, 1));
+    let rows = [((2_i64, 4_i64), -2), ((2, 9), 3), ((5, 7), 1)];
+    let root =
+        ObjectBatch::write(store.clone(), &Batch::from_updates(rows)?, "compact", 64).await?;
+    let mut object =
+        ObjectBatch::<i64, i64>::open_with_cache(store.clone(), root, "compact", cache.clone())
+            .await?;
+    let leaf = object.leaf(0).await?;
+    assert!(matches!(object.load(&leaf, true, true).await?, Page::Full(_)));
+    let before = cache.stats()?;
+    assert_eq!(before.filter_entries, 1);
+    cache.filters.reclaim();
+    let reads = store.reads.load(Ordering::SeqCst);
+    assert!(matches!(object.load(&leaf, true, true).await?, Page::Indexed(_)));
+    assert_eq!(object.read(0).await?.as_slice(), rows);
+    let after = cache.stats()?;
+    assert_eq!(after.hits, before.hits + 2);
+    assert_eq!(after.decoded_bytes, before.decoded_bytes);
+    assert_eq!(after.decoded_rows, before.decoded_rows + 3);
+    assert_eq!(after.pins, 0);
+    object.test_block_mut(0)?.max_weight += 1;
+    assert!(object.load(&object.leaf(0).await?, true, true).await.is_err());
+    assert!(object.read(0).await.is_err());
+    assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejected_compact_admission_charges_only_the_returned_rows() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let batch = Batch::from_updates((0..128_i64).map(|n| ((n, n), 1)))?;
+    let root = ObjectBatch::write(store.clone(), &batch, "one", 128).await?;
+    let measure = Arc::new(BlockCache::new(0, 0));
+    let mut object =
+        ObjectBatch::<i64, i64>::open_with_cache(store, root, "one", measure.clone()).await?;
+    let rows = object.read(0).await?;
+    let charge = measure.stats()?.live_bytes;
+    let pool = crate::engine::capacity::Pool::new(charge, charge)?;
+    let cache = Arc::new(
+        BlockCache::new(1024, 1).with_capacity(Some((pool.tenant("one"), pool.tenant("one"))))?,
+    );
+    object.share_cache(cache.clone());
+    let leaf = object.leaf(0).await?;
+    let page = object.load(&leaf, true, true).await?;
+    assert_eq!(cache.stats()?.entries, 0);
+    assert_eq!(cache.stats()?.live_bytes, charge);
+    assert!(matches!(page, crate::engine::reader::object::Page::Full(hit) if hit == rows));
+    Ok(())
+}

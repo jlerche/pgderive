@@ -1,3 +1,4 @@
+use super::cursor::Indexed;
 use super::{
     BatchData, BatchReader, BlockCache, Cursor, Entry,
     format::{Block, Pack, hash, hash_matches, valid_hash, validate},
@@ -596,7 +597,12 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     ) -> Result<Arc<Vec<Entry<K, V>>>> {
         match self.load(leaf, read_ahead, false).await? {
             Page::Full(rows) => Ok(rows),
-            Page::Indexed(_) => anyhow::bail!("scan requires complete page"),
+            Page::Indexed(page) => {
+                let rows = Arc::new(Self::materialize(&page.decoded, &page.offsets)?);
+                self.cache.record_decode(0, rows.len())?;
+                self.cache.pin(&rows, BlockCache::row_charge(&rows, page.len())?)?;
+                Ok(rows)
+            }
         }
     }
     pub(super) async fn load(
@@ -607,38 +613,50 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     ) -> Result<Page<K, V>> {
         let block = &leaf.block;
 
-        if let Some(rows) = self.cache.get::<K, V>(&self.reference.schema, &block.hash)? {
-            Self::check_rows(&rows, block)?;
-            return Ok(Page::Full(rows));
+        let schema = &self.reference.schema;
+        if let Some(hit) = self.cache.get::<K, V>(schema, &block.hash)? {
+            match &hit {
+                Page::Full(rows) => Self::check_rows(rows, block)?,
+                Page::Indexed(page) => page.check(schema, leaf)?,
+            }
+            return Ok(hit);
         }
         let bytes =
             self.encoded(leaf, read_ahead && self.span.is_none() && leaf.dense_pack).await?;
         let decoded = super::compression::decode(&bytes)?;
-        if point && self.cache.verified(&self.reference.schema, leaf)? {
-            let page = Arc::new(super::cursor::Indexed::new(decoded, block.rows)?);
+        let offsets = super::format::record_offsets(&decoded, block.rows)?;
+        let proof = point.then(|| super::cache::filter::identity(schema, leaf)).transpose()?;
+        if let Some(identity) = proof
+            && self.cache.verified(&identity)?
+        {
+            let page = Arc::new(Indexed { decoded, offsets, identity });
             self.cache.record_decode(page.len(), 0)?;
             self.cache.pin(&page, page.charge())?;
             return Ok(Page::Indexed(page));
         }
-        let mut rows: Vec<Entry<K, V>> = super::format::record_offsets(&decoded, block.rows)?
-            .windows(2)
-            .map(|pair| serde_json::from_slice(&decoded[pair[0] + 1..pair[1]]))
-            .collect::<serde_json::Result<_>>()?;
+        let rows = Arc::new(Self::materialize(&decoded, &offsets)?);
         validate(&rows)?;
         Self::check_rows(&rows, block)?;
         self.cache.record_decode(decoded.len(), rows.len())?;
-        // JSON arrays do not carry a length hint. Do not retain their
-        // geometric deserialization spare capacity in the bounded cache.
-        rows.shrink_to_fit();
-        let rows = Arc::new(rows);
-        self.cache.insert(
-            &self.reference.schema,
-            block.hash.clone(),
-            rows.clone(),
-            decoded.len(),
-        )?;
-
+        if let Some(identity) = proof
+            && self.cache.admits_points()
+        {
+            let charge = BlockCache::row_charge(&rows, decoded.len())?;
+            self.cache.pin(&rows, charge)?;
+            self.cache.remember_keys(schema, &block.hash, &rows)?;
+            let page = Indexed { decoded, offsets, identity };
+            self.cache.insert_indexed::<K, V>(schema, block.hash.clone(), page, charge)?;
+        } else {
+            self.cache.insert(schema, block.hash.clone(), rows.clone(), decoded.len())?;
+        }
         Ok(Page::Full(rows))
+    }
+    fn materialize(decoded: &[u8], offsets: &[usize]) -> Result<Vec<Entry<K, V>>> {
+        let mut rows = Vec::with_capacity(offsets.len() - 1);
+        for pair in offsets.windows(2) {
+            rows.push(serde_json::from_slice(&decoded[pair[0] + 1..pair[1]])?);
+        }
+        Ok(rows)
     }
     fn check_rows(rows: &[Entry<K, V>], block: &Block<(K, V)>) -> Result<()> {
         ensure!(
@@ -721,5 +739,5 @@ mod locations;
 
 pub(super) enum Page<K, V> {
     Full(Arc<Vec<Entry<K, V>>>),
-    Indexed(Arc<super::cursor::Indexed>),
+    Indexed(Arc<Indexed>),
 }

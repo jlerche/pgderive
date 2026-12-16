@@ -1,4 +1,4 @@
-use super::{BatchData, Entry};
+use super::{BatchData, Entry, cursor::Indexed, object::Page};
 use anyhow::{Context, Result};
 use std::{
     any::{Any, TypeId},
@@ -55,7 +55,7 @@ pub struct CacheStats {
     pub point_entries: usize,
     /// Complete-key cache hits, avoiding data and index page reads.
     pub point_hits: u64,
-    /// Retained decoded block charges (vector capacity plus encoded payload).
+    /// Retained blocks pay the larger of decoded and indexed storage charges.
     pub bytes: usize,
     /// Number of retained decoded blocks.
     pub entries: usize,
@@ -69,7 +69,7 @@ pub struct CacheStats {
     pub misses: u64,
     /// Successful cold page payload bytes deserialized, excluding cache hits.
     pub decoded_bytes: u64,
-    /// Successful cold page rows deserialized, including unrelated rows.
+    /// Deserialized rows, including indexed hits and unrelated rows.
     pub decoded_rows: u64,
     /// Resident negative-key synopsis charges, separate from decoded pages.
     pub filter_bytes: usize,
@@ -245,20 +245,15 @@ impl BlockCache {
         &self,
         schema: &str,
         hash: &str,
-    ) -> Result<Option<SharedRows<K, V>>> {
+    ) -> Result<Option<Page<K, V>>> {
         let state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
         let identity = (schema.to_owned(), hash.to_owned(), TypeId::of::<Vec<Entry<K, V>>>());
         let rows = state.blocks.get(&identity).map(|entry| entry.rows.clone());
         drop(state);
-        rows.map(|rows| rows.downcast().map_err(|_| anyhow::anyhow!("cache type mismatch")))
-            .transpose()
+        rows.map(Page::from_cache).transpose()
     }
-    pub(super) fn verified<K: BatchData, V: BatchData>(
-        &self,
-        schema: &str,
-        leaf: &super::index::Leaf<(K, V)>,
-    ) -> Result<bool> {
-        Ok(self.filters.enabled() && self.filters.verified(&filter::identity(schema, leaf)?)?)
+    pub(super) fn verified(&self, identity: &filter::Identity) -> Result<bool> {
+        self.filters.verified(identity)
     }
     pub(super) fn may_contain_key<K: BatchData, V: BatchData>(
         &self,
@@ -324,7 +319,7 @@ impl BlockCache {
         &self,
         schema: &str,
         hash: &str,
-    ) -> Result<Option<SharedRows<K, V>>> {
+    ) -> Result<Option<Page<K, V>>> {
         if let Some(parent) = &self.parent {
             return parent.peek(schema, hash);
         }
@@ -349,8 +344,7 @@ impl BlockCache {
             state.stats.misses = state.stats.misses.saturating_add(1);
         }
         drop(state);
-        rows.map(|rows| rows.downcast().map_err(|_| anyhow::anyhow!("cache type mismatch")))
-            .transpose()
+        rows.map(Page::from_cache).transpose()
     }
     // Cursor ownership requires credit even when local retention is disabled.
     pub(super) fn pin<T: Any + Send + Sync>(
@@ -394,23 +388,62 @@ impl BlockCache {
         encoded_bytes: usize,
     ) -> Result<()> {
         self.remember_keys(schema, &hash, &rows)?;
-        let charge = rows
-            .capacity()
+        let charge = Self::row_charge(&rows, encoded_bytes)?;
+        if let Some(rows) = self.retain::<K, V, _>(schema, hash, rows, charge)? {
+            self.pin(&rows, charge)?;
+        }
+        Ok(())
+    }
+    pub(super) fn row_charge<K, V>(rows: &Vec<Entry<K, V>>, encoded_bytes: usize) -> Result<usize> {
+        rows.capacity()
             .checked_mul(std::mem::size_of::<Entry<K, V>>())
             .and_then(|bytes| bytes.checked_add(encoded_bytes))
-            .context("decoded cache charge overflow")?;
+            .context("decoded cache charge overflow")
+    }
+    pub(super) fn insert_indexed<K: BatchData, V: BatchData>(
+        &self,
+        schema: &str,
+        hash: String,
+        page: Indexed,
+        decoded_charge: usize,
+    ) -> Result<()> {
+        // Bound both resident storage and the decoded working set a scan
+        // can materialize from it. Active scan pins pay separately.
+        let charge = page.charge().max(decoded_charge);
+        drop(self.retain::<K, V, _>(schema, hash, Arc::new(page), charge)?);
+        Ok(())
+    }
+    // Return rejected allocations so only caller-owned pages need pin credit.
+    fn retain<K: BatchData, V: BatchData, T: Any + Send + Sync>(
+        &self,
+        schema: &str,
+        hash: String,
+        rows: Arc<T>,
+        charge: usize,
+    ) -> Result<Option<Arc<T>>> {
         if self.parent.is_some() || self.entries == 0 || self.bytes == 0 || charge > self.bytes {
-            return self.pin(&rows, charge);
+            return Ok(Some(rows));
         }
         if let Some(pool) = &self.capacity
             && !pool.retain(rows.clone(), charge)?
         {
-            return self.pin(&rows, charge);
+            return Ok(Some(rows));
         }
-        let rows: Arc<Rows> = rows;
-        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
         let identity = (schema.to_owned(), hash, TypeId::of::<Vec<Entry<K, V>>>());
-        state.admit(identity, rows, charge, (self.bytes, self.entries))
+        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
+        state.admit(identity, rows, charge, (self.bytes, self.entries))?;
+        drop(state);
+        Ok(None)
+    }
+}
+impl<K: BatchData, V: BatchData> Page<K, V> {
+    fn from_cache(rows: Arc<Rows>) -> Result<Self> {
+        match rows.downcast::<Indexed>() {
+            Ok(page) => Ok(Self::Indexed(page)),
+            Err(rows) => {
+                rows.downcast().map(Self::Full).map_err(|_| anyhow::anyhow!("cache type mismatch"))
+            }
+        }
     }
 }
 impl State {
@@ -468,7 +501,7 @@ impl State {
     }
 }
 
-mod filter;
+pub(super) mod filter;
 pub(in crate::engine::reader) mod metrics;
 pub(super) mod points;
 pub use metrics::ReadStats;
@@ -630,9 +663,9 @@ mod tests {
         let cache = BlockCache::new(1024, 1);
         let rows = Arc::new(vec![((1_i64, "payload".to_owned()), 1)]);
         cache.insert("schema", "first".into(), rows.clone(), 20)?;
-        let shared = cache
-            .get::<i64, String>("schema", "first")?
-            .ok_or_else(|| anyhow::anyhow!("missing block"))?;
+        let Some(super::Page::Full(shared)) = cache.get::<i64, String>("schema", "first")? else {
+            anyhow::bail!("missing block");
+        };
         assert!(Arc::ptr_eq(&rows, &shared));
         assert!(cache.get::<i64, String>("other-schema", "first")?.is_none());
         assert!(cache.get::<i64, i64>("schema", "first")?.is_none());

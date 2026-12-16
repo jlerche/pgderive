@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::engine::capacity::{Pool, Reclaim};
+use crate::engine::reader::object::Page;
 use anyhow::Context as _;
 use std::sync::Arc;
 
@@ -20,8 +21,12 @@ fn identical_keys_from_different_tenants_never_share_values() -> Result<()> {
     let bob = cache(&pool, "bob")?;
     alice.insert("same", "same".into(), Arc::new(vec![((1_i64, 10_i64), 1)]), 1024)?;
     bob.insert("same", "same".into(), Arc::new(vec![((1_i64, 20_i64), 1)]), 1024)?;
-    assert_eq!(alice.get::<i64, i64>("same", "same")?.as_deref(), Some(&vec![((1, 10), 1)]));
-    assert_eq!(bob.get::<i64, i64>("same", "same")?.as_deref(), Some(&vec![((1, 20), 1)]));
+    assert!(
+        matches!(alice.get::<i64, i64>("same", "same")?, Some(Page::Full(rows)) if rows.as_slice() == [((1,10),1)])
+    );
+    assert!(
+        matches!(bob.get::<i64, i64>("same", "same")?, Some(Page::Full(rows)) if rows.as_slice() == [((1,20),1)])
+    );
     assert_eq!(pool.stats()?.tenants.len(), 2);
     Ok(())
 }

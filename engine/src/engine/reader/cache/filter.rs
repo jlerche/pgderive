@@ -1,5 +1,5 @@
 //! Disposable negative-only key synopses survive decoded page eviction.
-pub(super) type Identity = (std::any::TypeId, [u8; 32]);
+pub(in crate::engine::reader) type Identity = (std::any::TypeId, [u8; 32]);
 use crate::engine::reader::BatchData;
 use anyhow::{Context as _, Result};
 use sha2::{Digest as _, Sha256};
@@ -12,7 +12,7 @@ use std::{
 
 // Bind exclusions to the verified tuple fences and statistics without pinning
 // two full application rows per cached page.
-pub(super) fn identity<T: serde::Serialize + 'static>(
+pub(in crate::engine::reader) fn identity<T: serde::Serialize + 'static>(
     schema: &str,
     leaf: &crate::engine::reader::index::Leaf<T>,
 ) -> Result<Identity> {
