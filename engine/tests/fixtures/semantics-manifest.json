@@ -2589,7 +2589,7 @@
     "scripts/export_semantics.py": "0c113ea19159c4da3eeba1b4fd840fc6168f4e559d3d75e6dfbbf53f53c2dcf1",
     "scripts/expression_composition_harness.py": "9dda5ce9df02ad2e6b59500261f5bf5ab4f87e9cb3225ca0978e9cad9a812c88",
     "scripts/functions_compiler_harness.py": "5a95750210017cc1b6751c856c3386de3a0ceacf7d5700b9a00c31a16fe8c3ef",
-    "scripts/harness_control.py": "c089b6ff8727a98e2357a3956a16f1b2a71062405e212baa8001e385397aac85",
+    "scripts/harness_control.py": "cd52afa929f8323b0dbd473af6d34cfa55e73eebe4da300c163d88de76d2bb97",
     "scripts/join_predicate_harness.py": "48e34bcb0da7ccc8618f21980632b1079ad4b662b6e57e03d76476b59efb24da",
     "scripts/lookup_compiler_harness.py": "500a62a056e1e09b2da1f852536bda0a481fbb9adb5e3732b0ed557252512afb",
     "scripts/native_compiler_harness.py": "450451ae23ee0e4dc13d9162c31dbc8dae99ee2b2746a9a332fdcfb8daec2185",

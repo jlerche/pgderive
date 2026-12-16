@@ -21,16 +21,17 @@ def admin(fixture, binary, action, config=None, *, scope='query', success=True, 
 
 def wait_records(path, predicate, *, process=None, timeout=20):
     deadline = time.monotonic()+timeout
-    while time.monotonic() < deadline:
+    while process is None or process.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(f'fault witness missing: {path}')
         # A concurrent writer may have flushed only part of its newest record.
         records = [json.loads(line) for line in path.read_text().splitlines(keepends=True)
                    if line.endswith('\n')]
         if predicate(records):
             return records
-        if process is not None and process.poll() is not None:
-            raise RuntimeError(f'process ended before its witness; see {path}')
-        time.sleep(.05)
-    raise AssertionError(f'fault witness missing: {path}')
+        time.sleep(min(.05, remaining))
+    raise RuntimeError(f'process ended before its witness; see {path}')
 
 
 def start_recorded(command, path, timeout=10):

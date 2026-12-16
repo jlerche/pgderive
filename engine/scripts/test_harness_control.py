@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from harness_control import start_recorded
+from unittest.mock import Mock, patch
+from harness_control import start_recorded, wait_records
 
 
 class RecordedProcessTests(unittest.TestCase):
@@ -20,19 +21,37 @@ class RecordedProcessTests(unittest.TestCase):
                 process.terminate()
                 process.wait(timeout=10)
 
+    def test_exit_during_last_poll_is_not_a_timeout(self):
+        process = Mock()
+        process.poll.side_effect = [None, 1]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'process.jsonl'
+            path.touch()
+            with patch('harness_control.time.monotonic', side_effect=[0, .18, .2]), \
+                 patch('harness_control.time.sleep') as sleep, self.assertRaises(RuntimeError):
+                wait_records(path, bool, process=process, timeout=.2)
+            self.assertAlmostEqual(sleep.call_args.args[0], .02)
+
     def test_failed_and_timed_out_processes_keep_evidence(self):
         for script, error in [("print('{\"failed\":true}')", RuntimeError),
                               ("import time;print('{\"waiting\":true}');time.sleep(30)", AssertionError)]:
             with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)/'failure.jsonl'
-                with self.assertRaises(error):
+                def after_startup(path, predicate, *, process, timeout):
+                    # Synchronize on the recorded evidence before timing the missing witness.
+                    wait_records(path, bool)
+                    if error is RuntimeError:
+                        process.wait(timeout=10)
+                    return wait_records(path, predicate, process=process, timeout=timeout)
+
+                with patch('harness_control.wait_records', after_startup), self.assertRaises(error):
                     start_recorded([sys.executable, '-u', '-c', script], path, timeout=.2)
-                self.assertTrue(json.loads(path.read_text()))
+                self.assertEqual(json.loads(path.read_text()),
+                                 {'failed' if error is RuntimeError else 'waiting': True})
 
 
 class OwnedServerTests(unittest.TestCase):
     def test_startup_failures_keep_owned_database_and_failure_logs(self):
-        from unittest.mock import Mock, patch
         from harness_control import Server
         info = {'Mounts':[], 'HostConfig':{'Tmpfs':{'/var/lib/postgresql/data':'rw'}},
                 'NetworkSettings':{'Ports':{'5432/tcp':[{'HostPort':'123'}]}}}
