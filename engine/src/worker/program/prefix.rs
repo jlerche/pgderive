@@ -27,17 +27,15 @@ fn order(spec: &Partition, row: &Row) -> Result<u64> {
     Ok(super::order::biased(value, false))
 }
 fn split(key: &Key) -> Result<(Key, u64)> {
-    let mut base = key.clone();
-    let token = base.pop().context("missing prefix ordering token")?;
-    let value = u64::from_str_radix(&token, 16)?;
-    ensure!(token == format!("{value:016x}"), "noncanonical prefix ordering token");
-    Ok((base, value))
+    let (token, base) = key.split_last().context("missing prefix ordering token")?;
+    let value = u64::from_str_radix(token, 16)?;
+    ensure!(*token == format!("{value:016x}"), "noncanonical prefix ordering token");
+    Ok((Key::from_canonical(base.into()), value))
 }
 pub(super) fn input(spec: &Partition) -> Project<Key, Row, Key, Row> {
     let spec = spec.clone();
     Project::new(move |key: &Key, row: &Row| {
-        let mut key = key.clone();
-        key.push(format!("{:016x}", order(&spec, row)?));
+        let key = super::keys::suffixed(key, format!("{:016x}", order(&spec, row)?));
         Ok(Some((key, row.clone())))
     })
 }

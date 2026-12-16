@@ -41,9 +41,8 @@ pub(super) fn input(spec: &Partition) -> Project<Key, Row, Key, Row> {
                 continue;
             };
             let value: i64 = value.parse()?;
-            let mut keyed = key.clone();
-            keyed.push(serde_json::to_string(&(index, value))?);
-            emit((keyed, row.clone()))?;
+            let suffix = serde_json::to_string(&(index, value))?;
+            emit((super::keys::suffixed(key, suffix), row.clone()))?;
         }
         Ok(())
     })
@@ -93,18 +92,15 @@ pub(super) fn membership(spec: &Partition) -> Project<Key, Row, Key, Row> {
         let member =
             row.get(MEMBER).and_then(Option::as_deref).context("missing distinct member")?;
         payload(&spec, member)?;
-        ensure!(
-            key.last().is_some_and(|suffix| suffix == member),
-            "distinct state key/member mismatch"
-        );
+        let (suffix, group) = key.split_last().context("missing distinct suffix")?;
+        ensure!(suffix == member, "distinct state key/member mismatch");
         let count: BigInt = row
             .get(COUNT)
             .and_then(Option::as_deref)
             .context("missing distinct occurrence count")?
             .parse()?;
         ensure!(count > BigInt::from(0), "nonpositive distinct membership count");
-        let mut group = key.clone();
-        group.pop().context("missing distinct suffix")?;
+        let group = Key::from_canonical(group.into());
         Ok(Some((group, Row::from([(MEMBER.into(), Some(member.into()))]))))
     })
 }

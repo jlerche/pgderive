@@ -13,7 +13,8 @@ impl GroupCodec {
         Self { id: Arc::from(GROUP_FIELDS), budget }
     }
     pub(super) fn group(&self, values: Vec<Option<String>>) -> Result<Key> {
-        let canonical = values.iter().map(serde_json::to_string).collect::<Result<Vec<_>, _>>()?;
+        let canonical =
+            values.iter().map(serde_json::to_string).collect::<Result<Box<[_]>, _>>()?;
         let bytes = values.iter().flatten().try_fold(
             values
                 .capacity()
@@ -35,4 +36,21 @@ pub(super) fn values(
             .collect::<Result<_, _>>()
             .map_err(Into::into)
     })
+}
+
+pub(super) fn suffixed(key: &Key, suffix: String) -> Key {
+    key.iter().cloned().chain([suffix]).collect()
+}
+
+#[test]
+fn suffix_extends_wire_identity_without_reusing_the_native_prefix() -> Result<()> {
+    let budget = NativeBudget::new(4096);
+    let prefix = GroupCodec::new(budget.clone()).group(vec![None])?;
+    let key = suffixed(&prefix, serde_json::to_string("λ")?);
+    assert!(prefix < key);
+    assert_eq!(*values(&key, &budget)?, [None, Some("λ".into())]);
+    let wire = serde_json::to_vec(&["null", "\"λ\""])?;
+    assert_eq!(serde_json::to_vec(&key)?, wire);
+    assert_eq!(serde_json::from_slice::<Key>(&wire)?, key);
+    Ok(())
 }

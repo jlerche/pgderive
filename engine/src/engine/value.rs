@@ -180,9 +180,9 @@ impl<T: IntoIterator> IntoIterator for Value<T> {
     }
 }
 
-impl<T> From<Vec<T>> for Value<Vec<T>> {
+impl<T> From<Vec<T>> for Value<Box<[T]>> {
     fn from(values: Vec<T>) -> Self {
-        Self::from_canonical(values)
+        Self::from_canonical(values.into_boxed_slice())
     }
 }
 

@@ -50,7 +50,5 @@ pub(super) fn cover(value: u64) -> Vec<(u32, u64)> {
     nodes
 }
 pub(super) fn node(base: &Key, (depth, value): (u32, u64)) -> Key {
-    let mut key = base.clone();
-    key.push(format!("{depth:02x}:{value:016x}"));
-    key
+    super::super::keys::suffixed(base, format!("{depth:02x}:{value:016x}"))
 }

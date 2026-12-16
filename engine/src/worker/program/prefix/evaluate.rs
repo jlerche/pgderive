@@ -133,11 +133,11 @@ struct Changes {
 }
 impl Changes {
     fn bounds(&self) -> (Key, Key) {
-        let mut lower = self.base.clone();
-        lower.push(format!("{:016x}", self.first));
-        let mut upper = self.base.clone();
-        upper.push("ffffffffffffffff".into());
-        (lower, upper)
+        use super::super::keys::suffixed;
+        (
+            suffixed(&self.base, format!("{:016x}", self.first)),
+            suffixed(&self.base, "ffffffffffffffff".into()),
+        )
     }
 }
 fn changes(delta: &Batch<Key, Row>, work: &mut PartitionWork) -> Result<BTreeMap<Key, Changes>> {

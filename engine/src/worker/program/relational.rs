@@ -20,7 +20,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-pub(in crate::worker) type Key = crate::engine::value::Value<Vec<String>>;
+pub(in crate::worker) type Key = crate::engine::value::Value<Box<[String]>>;
 pub(in crate::worker) type Inputs = TimedBatch<Vec<crate::engine::execution::Sealed<Key, Row>>>;
 pub(in crate::worker) type Query = Circuit<Key, Row>;
 #[cfg(test)]

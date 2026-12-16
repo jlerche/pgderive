@@ -72,9 +72,7 @@ pub(super) fn input(spec: &Spec) -> Project<Key, Row, Key, Row> {
             let mut indexed = row.clone();
             indexed.insert(ORDER.into(), Some(order));
             indexed.insert(VALUE.into(), value);
-            let mut key = key.clone();
-            key.push(index.to_string());
-            emit((key, indexed))?;
+            emit((super::keys::suffixed(key, index.to_string()), indexed))?;
         }
         Ok(())
     })
@@ -110,9 +108,8 @@ pub(super) fn first(spec: &Spec) -> OrderedSelection<Key, Row> {
 }
 pub(super) fn group() -> Project<Key, Row, Key, Row> {
     Project::new(|key: &Key, row: &Row| {
-        let mut key = key.clone();
-        key.pop().context("missing ordered aggregate index")?;
-        Ok(Some((key, row.clone())))
+        let (_, group) = key.split_last().context("missing ordered aggregate index")?;
+        Ok(Some((Key::from_canonical(group.into()), row.clone())))
     })
 }
 pub(super) fn finalize(spec: &Spec) -> Partition<Key, Row> {
