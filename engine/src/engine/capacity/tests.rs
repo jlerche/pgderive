@@ -4,6 +4,7 @@ use crate::engine::{
     reader::BatchReader,
     trace::{Run, TraceSnapshot},
 };
+use std::collections::BTreeMap;
 
 #[test]
 fn unused_capacity_is_borrowed_but_tenant_ceilings_hold() -> Result<()> {
@@ -139,5 +140,36 @@ fn pooled_weak_cache_admission_scaling() -> Result<()> {
     );
     drop(rows);
     assert_eq!(pool.stats()?.used, 0);
+    Ok(())
+}
+
+#[test]
+fn shared_memory_is_charged_once_at_the_largest_requested_size() -> Result<()> {
+    let pool = Pool::new(16, 16)?;
+    let admission = pool.tenant("alice");
+    let a = Arc::new(vec![1_u8]);
+    let b = Arc::new(vec![1_u8]);
+    admission.admit_memory(vec![(a.clone(), 3), (b.clone(), 7), (a.clone(), 9), (a.clone(), 1)])?;
+    assert_eq!(pool.stats()?.used, 16);
+    assert!(admission.admit_memory(vec![(a.clone(), 10), (a.clone(), 2)]).is_err());
+    drop(b);
+    assert_eq!(pool.stats()?.used, 9);
+    admission.admit_memory(vec![(a.clone(), 8), (a.clone(), 11)])?;
+    assert_eq!(pool.stats()?.used, 11);
+    drop(a);
+    assert_eq!(pool.stats()?.used, 0);
+    Ok(())
+}
+
+#[test]
+fn empty_admissions_do_not_accumulate_idle_tenants() -> Result<()> {
+    let pool = Pool::new(16, 16)?;
+    let admission = pool.tenant("empty");
+    admission.admit_memory(Vec::new())?;
+    assert!(admission.reserve(0)?);
+    assert!(pool.stats()?.tenants.is_empty());
+    admission.release(0);
+    assert!(admission.try_admit(Arc::new(Vec::<u8>::new()), 0)?);
+    assert!(pool.stats()?.tenants.is_empty());
     Ok(())
 }

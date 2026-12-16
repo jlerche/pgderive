@@ -3,14 +3,12 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{
     any::Any,
-    collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
 };
 
 type Owner = (Arc<str>, Weak<dyn Reclaim>);
 type Allocation = dyn Any + Send + Sync;
 pub type ChargedAllocation = (Arc<Allocation>, usize);
-type Requested = BTreeMap<usize, ChargedAllocation>;
 
 /// Broken shared accounting requires draining the entire process.
 #[derive(Debug)]
@@ -65,7 +63,7 @@ pub struct Stats {
     /// Highest reserved charge, including weak-backed credits awaiting a sweep.
     pub peak: usize,
     /// Current live charges by explicit tenant ID.
-    pub tenants: BTreeMap<String, usize>,
+    pub tenants: std::collections::BTreeMap<String, usize>,
 }
 
 /// Cheap diagnostic credits; weak-backed retirement is sampled at most once a second.
@@ -195,9 +193,14 @@ impl Admission {
     pub(crate) fn tenant_id(&self) -> &str {
         &self.tenant
     }
-    pub(crate) fn admit_memory(&self, allocations: Vec<ChargedAllocation>) -> Result<()> {
-        let requested = requests(allocations);
-        let required = requested.values().try_fold(0_usize, |sum, (_, bytes)| {
+    pub(crate) fn admit_memory(&self, mut requested: Vec<ChargedAllocation>) -> Result<()> {
+        // Multiple arrangements can share the same allocation. Keep its largest
+        // charge in the caller's vector before calculating the atomic request.
+        requested.sort_unstable_by_key(|(allocation, bytes)| {
+            (identity(allocation), std::cmp::Reverse(*bytes))
+        });
+        requested.dedup_by(|later, earlier| Arc::ptr_eq(&later.0, &earlier.0));
+        let required = requested.iter().try_fold(0_usize, |sum, (_, bytes)| {
             sum.checked_add(*bytes).context("candidate capacity overflow")
         })?;
         let limit = self.pool.limit.min(self.pool.tenant_limit);
@@ -219,9 +222,9 @@ impl Admission {
     }
 
     pub(crate) fn try_admit(&self, allocation: Arc<Allocation>, bytes: usize) -> Result<bool> {
-        Ok(self.admit_batch(&requests(vec![(allocation, bytes)]))?.is_none())
+        Ok(self.admit_batch(&[(allocation, bytes)])?.is_none())
     }
-    fn admit_batch(&self, requested: &Requested) -> Result<Option<bool>> {
+    fn admit_batch(&self, requested: &[ChargedAllocation]) -> Result<Option<bool>> {
         let mut state = self.pool.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
         state.check()?;
         let extra = extra(&state, requested, &self.tenant)?;
@@ -232,22 +235,22 @@ impl Admission {
             }
         }
         state.charge(&self.tenant, extra)?;
-        for (key, (allocation, bytes)) in requested {
-            let charge = (*bytes).max(state.allocations.get(key).map_or(0, |entry| entry.bytes));
-            state.allocations.insert(
-                *key,
-                Entry {
+        for (allocation, bytes) in requested {
+            state
+                .allocations
+                .entry(identity(allocation))
+                .and_modify(|entry| entry.bytes = entry.bytes.max(*bytes))
+                .or_insert_with(|| Entry {
                     allocation: Arc::downgrade(allocation),
                     tenant: self.tenant.clone(),
-                    bytes: charge,
-                },
-            );
+                    bytes: *bytes,
+                });
         }
         drop(state);
         Ok(None)
     }
     pub(crate) fn retain(&self, allocation: Arc<Allocation>, bytes: usize) -> Result<bool> {
-        let requested = requests(vec![(allocation, bytes)]);
+        let requested = [(allocation, bytes)];
         let Some(tenant_pressure) = self.admit_batch(&requested)? else {
             return Ok(true);
         };
@@ -281,9 +284,9 @@ impl Admission {
     }
 }
 
-fn extra(state: &State, requested: &Requested, tenant: &Arc<str>) -> Result<usize> {
-    requested.iter().try_fold(0_usize, |sum, (key, (_, bytes))| {
-        let prior = state.allocations.get(key);
+fn extra(state: &State, requested: &[ChargedAllocation], tenant: &Arc<str>) -> Result<usize> {
+    requested.iter().try_fold(0_usize, |sum, (allocation, bytes)| {
+        let prior = state.allocations.get(&identity(allocation));
         if prior.is_some_and(|entry| &entry.tenant != tenant) {
             return Err(Invariant("allocation belongs to another tenant").into());
         }
@@ -292,14 +295,8 @@ fn extra(state: &State, requested: &Requested, tenant: &Arc<str>) -> Result<usiz
     })
 }
 
-fn requests(allocations: Vec<ChargedAllocation>) -> Requested {
-    let mut requested = Requested::new();
-    for (allocation, bytes) in allocations {
-        let key = Arc::as_ptr(&allocation).cast::<()>().addr();
-        let entry = requested.entry(key).or_insert((allocation, bytes));
-        entry.1 = entry.1.max(bytes);
-    }
-    requested
+fn identity(allocation: &Arc<Allocation>) -> usize {
+    Arc::as_ptr(allocation).cast::<()>().addr()
 }
 
 #[cfg(test)]
