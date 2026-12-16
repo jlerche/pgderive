@@ -2,7 +2,6 @@ use super::{BatchData, Entry, cursor::Indexed, object::Page};
 use anyhow::{Context, Result};
 use std::{
     any::{Any, TypeId},
-    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, Weak},
 };
 
@@ -33,18 +32,15 @@ pub struct BlockCache {
 }
 #[derive(Debug, Default)]
 struct State {
-    blocks: BTreeMap<Identity, Cached>,
-    recency: BTreeSet<(u64, Identity)>,
+    blocks: hashlink::LinkedHashMap<Identity, Cached>,
     // Only decoded allocations no longer owned by `blocks` need weak tracking.
     live: Vec<(Weak<Rows>, usize)>,
     stats: CacheStats,
-    clock: u64,
 }
 #[derive(Debug)]
 struct Cached {
     rows: Arc<Rows>,
     charge: usize,
-    accessed: u64,
 }
 /// Cache counters. Charges exclude allocator overhead and cannot bound RSS.
 #[derive(Debug, Clone, Default)]
@@ -324,20 +320,8 @@ impl BlockCache {
             return parent.peek(schema, hash);
         }
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("cache lock poisoned"))?;
-        state.clock = state.clock.saturating_add(1);
-        let clock = state.clock;
         let identity = (schema.to_owned(), hash.to_owned(), TypeId::of::<Vec<Entry<K, V>>>());
-        let mut previous = None;
-        let rows = state.blocks.get_mut(&identity).map(|entry| {
-            previous = Some(entry.accessed);
-            entry.accessed = clock;
-            entry.rows.clone()
-        });
-        if let Some(accessed) = previous {
-            let prior = (accessed, identity);
-            state.recency.remove(&prior);
-            state.recency.insert((clock, prior.1));
-        }
+        let rows = state.blocks.to_back(&identity).map(|entry| entry.rows.clone());
         if rows.is_some() {
             state.stats.hits = state.stats.hits.saturating_add(1);
         } else {
@@ -454,28 +438,22 @@ impl State {
         charge: usize,
         limits: (usize, usize),
     ) -> Result<()> {
-        if self.blocks.get(&identity).is_some_and(|entry| Arc::ptr_eq(&entry.rows, &rows)) {
-            return Ok(());
-        }
-        if self.blocks.contains_key(&identity) {
-            self.track(&rows, charge);
+        if let Some(entry) = self.blocks.get(&identity) {
+            if !Arc::ptr_eq(&entry.rows, &rows) {
+                self.track(&rows, charge);
+            }
             return Ok(());
         }
         while self.stats.bytes > limits.0 - charge || self.blocks.len() >= limits.1 {
-            let oldest = self
-                .recency
-                .pop_first()
-                .map(|(_, identity)| identity)
-                .context("cache eviction without entries")?;
-            self.remove(oldest)?;
+            let (_, entry) = self.blocks.pop_front().context("cache eviction without entries")?;
+            self.stats.bytes -= entry.charge;
+            self.track(&entry.rows, entry.charge);
         }
-        self.clock = self.clock.saturating_add(1);
         self.live.retain(|(live, _)| {
             live.strong_count() > 0 && !std::ptr::addr_eq(live.as_ptr(), Arc::as_ptr(&rows))
         });
         self.stats.bytes += charge;
-        self.recency.insert((self.clock, identity.clone()));
-        self.blocks.insert(identity, Cached { rows, charge, accessed: self.clock });
+        self.blocks.insert(identity, Cached { rows, charge });
         self.stats.entries = self.blocks.len();
         Ok(())
     }
@@ -490,14 +468,6 @@ impl State {
                 self.live.push((Arc::downgrade(rows), charge));
             }
         }
-    }
-    fn remove(&mut self, identity: Identity) -> Result<()> {
-        let entry = self.blocks.remove(&identity).context("cache eviction lost entry")?;
-        self.recency.remove(&(entry.accessed, identity));
-        self.stats.bytes -= entry.charge;
-        self.stats.entries = self.blocks.len();
-        self.track(&entry.rows, entry.charge);
-        Ok(())
     }
 }
 
@@ -514,7 +484,6 @@ impl crate::engine::capacity::Reclaim for BlockCache {
             for (_, entry) in std::mem::take(&mut state.blocks) {
                 state.track(&entry.rows, entry.charge);
             }
-            state.recency.clear();
             state.stats.bytes = 0;
             state.stats.entries = 0;
         }
@@ -532,7 +501,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn ordered_eviction_matches_lru_including_saturated_clock_ties() -> Result<()> {
+    fn reads_promote_blocks_but_peeks_preserve_eviction_order() -> Result<()> {
         let cache = BlockCache::new(4096, 2);
         for hash in ["a", "b"] {
             cache.insert("s", hash.into(), Arc::new(vec![((1_i64, 2_i64), 1)]), 8)?;
@@ -540,18 +509,14 @@ mod tests {
         assert!(cache.get::<i64, i64>("s", "a")?.is_some());
         cache.insert("s", "c".into(), Arc::new(vec![((1_i64, 2_i64), 1)]), 8)?;
         assert!(cache.peek::<i64, i64>("s", "b")?.is_none());
-        {
-            let mut state = cache.state.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?;
-            state.clock = u64::MAX;
-        }
         assert!(cache.get::<i64, i64>("s", "c")?.is_some());
         assert!(cache.get::<i64, i64>("s", "a")?.is_some());
-        cache.insert("s", "d".into(), Arc::new(vec![((1_i64, 2_i64), 1)]), 8)?;
-        // Saturating timestamps preserve the old identity-order tie break.
-        assert!(cache.peek::<i64, i64>("s", "a")?.is_none());
         assert!(cache.peek::<i64, i64>("s", "c")?.is_some());
+        cache.insert("s", "d".into(), Arc::new(vec![((1_i64, 2_i64), 1)]), 8)?;
+        assert!(cache.peek::<i64, i64>("s", "a")?.is_some());
+        assert!(cache.peek::<i64, i64>("s", "c")?.is_none());
         let state = cache.state.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?;
-        assert_eq!(state.recency.len(), state.blocks.len());
+        assert_eq!(state.blocks.len(), 2);
         assert!(state.live.is_empty());
         drop(state);
         Ok(())

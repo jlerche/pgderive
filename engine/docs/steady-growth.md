@@ -1095,15 +1095,15 @@ production ingestion and resident budgets are unchanged. Fixture RSS continues
 to include parsed transactions, integrated output and the in-memory object store,
 so it is not a worker RSS measurement.
 
-Decoded-page eviction now keeps an ordered recency set instead of searching all
-resident pages for every eviction. It preserves exact LRU behavior, including
-saturated-clock identity ties. Resident allocations no longer need a weak record;
-weak tracking covers only externally owned nonresident allocations. Statistics
-still account for resident and evicted ownership, duplicate admissions and
-re-admissions. The extra recency node and identity copy are bounded by the decoded
-entry cap, but are outside the existing modeled row charge, which is not an exact
-heap or RSS bound. This removes repeated scans without changing tuple contents,
-object format or publication order.
+Decoded data and index pages each use a linked hash map in LRU order.
+Foreground reads move an entry to the back. A private scan can peek without
+changing that order. Eviction removes the oldest entry directly. Page filters
+use the same structure in admission order with a second chance for referenced
+pages. Their existing charge for a second identity now covers linkage and
+table overhead. Decoded data blocks count toward `live_bytes` while referenced,
+including after eviction. Index and filter counters measure resident charges.
+Map storage can be reused until reclamation. These estimates exclude allocator
+overhead and do not measure RSS.
 
 A private compressed-output warming experiment was rejected. It retained generated
 pack windows only when the complete sibling output fit one bounded workspace,

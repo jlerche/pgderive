@@ -433,7 +433,7 @@ fn promotion_preserves_admission_order_across_duplicate_pages() -> Result<()> {
     staged.promote(&parent)?;
     assert_eq!(staged.stats()?.1, 0);
     let state = parent.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
-    assert_eq!(state.clock, [id(1), id(2)]);
+    assert!(state.entries.keys().copied().eq([id(1), id(2)]));
     assert_eq!(state.entries.len(), 2);
     drop(state);
     Ok(())

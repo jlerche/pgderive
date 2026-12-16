@@ -16,6 +16,7 @@ async-trait = "0.1"
 anyhow = "1"
 bytes = "1"
 futures-util = "0.3"
+hashlink = "0.12.2"
 memchr = "2"
 litemap = "0.8.3"
 config = { version = "0.15", default-features = false, features = ["toml"] }

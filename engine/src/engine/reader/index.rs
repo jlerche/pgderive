@@ -345,15 +345,13 @@ pub(super) struct Cache {
 }
 #[derive(Debug, Default)]
 struct CacheState {
-    entries: std::collections::BTreeMap<(String, u64, std::any::TypeId), Cached>,
+    entries: hashlink::LinkedHashMap<(String, u64, std::any::TypeId), Cached>,
     bytes: usize,
-    clock: u64,
 }
 #[derive(Clone, Debug)]
 struct Cached {
     node: std::sync::Arc<dyn std::any::Any + Send + Sync>,
     charge: usize,
-    accessed: u64,
 }
 pub(super) struct Stats {
     pub(super) bytes: usize,
@@ -452,14 +450,10 @@ impl Cache {
         }
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("index cache lock poisoned"))?;
-        state.clock = state.clock.saturating_add(1);
-        let clock = state.clock;
-        let found = state.entries.get_mut(&(hash.into(), length, std::any::TypeId::of::<T>())).map(
-            |entry| {
-                entry.accessed = clock;
-                entry.node.clone()
-            },
-        );
+        let found = state
+            .entries
+            .to_back(&(hash.into(), length, std::any::TypeId::of::<T>()))
+            .map(|entry| entry.node.clone());
         drop(state);
         found
             .map(|node| node.downcast().map_err(|_| anyhow::anyhow!("index cache type mismatch")))
@@ -482,10 +476,10 @@ impl Cache {
             .checked_mul(2)
             .and_then(|n| n.checked_add(node.charge()))
             .context("index cache charge overflow")?;
-        self.retain(hash, length, std::any::TypeId::of::<T>(), Cached { node, charge, accessed: 0 })
+        self.retain(hash, length, std::any::TypeId::of::<T>(), Cached { node, charge })
     }
     fn retain(&self, hash: &str, length: u64, kind: std::any::TypeId, entry: Cached) -> Result<()> {
-        let Cached { node, charge, .. } = entry;
+        let Cached { node, charge } = entry;
         if self.entries == 0 || charge > self.bytes {
             return Ok(());
         }
@@ -502,25 +496,14 @@ impl Cache {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("index cache lock poisoned"))?;
         let identity = (hash.into(), length, kind);
-        state.clock = state.clock.saturating_add(1);
-        let clock = state.clock;
-        if let Some(entry) = state.entries.get_mut(&identity) {
-            entry.accessed = clock;
+        if state.entries.to_back(&identity).is_some() {
             return Ok(());
         }
         while state.bytes > self.bytes - charge || state.entries.len() >= self.entries {
-            let oldest = state
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.accessed)
-                .map(|(identity, _)| identity.clone())
-                .context("empty index cache eviction")?;
-            let removed = state.entries.remove(&oldest).context("missing index cache eviction")?;
+            let (_, removed) = state.entries.pop_front().context("empty index cache eviction")?;
             state.bytes -= removed.charge;
         }
-        state.clock = state.clock.saturating_add(1);
-        let accessed = state.clock;
-        state.entries.insert(identity, Cached { node, charge, accessed });
+        state.entries.insert(identity, Cached { node, charge });
         state.bytes += charge;
         drop(state);
         Ok(())
@@ -713,7 +696,7 @@ impl Cache {
     }
     pub(super) fn reclaim(&self) {
         if let Ok(mut state) = self.state.try_lock() {
-            state.entries.clear();
+            state.entries = hashlink::LinkedHashMap::new();
             state.bytes = 0;
         }
         self.frames.clear();

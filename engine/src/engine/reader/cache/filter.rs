@@ -5,7 +5,6 @@ use anyhow::{Context as _, Result};
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
 use std::{
-    collections::{BTreeMap, VecDeque},
     hash::{Hash, Hasher},
     sync::Mutex,
 };
@@ -84,8 +83,7 @@ struct Cached {
 }
 #[derive(Debug, Default)]
 struct State {
-    entries: BTreeMap<Identity, Cached>,
-    clock: VecDeque<Identity>,
+    entries: hashlink::LinkedHashMap<Identity, Cached>,
     bytes: usize,
     rejected: u64,
     eviction_steps: u64,
@@ -171,21 +169,19 @@ impl Filters {
         while state.bytes > self.bytes - charge || state.entries.len() >= self.entries {
             evict(&mut state)?;
         }
-        state.clock.push_back(identity);
         state.entries.insert(identity, Cached { bloom, charge, referenced: false });
         state.bytes += charge;
         drop(state);
         Ok(())
     }
     pub(super) fn promote(&self, parent: &Self) -> Result<()> {
-        let (clock, mut entries) = {
+        let entries = {
             let mut state =
                 self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
             state.bytes = 0;
-            (std::mem::take(&mut state.clock), std::mem::take(&mut state.entries))
+            std::mem::take(&mut state.entries)
         };
-        for identity in clock {
-            let entry = entries.remove(&identity).context("filter promotion lost entry")?;
+        for (identity, entry) in entries {
             parent.insert_shared(identity, entry.bloom)?;
         }
         Ok(())
@@ -201,14 +197,11 @@ impl Filters {
 fn evict(state: &mut State) -> Result<()> {
     loop {
         state.eviction_steps = state.eviction_steps.saturating_add(1);
-        let key = state.clock.pop_front().context("filter eviction without entries")?;
-        let entry = state.entries.get_mut(&key).context("filter eviction lost entry")?;
-        if entry.referenced {
-            entry.referenced = false;
-            state.clock.push_back(key);
+        let mut oldest = state.entries.front_entry().context("filter eviction without entries")?;
+        if std::mem::take(&mut oldest.get_mut().referenced) {
+            oldest.to_back();
         } else {
-            state.bytes -= entry.charge;
-            state.entries.remove(&key);
+            state.bytes -= oldest.remove_entry().1.charge;
             return Ok(());
         }
     }
@@ -220,9 +213,8 @@ mod tests;
 impl Filters {
     pub(super) fn reclaim(&self) {
         if let Ok(mut state) = self.state.try_lock() {
-            state.entries.clear();
+            state.entries = hashlink::LinkedHashMap::new();
             state.bytes = 0;
-            state.clock = VecDeque::new();
         }
     }
 }
