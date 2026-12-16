@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**90/100 at revision `fe5d6dd`.** This is a
+**90/100 at revision `7f2ea37`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -40,6 +40,26 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `7f2ea37` (2026-12-15)
+
+The full gate passed 1,050 active engine tests and 968 worker checks with
+96.86% line coverage (`precharge-full.log` and `worker/run-nzGyY339` under
+`engine/artifacts/`). Optimized correctness, storage growth, steady and all
+three maintenance runs passed (`fast-validation/precharge-*`). Growing
+maintenance still used 3,996 GETs and read 30,248,533 bytes.
+
+Default growth, churn and recovery each passed with 600,127 changes, native
+equality, safe acknowledgements and an empty final journal
+(`performance/precharge-*`). Recovery caught up in 1.89 and 3.49 seconds
+after the ingestion and checkpoint PUT crashes. All 16,538 publication
+observations stayed within process and tenant limits across all four pools.
+
+Growth preparation rose from 11.65 to 14.28 µs/change (limit 14.66).
+Median RSS in successive five-minute windows rose from 54.88 to 64.10 MiB
+for growth and from 44.82 to 47.12 MiB for churn. Reserving upload output
+before allocation closes an accounting gap. The short runs do not prove
+a memory plateau or resolve the sustained failure below.
 
 ## Sustained growth at `c7b27dc` (2026-12-15)
 
