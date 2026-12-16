@@ -51,7 +51,8 @@ impl Bloom {
         let words = rows.len().checked_mul(10).context("filter size overflow")?.div_ceil(64).max(1);
         let mut bloom = Self { bits: vec![0; words] };
         for ((key, _), _) in rows {
-            for (word, mask) in bloom.positions(key)? {
+            for position in Self::positions(bloom.bits.len(), Self::hash(key))? {
+                let (word, mask) = position?;
                 bloom.bits[word] |= mask;
             }
         }
@@ -59,20 +60,26 @@ impl Bloom {
     }
     // At ten bits per row, ln(2) * 10 rounds to seven probes. Space the
     // six-bit mask selectors around one hash without overlapping them.
-    fn positions(&self, key: &impl Hash) -> Result<[(usize, u64); 7]> {
+    fn hash(key: &impl Hash) -> u64 {
         let mut hasher = std::hash::DefaultHasher::new();
         key.hash(&mut hasher);
-        let hash = hasher.finish();
-        let words = u64::try_from(self.bits.len())?;
-        let mut result = [(0, 0); 7];
-        for (rotation, slot) in [0, 9, 18, 27, 36, 45, 54].into_iter().zip(&mut result) {
-            let bit = hash.rotate_left(rotation);
-            *slot = (usize::try_from((bit >> 6) % words)?, 1_u64 << (bit % 64));
-        }
-        Ok(result)
+        hasher.finish()
     }
-    fn contains(&self, key: &impl Hash) -> Result<bool> {
-        Ok(self.positions(key)?.into_iter().all(|(word, mask)| self.bits[word] & mask != 0))
+    fn positions(words: usize, hash: u64) -> Result<impl Iterator<Item = Result<(usize, u64)>>> {
+        let words = u64::try_from(words)?;
+        Ok([0, 9, 18, 27, 36, 45, 54].into_iter().map(move |rotation| {
+            let bit = hash.rotate_left(rotation);
+            Ok((usize::try_from((bit >> 6) % words)?, 1_u64 << (bit % 64)))
+        }))
+    }
+    fn contains(&self, hash: u64) -> Result<bool> {
+        for position in Self::positions(self.bits.len(), hash)? {
+            let (word, mask) = position?;
+            if self.bits[word] & mask == 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 #[derive(Debug)]
@@ -112,17 +119,15 @@ impl Filters {
         Ok(state.entries.contains_key(identity))
     }
     pub(super) fn contains(&self, identity: &Identity, key: &impl Hash) -> Result<bool> {
+        let hash = Bloom::hash(key);
         let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
         let Some(entry) = state.entries.get_mut(identity) else {
             return Ok(true);
         };
         entry.referenced = true;
-        let bloom = entry.bloom.clone();
-        drop(state);
-        if bloom.contains(key)? {
+        if entry.bloom.contains(hash)? {
             return Ok(true);
         }
-        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("filter lock poisoned"))?;
         state.rejected = state.rejected.saturating_add(1);
         drop(state);
         Ok(false)

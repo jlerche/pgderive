@@ -380,6 +380,15 @@ async fn warmed_typed_nodes_do_not_accept_a_wrong_authenticated_frame_length() -
     let reference = ObjectBatch::write(store.clone(), &input, "typed-length", 1).await?;
     let object = ObjectBatch::<i64, i64>::open(store, reference, "typed-length").await?;
     assert_eq!(object.tuple_weight(&(0, 0)).await?, 1);
+    let root = object.node(object.index.node.as_ref().context("missing root")?).await?;
+    let crate::engine::reader::index::Node::Branch(children) = root.as_ref() else {
+        anyhow::bail!("expected branch");
+    };
+    let mut wrong = children.first().context("missing child")?.clone();
+    wrong.rows += 1;
+    let reads = object.cache.stats()?.index_reads;
+    assert!(object.node(&wrong).await.is_err_and(|e| e.to_string().contains("context mismatch")));
+    assert_eq!(object.cache.stats()?.index_reads, reads);
     let mut malformed = object.clone();
     let mut root = object.index.as_ref().clone();
     let address = root.node.as_mut().context("missing typed root")?;

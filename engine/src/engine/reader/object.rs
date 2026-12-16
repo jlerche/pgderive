@@ -9,6 +9,8 @@ use object_store::{ObjectStore, path::Path};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, sync::Arc};
 
+type SharedNode<K, V> = Arc<Node<(K, V)>>;
+
 /// Coarse immutable-object reference suitable for a trusted membership catalog.
 /// Key/value fences stay in the object's index, not in `PostgreSQL`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,27 +319,38 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             |span| span.range.len(),
         )
     }
-    pub(super) async fn node(&self, address: &Address<(K, V)>) -> Result<Arc<Node<(K, V)>>> {
+    pub(super) async fn node(&self, address: &Address<(K, V)>) -> Result<SharedNode<K, V>> {
         let pack_bytes = self.index.pack.as_ref().map_or(address.length, |pack| pack.bytes);
         if self.index.node.as_ref().is_some_and(|root| root.hash == address.hash)
             && let Some(node) = &self.head
         {
             return node.checked(address, pack_bytes);
         }
+        if let Some(hit) = self.cached_child(address)? {
+            return Ok(hit);
+        }
+        self.fetch_node(address).await
+    }
+    fn cached_child(&self, address: &Address<(K, V)>) -> Result<Option<SharedNode<K, V>>> {
         let pack = self.index.pack.as_ref().context("missing index pack")?;
-        if let Some(node) = self.cache.index.get(&address.hash, address.length)? {
-            return node.checked(address, pack.bytes);
-        }
+        self.cache
+            .index
+            .get(&address.hash, address.length)?
+            .map(|node| node.checked(address, pack.bytes))
+            .transpose()
+    }
+    async fn fetch_node(&self, address: &Address<(K, V)>) -> Result<SharedNode<K, V>> {
         let _flight = self.cache.index.flight(&address.hash).await;
-        if let Some(node) = self.cache.index.get(&address.hash, address.length)? {
-            return node.checked(address, pack.bytes);
+        if let Some(hit) = self.cached_child(address)? {
+            return Ok(hit);
         }
+        let pack = self.index.pack.as_ref().context("missing index pack")?;
         let mut qualified = pack.clone();
         qualified.path = self.reference.child_path(&pack.path);
         let bytes =
             self.cache.read_index(&self.store, &qualified, address, self.span.is_none()).await?;
         let decoded = super::compression::decode(&bytes)?;
-        let node: Arc<Node<(K, V)>> = Arc::new(serde_json::from_slice(&decoded)?);
+        let node: SharedNode<K, V> = Arc::new(serde_json::from_slice(&decoded)?);
         let authenticated = Arc::new(Authenticated::new(node.clone(), address, pack.bytes)?);
         self.cache.index.insert(&address.hash, address.length, authenticated, decoded.len())?;
         Ok(node)
@@ -349,18 +362,31 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let root = self.index.node.as_ref().context("empty object index")?;
         ensure!(ordinal < self.block_count(), "invalid block ordinal");
         let mut relative = ordinal + self.span.as_ref().map_or(0, |span| span.range.start);
+        let node = self
+            .descend(root, |children| super::index::ordinal_child(children, &mut relative))
+            .await?
+            .context("missing index leaf")?;
+        let Node::Leaf(leaves) = node.as_ref() else { anyhow::bail!("expected leaf") };
+        leaves.get(relative).cloned().context("missing index leaf")
+    }
+    async fn descend(
+        &self,
+        root: &Address<(K, V)>,
+        mut select: impl FnMut(&[Address<(K, V)>]) -> Option<&Address<(K, V)>> + Send,
+    ) -> Result<Option<SharedNode<K, V>>> {
         let mut node = self.node(root).await?;
-        loop {
-            let address = match node.as_ref() {
-                Node::Leaf(leaves) => {
-                    return leaves.get(relative).cloned().context("missing index leaf");
-                }
-                Node::Branch(children) => super::index::ordinal_child(children, &mut relative)?,
-            };
-            // Own the selected child before releasing the decoded parent page.
-            drop(node);
-            node = self.node(&address).await?;
+        while let Node::Branch(children) = node.as_ref() {
+            let Some(address) = select(children) else { return Ok(None) };
+            if let Some(hit) = self.cached_child(address)? {
+                node = hit;
+            } else {
+                // Keep only the selected descriptor across a cache miss.
+                let address = address.clone();
+                drop(node);
+                node = self.fetch_node(&address).await?;
+            }
         }
+        Ok(Some(node))
     }
     /// Object path and exact compressed byte range containing a selected block.
     ///
@@ -447,20 +473,14 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             return Ok(None);
         }
         let mut ordinal = 0;
-        let mut node = self.node(root).await?;
-        loop {
-            let children = match node.as_ref() {
-                Node::Leaf(leaves) => {
-                    return self.select_leaf(leaves, ordinal, &before, exact).await;
-                }
-                Node::Branch(children) => children,
-            };
-            let Some(address) = super::index::seek_child(children, &before, &mut ordinal) else {
-                return Ok(None);
-            };
-            drop(node);
-            node = self.node(&address).await?;
-        }
+        let Some(node) = self
+            .descend(root, |children| super::index::seek_child(children, &before, &mut ordinal))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Node::Leaf(leaves) = node.as_ref() else { anyhow::bail!("expected leaf") };
+        self.select_leaf(leaves, ordinal, &before, exact).await
     }
 
     async fn select_leaf(

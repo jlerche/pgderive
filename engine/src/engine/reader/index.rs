@@ -643,26 +643,26 @@ pub(super) async fn warm<K: BatchData, V: BatchData>(
     cache.insert(&address.hash, address.length, node, charge)
 }
 
-pub(super) fn ordinal_child<T: Clone>(
-    children: &[Address<T>],
+pub(super) fn ordinal_child<'a, T>(
+    children: &'a [Address<T>],
     relative: &mut usize,
-) -> Result<Address<T>> {
+) -> Option<&'a Address<T>> {
     for child in children {
         if *relative < child.blocks {
-            return Ok(child.clone());
+            return Some(child);
         }
         *relative -= child.blocks;
     }
-    anyhow::bail!("missing ordinal index child")
+    None
 }
-pub(super) fn seek_child<T: Clone>(
-    children: &[Address<T>],
+pub(super) fn seek_child<'a, T>(
+    children: &'a [Address<T>],
     before: &impl Fn(&T) -> bool,
     ordinal: &mut usize,
-) -> Option<Address<T>> {
+) -> Option<&'a Address<T>> {
     let position = children.partition_point(|child| before(&child.last));
     *ordinal += children[..position].iter().map(|child| child.blocks).sum::<usize>();
-    children.get(position).cloned()
+    children.get(position)
 }
 
 async fn append_level<T: Ord + Clone + Serialize + Send + Sync>(
