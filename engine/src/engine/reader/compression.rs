@@ -2,11 +2,6 @@ use super::bounded;
 use anyhow::{Context as _, Result, ensure};
 
 pub(super) const STORED_LIMIT: usize = bounded::MAX_BYTES + 65_536;
-pub(super) fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
-    let encoded = zstd::bulk::compress(bytes, 6)?;
-    ensure!(encoded.len() <= STORED_LIMIT, "compressed block exceeds stored byte limit");
-    Ok(encoded)
-}
 pub(super) fn decode(bytes: &[u8]) -> Result<Vec<u8>> {
     ensure!(
         zstd::zstd_safe::find_frame_compressed_size(bytes)
@@ -28,22 +23,23 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bounded, compress, decode};
+    use super::{bounded, decode};
+    use crate::engine::reader::packing::Payload;
     use anyhow::Result;
     #[test]
     fn bounded_frames_reject_plain_json() -> Result<()> {
         let data = vec![b'x'; 100_000];
-        let encoded = compress(&data)?;
+        let encoded = Payload::new(None).compress(&data)?;
         assert!(encoded.len() < 1000);
         assert_eq!(decode(&encoded)?, data);
         assert!(decode(b"[]").is_err());
         assert!(decode(b"invalid").is_err());
         let unknown_size = zstd::stream::encode_all(data.as_slice(), 3)?;
         assert!(decode(&unknown_size).is_err());
-        let mut trailing = encoded.clone();
+        let mut trailing = encoded.to_vec();
         trailing.extend_from_slice(&encoded);
         assert!(decode(&trailing).is_err());
-        assert!(decode(&compress(&vec![0; bounded::MAX_BYTES + 1])?).is_err());
+        assert!(decode(&zstd::bulk::compress(&vec![0; bounded::MAX_BYTES + 1], 6)?).is_err());
         Ok(())
     }
 }

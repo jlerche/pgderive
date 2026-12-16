@@ -197,8 +197,8 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         let decoded = &self.decoded;
         ensure!(decoded.len() <= self.limits.block_bytes, "streaming block exceeds budget");
         super::work::spend(decoded.len()).await;
-        let (mut block, encoded) = super::format::encode_block(&self.rows, decoded)?;
-        let encoded = super::packing::Payload::encoded(self.cache.upload.clone(), encoded)?;
+        let encoded = self.payload.compress(decoded)?;
+        let mut block = super::format::describe_block(&self.rows, &encoded)?;
         let first_fence = self.fence_charge(&block)?;
         let next =
             self.payload.len().checked_add(encoded.len()).context("packed object size overflow")?;
@@ -385,8 +385,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                 && live[block.pack]
                     <= pack.bytes - pack.bytes.div_ceil(u64::try_from(MAX_AMPLIFICATION)?)
                 && usize::try_from(block.length)? <= limit.saturating_sub(self.payload.len())
-                && let Some(data) = self.cache.ranges.resident_block(pack, &range)?
-                && let Some(bytes) = self.payload.resident(data)?
+                && let Some(bytes) = self.payload.resident(&self.cache.ranges, pack, &range)?
             {
                 super::work::spend(bytes.len()).await;
                 if !super::format::hash_matches(&bytes, &block.hash) {

@@ -228,7 +228,7 @@ async fn append<T: Ord + Clone + Serialize + Send + Sync>(
     super::work::spend(0).await;
     let decoded = bounded::encode(node)?;
     super::work::spend(decoded.len()).await;
-    let encoded = super::compression::compress(&decoded)?;
+    let encoded = bytes.compress(&decoded)?;
     ensure!(
         decoded.len() <= PAGE_BYTES,
         crate::engine::execution::CapacityExceeded("index node exceeds page byte limit")
@@ -242,7 +242,7 @@ async fn append<T: Ord + Clone + Serialize + Send + Sync>(
         bytes.len().checked_add(encoded.len()).is_some_and(|n| n <= bounded::MAX_BYTES),
         crate::engine::execution::CapacityExceeded("index pack exceeds byte limit")
     );
-    bytes.append_frame(encoded)?;
+    bytes.merge(encoded)?;
     Ok(address)
 }
 
@@ -756,7 +756,7 @@ mod tests {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let mut bytes = super::Payload::encoded(None, vec![0; count])?;
+            let mut bytes = super::Payload::fixture(None, &vec![0; count], count)?;
             let parents = append_level(&layer, &mut bytes).await?;
             assert_eq!(parents.iter().map(|parent| parent.blocks).sum::<usize>(), count);
             assert!(parents.iter().all(|parent| (2..=FANOUT).contains(&parent.blocks)));

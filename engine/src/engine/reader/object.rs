@@ -144,10 +144,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let decoded = super::bounded::encode(&root)?;
         ensure!(decoded.len() <= limit, "streaming index exceeds byte budget");
         super::work::spend(decoded.len()).await;
-        let index = super::packing::Payload::encoded(
-            cache.upload.clone(),
-            super::compression::compress(&decoded)?,
-        )?;
+        let index = packed.compress(&decoded)?;
         drop(decoded);
         ensure!(index.len() <= limit, "compressed index exceeds byte budget");
         let head = root

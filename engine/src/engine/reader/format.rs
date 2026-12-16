@@ -113,10 +113,8 @@ pub(super) fn row_count<T>(blocks: &[Block<T>]) -> Result<usize> {
         total.checked_add(block.rows).context("object row count overflow")
     })
 }
-type EncodedBlock<T> = (Block<T>, Vec<u8>);
-pub(super) fn encode_block<T: Clone>(rows: &[(T, i64)], decoded: &[u8]) -> Result<EncodedBlock<T>> {
-    let encoded = super::compression::compress(decoded)?;
-    let block = Block {
+pub(super) fn describe_block<T: Clone>(rows: &[(T, i64)], encoded: &[u8]) -> Result<Block<T>> {
+    Ok(Block {
         pack: 0,
         offset: 0,
         first: rows.first().context("empty immutable block")?.0.clone(),
@@ -124,9 +122,8 @@ pub(super) fn encode_block<T: Clone>(rows: &[(T, i64)], decoded: &[u8]) -> Resul
         length: u64::try_from(encoded.len())?,
         rows: rows.len(),
         max_weight: rows.iter().map(|(_, weight)| weight.unsigned_abs()).max().unwrap_or(0),
-        hash: hash(&encoded),
-    };
-    Ok((block, encoded))
+        hash: hash(encoded),
+    })
 }
 
 impl Pack {

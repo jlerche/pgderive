@@ -41,6 +41,20 @@ the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
 
+## Sustained growth at `c7b27dc` (2026-12-15)
+
+The 90-minute repeat failed (`performance/direct-sustained`). All nine native
+checks passed. After 5,383,799 changes the journal drained and checkpoint and
+publication reached 44,458 with safe acknowledgement. All 44,457 publications
+stayed within the four process and tenant credit limits. RSS still rose from
+105,164,800 to 165,363,712 bytes (limit 132,458,496). Median RSS over the
+final three five-minute windows rose from 150.36 to 150.93 to 157.26 MiB.
+
+Foreground GETs fell from 50,998 in `leaf-sustained` to 50,064, but the reader
+still fetched 15.86 GB for 2.68 GB of requested compressed pages including
+cache hits. Sink p95 rose from 30.12 to 210.37 ms (limit 46.18 ms). The
+database and object-store failure archives remain with the run.
+
 ## Qualification at `fe5d6dd` (2026-12-15)
 
 The full gate passed 1,048 active engine tests and 968 worker checks at

@@ -105,27 +105,47 @@ impl Ranges {
         pack: &Pack,
         range: &Range<u64>,
     ) -> Result<Option<Vec<u8>>> {
+        let mut result = Vec::new();
+        Ok(self.copy_resident(pack, range, &mut result, None)?.then_some(result))
+    }
+    pub(in crate::engine::reader) fn copy_resident(
+        &self,
+        pack: &Pack,
+        range: &Range<u64>,
+        result: &mut Vec<u8>,
+        upload: Option<&crate::engine::capacity::Admission>,
+    ) -> Result<bool> {
         if range.is_empty()
             || range.end > pack.bytes
             || range.end - range.start > u64::try_from(self.bytes)?
         {
-            return Ok(None);
+            return Ok(false);
         }
         let state = self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
-        let mut result = Vec::new();
         let mut remaining = range.clone();
         // Compression boundaries are independent of read-ahead windows. A
         // scan can borrow adjacent resident bytes without promoting any window.
         while !remaining.is_empty() {
             let Some((key, window)) = state.resident(pack, remaining.start, remaining.start + 1)?
             else {
-                return Ok(None);
+                return Ok(false);
             };
-            append_window(&mut result, &mut remaining, key.1, &window.bytes)?;
+            // Reserve only on the first hit. The caller's empty payload owns
+            // the allocation through a partial miss or any subsequent error.
+            if result.is_empty()
+                && let Some(pool) = upload
+            {
+                let length = usize::try_from(range.end - range.start)?;
+                if !pool.reserve(length)? {
+                    return Ok(false);
+                }
+                result.reserve_exact(length);
+            }
+            append_window(result, &mut remaining, key.1, &window.bytes)?;
         }
         drop(state);
         self.metrics.requested(true, range.end - range.start);
-        Ok(Some(result))
+        Ok(true)
     }
     pub(in crate::engine::reader) fn new(bytes: usize, entries: usize) -> Self {
         Self {

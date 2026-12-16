@@ -4,7 +4,7 @@ use object_store::{ObjectStore, ObjectStoreExt as _, memory::InMemory, path::Pat
 use std::sync::Arc;
 
 async fn root(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<ObjectRef> {
-    raw_root(store, super::super::compression::compress(&bytes)?).await
+    raw_root(store, super::super::packing::Payload::new(None).compress(&bytes)?.to_vec()).await
 }
 
 async fn raw_root(store: &Arc<dyn ObjectStore>, bytes: Vec<u8>) -> Result<ObjectRef> {

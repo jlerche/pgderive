@@ -67,8 +67,10 @@ and deserialization scratch space remain outside this accounting.
 
 The process pool `upload_bytes` and its tenant ceiling
 `upload_bytes_per_tenant` cover encoded data packs, packed index buffers and
-compressed roots. Charges include vector spare capacity and both allocations
-during buffer growth. Queued sibling payloads remain charged until consumed.
+compressed roots. The writer reserves the full Zstd output bound before
+allocating each frame. Optional relocation reserves the block length before
+copying resident bytes and releases it on a partial miss. Charges include
+vector spare capacity and both allocations during buffer growth. Queued sibling payloads remain charged until consumed.
 If the combined allocation cannot fit, siblings upload separately and optional
 relocation leaves the original block in place. The last owner of the uploaded
 bytes releases the reservation, including
@@ -77,7 +79,7 @@ charges in `capacity.upload`. A single allocation exceeding its tenant limit
 fails permanently. Contention uses the bounded worker retry policy. Size
 the pool for simultaneous inputs and replacement buffers during coalescing.
 
-Codec scratch buffers, temporary block encoding, object-store adapter copies
+Codec scratch buffers, uncompressed row encoding, object-store adapter copies
 and transport buffers are outside this pool. Tenant storage batching has its
 own [buffer limit](tenant-storage.md).
 

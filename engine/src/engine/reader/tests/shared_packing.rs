@@ -165,15 +165,14 @@ fn upload_charges_follow_capacity_and_survive_partial_byte_clones() -> Result<()
     use crate::engine::capacity::Pool;
     let pool = Pool::new(32, 24)?;
     let alice = pool.tenant("a");
-    let mut data = Vec::with_capacity(16);
-    data.extend_from_slice(&[1, 2]);
-    let held = bytes::Bytes::from_owner(packing::Payload::encoded(Some(alice.clone()), data)?);
+    let held =
+        bytes::Bytes::from_owner(packing::Payload::fixture(Some(alice.clone()), &[1, 2], 16)?);
     let slice = held.slice(..1);
     drop(held);
     assert_eq!(pool.stats()?.used, 16);
-    assert!(packing::Payload::encoded(Some(alice.clone()), vec![0; 9]).is_err());
-    let second = packing::Payload::encoded(Some(pool.tenant("b")), vec![0; 16])?;
-    assert!(packing::Payload::encoded(Some(alice.clone()), vec![0; 1]).is_err());
+    assert!(packing::Payload::fixture(Some(alice.clone()), &[0; 9], 9).is_err());
+    let second = packing::Payload::fixture(Some(pool.tenant("b")), &[0; 16], 16)?;
+    assert!(packing::Payload::fixture(Some(alice.clone()), &[0; 1], 1).is_err());
     assert_eq!(pool.stats()?.peak, 32);
     drop((slice, second));
     let mut pack = packing::Payload::new(Some(alice));
@@ -194,7 +193,7 @@ async fn shared_upload_pressure_or_cancellation_releases_sibling_charges() -> Re
         let store = Arc::new(Store::new(None));
         let remote: Arc<dyn object_store::ObjectStore> = store.clone();
         let pool = Pool::new(limit, limit)?;
-        let make = || packing::Payload::encoded(Some(pool.tenant("a")), vec![0; 4]);
+        let make = || packing::Payload::fixture(Some(pool.tenant("a")), &[0; 4], 4);
         let upload = packing::scope(remote.clone(), None, 2, async {
             tokio::try_join!(packing::put(&remote, make()?), packing::put(&remote, make()?))
         });
@@ -248,7 +247,7 @@ fn required_growth_distinguishes_oversize_from_contention() -> Result<()> {
     use crate::engine::{capacity::Pool, execution::CapacityExceeded};
     for limit in [12, 24] {
         let pool = Pool::new(limit, limit)?;
-        let frame = || packing::Payload::encoded(Some(pool.tenant("a")), vec![0; 5]);
+        let frame = || packing::Payload::fixture(Some(pool.tenant("a")), &[0; 5], 5);
         let mut first = frame()?;
         let second = frame()?;
         // Ten bytes of inputs need a sixteen-byte replacement.
@@ -258,5 +257,49 @@ fn required_growth_distinguishes_oversize_from_contention() -> Result<()> {
         assert_eq!(first.len(), 5);
         assert_eq!(pool.stats()?.used, 5);
     }
+    Ok(())
+}
+
+#[test]
+fn compression_reserves_full_output_before_encoding() -> Result<()> {
+    use crate::engine::{capacity::Pool, execution::CapacityExceeded};
+    let input = [7; 16384];
+    let bound = zstd::zstd_safe::compress_bound(input.len());
+    let small = Pool::new(bound, bound - 1)?;
+    let rejected = packing::Payload::new(Some(small.tenant("a"))).compress(&input);
+    assert!(rejected.err().context("expected upload limit")?.is::<CapacityExceeded>());
+    assert_eq!(small.stats()?.peak, 0);
+
+    let pool = Pool::new(bound, bound)?;
+    let writer = packing::Payload::new(Some(pool.tenant("a")));
+    let frame = writer.compress(&input)?;
+    assert_eq!(&*frame, zstd::bulk::compress(&input, 6)?);
+    assert_eq!(pool.stats()?.used, bound);
+    assert!(writer.compress(&input).is_err());
+    drop(frame);
+    assert_eq!(pool.stats()?.used, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn relocation_skips_unfunded_copies_and_releases_partial_misses() -> Result<()> {
+    use crate::engine::{capacity::Pool, reader::format::Pack};
+    let pool = Pool::new(8192, 8192)?;
+    let writer = packing::Payload::new(Some(pool.tenant("a")));
+    let cache = BlockCache::new(64 * 1024, 16);
+    let pack = Pack { path: "test".into(), bytes: 8192 };
+    assert!(writer.resident(&cache.ranges, &pack, &(0..8192))?.is_none());
+    assert_eq!(pool.stats()?.peak, 0);
+    cache.ranges.warm(&pack, &[1; 8192]).await?;
+    let copy = writer.resident(&cache.ranges, &pack, &(0..8192))?.context("missing copy")?;
+    assert_eq!(pool.stats()?.used, 8192);
+    assert_eq!(&*copy, &[1; 8192]);
+    let before = cache.stats()?.scan_io.requested_bytes;
+    assert!(writer.resident(&cache.ranges, &pack, &(0..1))?.is_none());
+    assert_eq!(cache.stats()?.scan_io.requested_bytes, before);
+    drop(copy);
+    cache.invalidate_block(&pack, &(4096..8192))?;
+    assert!(writer.resident(&cache.ranges, &pack, &(0..8192))?.is_none());
+    assert_eq!(pool.stats()?.used, 0);
     Ok(())
 }
