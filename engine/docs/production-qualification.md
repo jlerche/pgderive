@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**90/100 at revision `7f2ea37`.** This is a
+**90/100 at revision `73524fe`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -40,6 +40,29 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `73524fe` (2026-12-15)
+
+The full gate passed 1,051 active engine tests and 968 worker checks at
+96.86% line coverage (`compact-key-full.log` and `worker/run-daBs4VxN` under
+`engine/artifacts/`). Optimized correctness, storage growth, steady and three
+maintenance runs passed (`fast-validation/compact-key-*`). Growing maintenance
+used 3,998 GETs and read 30,266,869 bytes.
+
+Default growth, churn and recovery each passed with 600,127 changes, native
+equality, safe acknowledgements and an empty journal. All 16,524 publication
+observations stayed within the four credit limits. Recovery caught up in
+1.99 and 3.49 seconds (`performance/compact-key-*`). Growth peak RSS fell
+from 71,749,632 to 66,023,424 bytes compared with `7f2ea37`. Median RSS
+in successive five-minute windows rose from 52.76 to 60.18 MiB in growth
+and from 44.71 to 45.41 MiB in churn. A growth plateau remains unverified.
+
+The additional cold capacity screen initially failed to dispatch because
+the maintenance test name shadowed the cold statistics test. After separating
+the names, all eight cycles ran. Maximum virtual foreground I/O took 12.86 s
+at 2,097,152 rows and 21.36 s at 4,194,304 rows, both above the 4.096 s
+limit. See `fast-validation/compact-key-cold-fixed/assessment.json`.
+The independent maintenance rerun passed (`compact-key-root`).
 
 ## Qualification at `7f2ea37` (2026-12-15)
 

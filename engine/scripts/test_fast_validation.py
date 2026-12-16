@@ -34,3 +34,20 @@ class ExecutableTest(unittest.TestCase):
             self.assertEqual(evidence['exit_code'], 0)
             self.assertEqual(evidence['compiler_overlap'], ['synthetic:rustc'])
             self.assertTrue((output/'probe.log').exists())
+
+    def test_cold_mode_dispatches_statistics_compactions(self):
+        from fast_longevity import COLD_TEST
+        from fast_validation import main
+
+        def binary(output, release):
+            (output/'build.json').write_text('{}')
+            return sys.executable
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(sys, 'argv', ['fast_validation', '--mode', 'cold',
+                                                '--output', directory + '/run']), \
+                mock.patch('fast_validation.test_binary', binary), \
+                mock.patch('fast_validation.execute', side_effect=InterruptedError) as run:
+            with self.assertRaises(InterruptedError):
+                main()
+            self.assertEqual(run.call_args.args[0][1], COLD_TEST)

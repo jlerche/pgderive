@@ -98,7 +98,9 @@ def assess(path, *, cold=False):
         'state_sizes': list(sizes), 'cycles_per_size': cycles, 'cold_screen_only': cold,
         'warmup_cycles_per_size': 0 if cold else WARMUP,
         'measured_cycles_per_size': 4 if cold else CYCLES,
-        'warmup_policy': 'Eight declared warmup cycles per size; chosen after prior failed observations, fixed before this revised run. Absolute resource and service bounds apply to every cycle.',
+        'warmup_policy': ('No warmup. All four cycles per size are measured.' if cold else
+                          'Eight warmup cycles per size were fixed before this run based on earlier failures. '
+                          'Absolute resource and service bounds apply to every cycle.'),
         'compactions': sum(r['compactions'] for r in rows),
         'logical_elapsed_seconds': rows[-1]['logical_elapsed_seconds'],
         'clock_schedule': 'No idle jumps; short capacity screen.' if cold else '12 hours of virtual idle time after each 4096-change burst; this is not continuous 1000 changes/s for those days.',

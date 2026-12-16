@@ -45,6 +45,8 @@ class LongevityTest(unittest.TestCase):
             self.assertEqual(result['executed_changes'], len(SIZES) * (WARMUP+CYCLES) * 4096)
             path.write_text('\n'.join(json.dumps(r | {'warmup':False}) for r in rows if r['rows'] in SIZES[-2:] and r['cycle'] < 4))
             short = assess(path, cold=True)
+            self.assertEqual(short['warmup_cycles_per_size'], 0)
+            self.assertIn('No warmup', short['warmup_policy'])
             self.assertTrue(short['cold_capacity_passed'])
             self.assertFalse(short['bounded_cold_regime'])
             self.assertFalse(short['full_worker_steady_state_proven'])

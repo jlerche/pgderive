@@ -322,7 +322,7 @@ def main():
                 if json.loads((directory/name/'result.json').read_text()).get('passed') is not True:
                     raise RuntimeError('Live checkpoint case did not pass: ' + name)
         elif args.mode == 'maintenance':
-            from fast_maintenance import COLD_TEST, REVISION, assess, suite, validate_workload
+            from fast_maintenance import COLD_ROOT_TEST, REVISION, assess, suite, validate_workload
             binary = test_binary(output, args.release)
             report['steps'].append(json.loads((output / 'build.json').read_text()))
             report['test_binary_sha256'] = sha256(pathlib.Path(binary))
@@ -340,9 +340,9 @@ def main():
             env = dict(os.environ, PGDERIVE_COLD_ROOT_REPORT=str(output/'cold-root-state.json'),
                        PGDERIVE_FAST_REPLAY=str(output/'replay.json'),
                        PGDERIVE_FAST_REPORT=str(output/'engine.json'))
-            report['steps'].append(execute([binary, COLD_TEST, '--exact', '--ignored', '--nocapture'],
+            report['steps'].append(execute([binary, COLD_ROOT_TEST, '--exact', '--ignored', '--nocapture'],
                                            output, 'cold-roots', env, isolate_compilers=True))
-            validate_tests(output/'cold-roots.log', {COLD_TEST})
+            validate_tests(output/'cold-roots.log', {COLD_ROOT_TEST})
             report['steps'].append(execute([binary, REPLAY, '--exact', '--nocapture'],
                                            output, 'engine-replay', env, isolate_compilers=True))
             validate_tests(output/'engine-replay.log', {REPLAY})

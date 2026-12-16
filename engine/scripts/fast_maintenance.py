@@ -6,7 +6,7 @@ from fast_endurance import assess_report
 from fast_replay import LIFECYCLE, endurance
 from performance.common import sha256
 
-COLD_TEST = 'engine::trace::window_tests::report_cold_root_scaling'
+COLD_ROOT_TEST = 'engine::trace::window_tests::report_cold_root_scaling'
 REVISION = 'maintenance-v1'
 SIZES = (100, 1000, 10000)
 

@@ -85,6 +85,7 @@ def qualify(output, command):
         victim.abort()
         progress = json.loads(fixture.sql(f'SELECT row_to_json(p) FROM {fixture.name}.pgderive_progress p'))
         slot = ready['slot']
+        wait_sql(fixture, f"SELECT count(*) FROM pg_replication_slots WHERE slot_name='{slot}' AND NOT active")
         fixture.sql(f"SELECT pg_replication_slot_advance('{slot}','{progress['end_lsn']}')")
         rejected = fixture.start(command, 'lost-wal-rejected')
         rejected.process.wait(timeout=60)
