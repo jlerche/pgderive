@@ -151,12 +151,17 @@ async fn bootstrap(
     }
     query.prepare_bootstrap_unprotected(workspace).await
 }
-fn replay_settings(
+async fn replay_settings(
     limits: crate::engine::execution::Limits,
 ) -> Result<crate::engine::plan::Settings> {
     let mut settings = settings();
     settings.block_rows = 4096;
     settings.limits = limits.validate()?;
+    if let Some(path) = std::env::var_os("PGDERIVE_FAST_CACHE_CONFIG") {
+        let config: crate::engine::reader::CacheConfig =
+            serde_json::from_slice(&std::fs::read(path)?)?;
+        settings.encoded_cache = Some(Arc::new(config.open_with_capacity(None, None).await?));
+    }
     Ok(settings)
 }
 async fn verify_snapshot(
@@ -235,7 +240,7 @@ async fn run(
     config: lifecycle::Config,
 ) -> Result<serde_json::Value> {
     let semantics::Binding { native, compiled } = semantics::bind(&case)?;
-    let mut settings = replay_settings(limits)?;
+    let mut settings = replay_settings(limits).await?;
     let store = Arc::new(crate::engine::tests::store::Store::unpaced());
     settings.store = store.clone();
     let mut query = program::relational::build_committed(&native, &compiled, &settings)?;
@@ -316,6 +321,10 @@ async fn fast_replay() -> Result<()> {
     };
     let suite = parse(&text)?;
     drop(text);
+    ensure!(
+        suite.cases.len() == 1 || std::env::var_os("PGDERIVE_FAST_CACHE_CONFIG").is_none(),
+        "an encoded cache directory requires a single replay case"
+    );
     let mut reports = Vec::new();
     for case in suite.cases {
         reports.push(run(case, suite.limits, suite.lifecycle).await?);

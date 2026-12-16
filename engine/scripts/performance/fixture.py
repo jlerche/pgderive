@@ -14,7 +14,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from urllib.parse import urlencode
 
-from common import QUERY, ROOT, RW_IMAGE, S3_IMAGE, docker, save, wait
+from common import QUERY, ROOT, RW_IMAGE, S3_IMAGE, docker, encoded_cache, save, wait
 
 
 def free_port():
@@ -169,6 +169,9 @@ class Fixture:
             if before not in template:
                 raise ValueError('Configuration template changed: ' + before)
             template = template.replace(before, after)
+        if getattr(self.args, 'encoded_cache', False):
+            template += '\n[encoded_cache]\n' + ''.join(
+                f'{key} = {json.dumps(value)}\n' for key, value in encoded_cache(self.directory).items())
         config = self.directory / 'pgderive.toml'
         config.write_text(template + '\n[worker.query]\nsql = ' + json.dumps(QUERY) + '\n')
         self.engine_config = effective_worker_config(config.read_text())

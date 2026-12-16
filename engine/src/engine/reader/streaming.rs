@@ -302,6 +302,14 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             if block.pack == index {
                 block.offset =
                     block.offset.checked_add(offset).context("shared pack offset overflow")?;
+                if let Some(cache) = &self.cache.encoded {
+                    let range = block.range()?;
+                    let bytes = uploaded
+                        .get(usize::try_from(range.start)?..usize::try_from(range.end)?)
+                        .context("block exceeds uploaded pack")?;
+                    super::work::spend(bytes.len()).await;
+                    cache.insert(&ObjectBatch::encoded_key(block), bytes.to_vec());
+                }
             }
         }
         pack.path = self.data_pack_path(pack.digest());

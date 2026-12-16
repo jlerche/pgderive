@@ -361,6 +361,18 @@ python3 scripts/performance/logical_soak.py --reuse artifacts/fast-validation/gr
   --output artifacts/fast-validation/growth-next
 ```
 
+Pass `--encoded-cache` to either `logical_soak.py` or `soak.py` to measure the
+optional Foyer tier. Each new run starts with a private empty cache in its
+output directory, with a 4 MiB weighted memory tier and 256 MiB of local disk.
+Worker restarts reuse that directory. Live workers reserve the weighted tier
+from the existing tenant and process pool. This excludes transient copies and
+Foyer’s separate 16 MiB write buffer pool and 16 MiB queue threshold.
+The unpaced replay has no worker pool and cannot qualify worker memory.
+Keep the trace fixed with `--reuse` when comparing cache settings. Foreground
+range counters exclude encoded-cache hits and local disk reads. Compare total
+CPU and latency as well as object requests. Neither harness enables the tier
+by default.
+
 The default covers 5,400 logical seconds at 1,000 changes per second.
 Use `--seconds 60` for a smoke test or `--workload updates` for churn.
 The generator finishes the transaction crossing the deadline. Each complete

@@ -120,9 +120,14 @@ disk_bytes = 268435456
 Use a dedicated directory per worker. Disk capacity must be a multiple of 16 MiB
 and at least 64 MiB. The existing execution cache limits still bound decoded
 blocks; the Foyer memory budget is additional. A directory lease prevents
-concurrent recovery/writes, including asynchronous cache shutdown. Cache hits are
-checked against the expected SHA-256; corrupt or failed cache reads fall back to
-object storage. Recovery always bypasses both cache tiers and verifies durable
+concurrent recovery/writes, including asynchronous cache shutdown.
+
+After a successful data pack PUT or byte-for-byte collision check, each writer
+seeds the cache with its own encoded blocks, including blocks at nonzero offsets
+in shared uploads. Publication can still fail. Unreferenced entries expire by
+normal cache eviction. The reader checks hits against the expected SHA-256
+and fetches from object storage on corrupt or failed cache reads.
+Recovery always bypasses both cache tiers and verifies durable
 objects before attaching shared caches. Cache contents are disposable and confer
 no authority to publish or acknowledge WAL. Omit this section to disable Foyer.
 

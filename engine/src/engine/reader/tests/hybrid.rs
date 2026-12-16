@@ -127,6 +127,42 @@ async fn reopen_scoped(settings: &CacheConfig, namespace: Option<&str>) -> Resul
 }
 
 #[tokio::test]
+async fn shared_upload_seeds_every_encoded_block_without_a_read_back() -> Result<()> {
+    use crate::engine::{
+        Batch,
+        reader::{BlockCache, ObjectBatch, packing},
+        tests::store::Store,
+    };
+    use std::sync::{Arc, atomic::Ordering};
+    let directory = tempfile::tempdir()?;
+    let settings = CacheConfig {
+        directory: directory.path().into(),
+        memory_bytes: 1024 * 1024,
+        disk_bytes: 64 * 1024 * 1024,
+    };
+    let encoded = Arc::new(settings.open_with_capacity(None, Some("tenant".into())).await?);
+    let cache = Arc::new(BlockCache::new(0, 0).with_encoded(Some(encoded.clone())));
+    let store = Arc::new(Store::unpaced());
+    let a = Batch::from_updates([((1_i64, 2_i64), -3)])?;
+    let b = Batch::from_updates([((3_i64, 4_i64), 5), ((7, 8), -1)])?;
+    let (left, right) = packing::scope(store.clone(), None, 2, async {
+        tokio::try_join!(
+            ObjectBatch::write_resident(store.clone(), &a, "left", (None, 1), cache.clone()),
+            ObjectBatch::write_resident(store.clone(), &b, "right", (None, 1), cache.clone())
+        )
+    })
+    .await?;
+    assert_eq!(left.leaf(0).await?.pack, right.leaf(1).await?.pack);
+    let reads = store.reads.load(Ordering::SeqCst);
+    assert_eq!(left.read(0).await?, a.shared_entries());
+    assert_eq!(right.read(0).await?.as_slice(), &[((3, 4), 5)]);
+    assert_eq!(right.read(1).await?.as_slice(), &[((7, 8), -1)]);
+    assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    encoded.cache.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn point_prefetch_respects_encoded_cache_without_redundant_object_reads() -> Result<()> {
     use crate::engine::{
         Batch,

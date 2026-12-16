@@ -550,7 +550,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             self.span.is_none() && leaf.dense_pack,
         )
     }
-    fn encoded_key(block: &Block<(K, V)>) -> String {
+    pub(super) fn encoded_key(block: &Block<(K, V)>) -> String {
         format!("json-zstd-block:{}", block.hash)
     }
     async fn encoded(&self, leaf: &Leaf<(K, V)>, read_ahead: bool) -> Result<Vec<u8>> {

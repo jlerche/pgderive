@@ -30,6 +30,9 @@ def docker(*args):
     return subprocess.check_output(['docker', *args], text=True).strip()
 
 
+def encoded_cache(directory):
+    return dict(directory=str((directory / 'encoded-cache').resolve()),
+                memory_bytes=4 * 1024**2, disk_bytes=256 * 1024**2)
 
 
 def growth_intervals(duration, width, warmup):

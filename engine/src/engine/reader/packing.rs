@@ -88,13 +88,11 @@ async fn drive(store: Arc<dyn ObjectStore>, mut queue: mpsc::Receiver<Request>) 
             }
             replies.push((request.reply, offset));
         }
-        let mut result =
-            upload(&store, bytes).await.map_err(|error| UploadFailure(Arc::new(error)));
+        let result = upload(&store, bytes).await.map_err(|error| UploadFailure(Arc::new(error)));
         for (reply, offset) in replies {
-            let response = result
-                .as_mut()
-                .map(|(pack, bytes)| (pack.clone(), offset, std::mem::take(bytes)))
-                .map_err(|error| error.clone());
+            // Each writer knows its own block boundaries. Bytes shares the
+            // uploaded allocation and its credit until the last writer drops it.
+            let response = result.clone().map(|(pack, bytes)| (pack, offset, bytes));
             let _closed = reply.send(response);
         }
         // Keep draining after failures so all sibling futures terminate, retaining

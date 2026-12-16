@@ -233,9 +233,12 @@ def execute(command, output, name, environment=None, *, isolate_compilers=False)
     return result
 
 
-def run_replay(binary, output, *, isolate_compilers=False):
+def run_replay(binary, output, *, isolate_compilers=False, cache_config=None):
     env = dict(os.environ, PGDERIVE_FAST_REPLAY=str(output/'replay.json'),
                PGDERIVE_FAST_REPORT=str(output/'engine.json'))
+    env.pop('PGDERIVE_FAST_CACHE_CONFIG', None)
+    if cache_config:
+        env['PGDERIVE_FAST_CACHE_CONFIG'] = str(cache_config)
     result = execute([binary, REPLAY, '--exact', '--nocapture'], output, 'engine-replay',
                      env, isolate_compilers=isolate_compilers)
     validate_tests(output/'engine-replay.log', {REPLAY})

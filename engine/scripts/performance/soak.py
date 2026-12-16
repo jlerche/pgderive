@@ -527,6 +527,7 @@ def cleanup_owned(fixture, traffic, sampler, success):
 
 def arguments():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--encoded-cache',action='store_true')
     parser.add_argument('--binary',type=pathlib.Path,required=True)
     parser.add_argument('--output',type=pathlib.Path,required=True)
     parser.add_argument('--qualification',choices=['growth','churn','recovery'],required=True)
