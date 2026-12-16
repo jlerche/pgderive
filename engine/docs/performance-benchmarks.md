@@ -349,6 +349,38 @@ logical time. This is component testing, not a simulation of PostgreSQL or a cla
 about real freshness. The upload timeout test checks task ownership/cancellation;
 the live harness checks durable protection and acknowledgement.
 
+### Logical-time aggregate soak
+
+For storage and growing-state work, run the live mixed transaction generator
+through the optimized compiled SQL replay. From `engine/`, use a new output
+directory each time.
+
+```sh
+python3 scripts/performance/logical_soak.py --output artifacts/fast-validation/growth-base
+python3 scripts/performance/logical_soak.py --reuse artifacts/fast-validation/growth-base \
+  --output artifacts/fast-validation/growth-next
+```
+
+The default covers 5,400 logical seconds at 1,000 changes per second.
+Use `--seconds 60` for a smoke test or `--workload updates` for churn.
+The generator finishes the transaction crossing the deadline. Each complete
+transaction advances paused Tokio time by one millisecond per source change.
+The harness checks the initial and final COUNT/SUM against SQLite, captures
+signed old and new rows, drives the engine's real flush and compaction paths,
+and checks cold restore. `foreground.json` gives five-minute read deltas,
+`summary.json` separates wall time and logical time, and `engine.json`
+records per-transaction counters. Reuse checks the input and generator hashes.
+A 90-minute run writes about 950 MiB including the binary. The replay reads
+the entire trace into memory. Allow for much larger files and RAM use when
+increasing the duration.
+
+This component run uses one tick per transaction and an in-memory object store.
+It omits adaptive live batching, PostgreSQL CDC, publication and real network
+delays. Its process memory includes the trace, oracle, report and storage.
+Reserve paced soaks for final validation of RSS, WAL, latency and durability.
+
+### Growth mode
+
 Growth mode preloads 1,000, 8,000 and 32,000 groups, compacts and cold-restores them,
 then runs eight warmup updates and 32 measured updates per case, with three repeats
 per size. It uses the same replay engine and application oracle. Reported

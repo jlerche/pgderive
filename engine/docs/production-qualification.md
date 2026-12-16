@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**90/100 at revision `08b3682`.** This is a
+**90/100 at revision `1b53e29`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -40,6 +40,36 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `1b53e29` (2026-12-16)
+
+The full gate passed 1,042 active engine tests and 968 worker checks with
+96.86% line coverage (`indexed-final-full.log`, `worker/run-XVkpZTgZ`).
+All seven optimized profiles passed (`fast-validation/indexed-final-*`).
+Growing maintenance used 3,968 GETs and 29,986,912 bytes. Default growth,
+churn and recovery each passed 600,127 changes with safe acknowledgement,
+native equality and an empty journal. Both witnessed recoveries caught up
+within 2.38 seconds. All 16,547 publication samples stayed inside the four
+credit limits (`performance/indexed-{growth,churn,recovery}`).
+
+**Sustained growth still failed.** Compact point pages reduced 90-minute
+peak RSS from 156,688,384 to 114,806,784 bytes. The limit was 108,425,625.6.
+All nine native checks passed. Sink p95 rose from 29.94 to 171.04 ms against
+45.92 ms. The final ten sample intervals, including drain, fetched 17.29 times the requested foreground bytes.
+Processing, CPU, preparation, Class B, attempts and response bytes exceeded
+growth limits (`performance/indexed-sustained`).
+
+Two Tokio workers still missed the RSS bound (`indexed-two-sustained`).
+With the default thread count and `MALLOC_ARENA_MAX=2`, 90-minute churn
+passed and growth met its RSS limit, but growth medians rose from 84.96 to
+87.07 to 90.03 MiB in the final three windows. The longer diagnostic crossed
+250 ms sink p95 and was interrupted after 122 minutes to switch to logical
+replay. Partial evidence is preserved in `performance/indexed-arenas-growth180`.
+Neither runtime setting was adopted. A growth plateau remains unverified.
+
+For iteration use the [logical aggregate soak](performance-benchmarks.md#logical-time-aggregate-soak).
+The 5,400-second replay in `fast-validation/virtual-growth` ran in 166 seconds including export on a warm
+build and recorded 49,067 foreground GETs. It earns no live qualification credit.
 
 ## Qualification at `08b3682` (2026-12-15)
 

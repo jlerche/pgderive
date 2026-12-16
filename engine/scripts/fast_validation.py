@@ -233,6 +233,15 @@ def execute(command, output, name, environment=None, *, isolate_compilers=False)
     return result
 
 
+def run_replay(binary, output, *, isolate_compilers=False):
+    env = dict(os.environ, PGDERIVE_FAST_REPLAY=str(output/'replay.json'),
+               PGDERIVE_FAST_REPORT=str(output/'engine.json'))
+    result = execute([binary, REPLAY, '--exact', '--nocapture'], output, 'engine-replay',
+                     env, isolate_compilers=isolate_compilers)
+    validate_tests(output/'engine-replay.log', {REPLAY})
+    return result
+
+
 def test_binary(output, release):
     command = ['cargo', 'test', '--locked', '--lib', '--no-run', '--message-format=json']
     if release:
@@ -337,15 +346,11 @@ def main():
             workload = suite()
             (output/'replay.json').write_text(json.dumps(workload, ensure_ascii=False, separators=(',', ':')) + '\n')
             report['trace_sha256'] = validate_workload(output/'replay.json')
-            env = dict(os.environ, PGDERIVE_COLD_ROOT_REPORT=str(output/'cold-root-state.json'),
-                       PGDERIVE_FAST_REPLAY=str(output/'replay.json'),
-                       PGDERIVE_FAST_REPORT=str(output/'engine.json'))
+            env = dict(os.environ, PGDERIVE_COLD_ROOT_REPORT=str(output/'cold-root-state.json'))
             report['steps'].append(execute([binary, COLD_ROOT_TEST, '--exact', '--ignored', '--nocapture'],
                                            output, 'cold-roots', env, isolate_compilers=True))
             validate_tests(output/'cold-roots.log', {COLD_ROOT_TEST})
-            report['steps'].append(execute([binary, REPLAY, '--exact', '--nocapture'],
-                                           output, 'engine-replay', env, isolate_compilers=True))
-            validate_tests(output/'engine-replay.log', {REPLAY})
+            report['steps'].append(run_replay(binary, output, isolate_compilers=True))
             validate_report(output/'engine.json', workload['cases'])
             assessment = assess(output/'cold-root-state.json', output/'engine.json')
             save(output/'assessment.json', assessment)
@@ -490,9 +495,7 @@ def main():
                 limits.update(cache_bytes=args.cache_mib*1024**2, cache_entries=512)
             suite.write_text(json.dumps({'version': 2, 'limits': limits, 'lifecycle': LIFECYCLE, 'cases': cases}, ensure_ascii=False, separators=(',', ':')) + '\n')
             report['trace_sha256'] = sha256(suite)
-            env = dict(os.environ, PGDERIVE_FAST_REPLAY=str(suite), PGDERIVE_FAST_REPORT=str(output / 'engine.json'))
-            report['steps'].append(execute([binary, REPLAY, '--exact', '--nocapture'], output, 'engine-replay', env))
-            validate_tests(output/'engine-replay.log', {REPLAY})
+            report['steps'].append(run_replay(binary, output))
             validate_report(output/'engine.json', cases)
             if args.mode == 'endurance':
                 from fast_endurance import assess
