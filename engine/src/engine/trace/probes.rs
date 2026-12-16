@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, sync::Arc};
 // Limit simultaneous selected-run GETs, including oversized single-row pages.
 pub(super) use crate::engine::reader::READ_CONCURRENCY;
 
+type PageSlot<K, V> = Option<Box<SelectedBlock<K, V>>>;
+
 /// Key probes retaining one reusable verified head per distinct reader.
 ///
 /// Repeated reader occurrences keep their full weighted multiplicity.
@@ -29,7 +31,9 @@ pub struct KeyProbes<K: BatchData, V: BatchData> {
 )]
 pub(crate) struct PreparedKey<K: BatchData, V: BatchData> {
     key: Arc<KeyIdentity<K>>,
-    pages: Vec<Option<SelectedBlock<K, V>>>,
+    // A rejected run needs one empty slot. SelectedBlock::charge includes
+    // the separately allocated descriptor and its owned tuple fences.
+    pages: Vec<PageSlot<K, V>>,
     complete: Option<PointRows<K, V>>,
     ticket: Option<super::cache::Ticket>,
     collector_limit: usize,
@@ -40,7 +44,7 @@ impl<K: BatchData, V: BatchData> PreparedKey<K, V> {
         let initial = self
             .pages
             .capacity()
-            .checked_mul(std::mem::size_of::<Option<SelectedBlock<K, V>>>())
+            .checked_mul(std::mem::size_of::<PageSlot<K, V>>())
             .and_then(|slots| slots.checked_add(key))
             .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Self>()))
             .context("prepared key slot charge overflow")?;
@@ -118,7 +122,7 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         for run in &self.runs {
             let page =
                 if let ProbeRun::Object(batch) = run { batch.key_page(key).await? } else { None };
-            pages.push(page);
+            pages.push(page.map(Box::new));
         }
         Ok(PreparedKey {
             key: identity,
@@ -217,7 +221,7 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         let length = runs.len().min(heads.len()).min(pages.len());
         let selected = stream::iter(0..length)
             .map(|index| {
-                Self::select(&runs[index], heads[index].as_ref(), key, pages[index].as_ref())
+                Self::select(&runs[index], heads[index].as_ref(), key, pages[index].as_deref())
             })
             .buffered(READ_CONCURRENCY)
             .try_collect::<Vec<_>>()
@@ -294,6 +298,17 @@ mod retention_tests {
         }
         let trace = TraceSnapshot::from_runs(runs, 1, 1)?;
         let mut probes = trace.probes();
+        let empty = probes.prepare_key(&9, 0).await?;
+        let hit = probes.prepare_key(&2, 0).await?;
+        assert_eq!(empty.pages.iter().flatten().count(), 0);
+        assert_eq!(
+            empty.charge()?,
+            std::mem::size_of_val(&empty)
+                + empty.key.charge()
+                + empty.pages.capacity() * std::mem::size_of::<usize>()
+        );
+        let page = hit.pages[2].as_ref().ok_or_else(|| anyhow::anyhow!("missing page"))?;
+        assert_eq!(hit.charge()?, empty.charge()? + page.charge()?);
         for key in 0..7 {
             let cursor = probes.cursor_releasing_unselected(&key).await?;
             assert_eq!(cursor.current(), Some((&key, &key, 1)));
