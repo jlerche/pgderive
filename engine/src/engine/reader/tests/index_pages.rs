@@ -291,12 +291,12 @@ async fn generated_index_frames_authenticate_qualified_locations_and_cold_reopen
     .await?;
     let before = cache.stats()?.index_reads;
     let root = object.index.node.as_ref().context("missing index address")?;
-    let left = cache.index.read(&object.store, &pack, root, true).await?;
+    let left = cache.read_index(&object.store, &pack, root, true).await?;
     pack = other.index.pack.clone().context("missing other pack")?;
     pack.path = other.reference().child_path(&pack.path);
     let other_root = other.index.node.as_ref().context("missing other address")?;
     assert_ne!(root.hash, other_root.hash);
-    let right = cache.index.read(&other.store, &pack, other_root, true).await?;
+    let right = cache.read_index(&other.store, &pack, other_root, true).await?;
     assert!(!Arc::ptr_eq(&left, &right));
     for key in [0_i64, 31, 128, 255] {
         assert_eq!(object.tuple_weight(&(key, key * 2)).await?, 1);

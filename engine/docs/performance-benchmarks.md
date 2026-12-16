@@ -368,8 +368,9 @@ Worker restarts reuse that directory. Live workers reserve 5.5 MiB from the
 existing tenant and process pool for this tier and [write staging](multi-tenant-worker.md).
 The reservation excludes transient copies, concurrent queue overshoot and disk indexes.
 The unpaced replay has no worker pool and cannot qualify worker memory.
-Keep the trace fixed with `--reuse` when comparing cache settings. Foreground
-range counters exclude encoded-cache hits and local disk reads. Compare total
+Keep the trace fixed with `--reuse` when comparing cache settings. Requested
+compressed bytes include encoded-cache hits. GETs and fetched bytes count
+only object storage traffic. Compare total
 CPU and latency as well as object requests. Neither harness enables the tier
 by default.
 

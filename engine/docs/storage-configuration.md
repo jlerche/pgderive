@@ -125,9 +125,9 @@ shutdown. A key and payload larger than 252 KiB combined bypass this tier.
 Decoded blocks have a separate execution cache limit. A directory lease prevents
 concurrent recovery/writes, including asynchronous cache shutdown.
 
-After a successful data pack PUT or byte-for-byte collision check, each writer
-seeds the cache with its own encoded blocks, including blocks at nonzero offsets
-in shared uploads. Publication can still fail. Unreferenced entries expire by
+After a successful data or index pack PUT or byte-for-byte collision check, each writer
+seeds the cache with encoded blocks and index frames, including blocks at
+nonzero offsets in shared uploads. Publication can still fail. Unreferenced entries expire by
 normal cache eviction. The reader checks hits against the expected SHA-256
 and fetches from object storage on corrupt or failed cache reads.
 Recovery always bypasses both cache tiers and verifies durable

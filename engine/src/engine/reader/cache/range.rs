@@ -204,6 +204,31 @@ impl Ranges {
     ) -> Result<Vec<u8>> {
         self.read_with(store, pack, range, true).await
     }
+    pub(in crate::engine::reader) async fn cached(
+        &self,
+        blocks: &super::BlockCache,
+        pack: &Pack,
+        range: &Range<u64>,
+        digest: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some(cache) = &blocks.encoded else { return Ok(None) };
+        // An ordinary cursor can own a scan window but still seed shared blocks.
+        let private = self.scan && !blocks.admits_encoded();
+        if private && let Some(bytes) = self.resident_block(pack, range)? {
+            if !crate::engine::reader::format::hash_matches(&bytes, digest) {
+                self.invalidate(pack, range)?;
+                anyhow::bail!("cached scan checksum mismatch");
+            }
+            return Ok(Some(bytes));
+        }
+        let bytes = if private { cache.scan(digest).await } else { cache.get(digest).await };
+        if let Some(hit) = &bytes {
+            let length = range.end - range.start;
+            self.metrics.requested(self.scan, length);
+            ensure!(u64::try_from(hit.len())? == length, "encoded range length mismatch");
+        }
+        Ok(bytes)
+    }
     pub(in crate::engine::reader) async fn read_with(
         &self,
         store: &Arc<dyn ObjectStore>,

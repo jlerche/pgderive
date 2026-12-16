@@ -3,14 +3,19 @@ use crate::engine::reader::format::hash;
 use anyhow::{Result, bail};
 use std::time::Duration;
 
-#[tokio::test]
-async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
+fn fixture() -> Result<(tempfile::TempDir, CacheConfig)> {
     let directory = tempfile::tempdir()?;
     let settings = CacheConfig {
         directory: directory.path().into(),
         memory_bytes: 1024 * 1024,
         disk_bytes: 64 * 1024 * 1024,
     };
+    Ok((directory, settings))
+}
+
+#[tokio::test]
+async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
+    let (_directory, settings) = fixture()?;
     let cache = settings.open_with_capacity(None, None).await?;
     assert!(settings.open_with_capacity(None, None).await.is_err());
     let payload = vec![42; 1024];
@@ -29,6 +34,8 @@ async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
     // No explicit close: the directory lease must survive asynchronous drop.
     drop(cache);
     let reopened = reopen(&settings).await?;
+    assert_eq!(reopened.scan(&digest).await, Some(payload.clone()));
+    assert_eq!(reopened.cache.memory().entries(), 0);
     assert_eq!(reopened.get(&digest).await, Some(payload));
     reopened.cache.close().await?;
     drop(reopened);
@@ -42,12 +49,8 @@ async fn disk_reopen_integrity_and_exclusive_shutdown() -> Result<()> {
 
 #[tokio::test]
 async fn large_entries_cannot_overcommit_the_smallest_memory_tier() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let settings = CacheConfig {
-        directory: directory.path().into(),
-        memory_bytes: super::IO_BYTES,
-        disk_bytes: 64 * 1024 * 1024,
-    };
+    let (_directory, mut settings) = fixture()?;
+    settings.memory_bytes = super::IO_BYTES;
     let cache = settings.open_with_capacity(None, None).await?;
     for byte in 0..16 {
         let payload = vec![byte; 192 * 1024];
@@ -69,12 +72,7 @@ async fn disk_hit_never_masks_missing_or_corrupt_durable_state() -> Result<()> {
     };
     use object_store::{ObjectStore, ObjectStoreExt as _, memory::InMemory, path::Path};
     use std::sync::Arc;
-    let directory = tempfile::tempdir()?;
-    let settings = CacheConfig {
-        directory: directory.path().into(),
-        memory_bytes: 1024 * 1024,
-        disk_bytes: 64 * 1024 * 1024,
-    };
+    let (_directory, settings) = fixture()?;
     let encoded = Arc::new(settings.open_with_capacity(None, None).await?);
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let batch = Batch::from_updates([((1_i64, "payload".repeat(100)), 3)])?;
@@ -160,12 +158,7 @@ async fn shared_upload_seeds_every_encoded_block_without_a_read_back() -> Result
         tests::store::Store,
     };
     use std::sync::{Arc, atomic::Ordering};
-    let directory = tempfile::tempdir()?;
-    let settings = CacheConfig {
-        directory: directory.path().into(),
-        memory_bytes: 1024 * 1024,
-        disk_bytes: 64 * 1024 * 1024,
-    };
+    let (_directory, settings) = fixture()?;
     let encoded = Arc::new(settings.open_with_capacity(None, Some("tenant".into())).await?);
     let cache = Arc::new(BlockCache::new(0, 0).with_encoded(Some(encoded.clone())));
     let store = Arc::new(Store::unpaced());
@@ -184,6 +177,7 @@ async fn shared_upload_seeds_every_encoded_block_without_a_read_back() -> Result
     assert_eq!(right.read(0).await?.as_slice(), &[((3, 4), 5)]);
     assert_eq!(right.read(1).await?.as_slice(), &[((7, 8), -1)]);
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    assert!(cache.stats()?.foreground_io.requested_bytes > 0);
     encoded.cache.close().await?;
     Ok(())
 }
@@ -197,16 +191,8 @@ async fn point_prefetch_respects_encoded_cache_without_redundant_object_reads() 
         trace::{Run, TraceSnapshot},
     };
     use std::sync::{Arc, atomic::Ordering};
-    let directory = tempfile::tempdir()?;
-    let encoded = Arc::new(
-        CacheConfig {
-            directory: directory.path().into(),
-            memory_bytes: 1024 * 1024,
-            disk_bytes: 64 * 1024 * 1024,
-        }
-        .open_with_capacity(None, None)
-        .await?,
-    );
+    let (_directory, settings) = fixture()?;
+    let encoded = Arc::new(settings.open_with_capacity(None, None).await?);
     let store = Arc::new(Store::unpaced());
     let reference = ObjectBatch::write(
         store.clone(),
@@ -252,12 +238,7 @@ async fn point_prefetch_respects_encoded_cache_without_redundant_object_reads() 
 
 #[tokio::test]
 async fn persisted_cache_reuse_never_crosses_tenant_or_catalog_scope() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let settings = CacheConfig {
-        directory: directory.path().into(),
-        memory_bytes: 1024 * 1024,
-        disk_bytes: 64 * 1024 * 1024,
-    };
+    let (_directory, settings) = fixture()?;
     let bytes = vec![42; 1024];
     let digest = hash(&bytes);
     let alice = reopen_scoped(&settings, Some("alice/catalog-a")).await?;
@@ -274,5 +255,51 @@ async fn persisted_cache_reuse_never_crosses_tenant_or_catalog_scope() -> Result
     let alice = reopen_scoped(&settings, Some("alice/catalog-a")).await?;
     assert_eq!(alice.get(&digest).await, Some(bytes));
     alice.cache.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn packed_index_reuses_encoded_frames_and_repairs_corrupt_hits() -> Result<()> {
+    use crate::engine::{
+        Batch,
+        reader::{BlockCache, ObjectBatch},
+        tests::store::Store,
+    };
+    use std::sync::Arc;
+    let (_directory, settings) = fixture()?;
+    let store = Arc::new(Store::unpaced());
+    let input = Batch::from_updates((0..32_i64).map(|key| ((key, "x".repeat(1024)), 1)))?;
+    let encoded = Arc::new(settings.open_with_capacity(None, None).await?);
+    // One byte disables both decoded and compressed index retention.
+    let cache = Arc::new(BlockCache::new(1, 1).with_encoded(Some(encoded.clone())));
+    let object =
+        ObjectBatch::write_resident(store.clone(), &input, "disk-index", (None, 1), cache).await?;
+    assert!(object.index.pack.is_some());
+    let reference = object.reference().clone();
+    drop(object);
+    encoded.cache.close().await?;
+    drop(encoded);
+    let encoded = Arc::new(reopen(&settings).await?);
+    let cache = Arc::new(BlockCache::new(1, 1).with_encoded(Some(encoded.clone())));
+    let mut object = ObjectBatch::<i64, String>::open_with_cache(
+        store,
+        reference,
+        "disk-index",
+        BlockCache::scan(cache.clone()),
+    )
+    .await?;
+    assert_eq!(object.read(31).await?.as_slice(), &[((31, "x".repeat(1024)), 1)]);
+    assert_eq!(encoded.cache.memory().entries(), 0);
+    assert_eq!(cache.stats()?.scan_io.gets, 0);
+    object.share_cache(cache.clone());
+    assert_eq!(object.leaf(31).await?.block.first, (31, "x".repeat(1024)));
+    assert!(cache.stats()?.index_requested_bytes > 0);
+    assert_eq!(cache.stats()?.index_reads, 0);
+    let Some(root) = &object.index.node else { bail!("missing index") };
+    encoded.insert(&root.hash, b"corrupt");
+    assert_eq!(object.leaf(31).await?.block.first, (31, "x".repeat(1024)));
+    assert_eq!(cache.stats()?.index_reads, 1);
+    assert!(encoded.get(&root.hash).await.is_some());
+    encoded.cache.close().await?;
     Ok(())
 }

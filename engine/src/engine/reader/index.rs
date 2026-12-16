@@ -420,43 +420,6 @@ impl Cache {
             requested_bytes: io.requested_bytes,
         })
     }
-    pub(super) async fn read<T: Sync>(
-        &self,
-        store: &std::sync::Arc<dyn object_store::ObjectStore>,
-        pack: &Pack,
-        address: &Address<T>,
-        full_scan: bool,
-    ) -> Result<std::sync::Arc<Vec<u8>>> {
-        use object_store::ObjectStoreExt as _;
-        address.validate(pack.bytes)?;
-        let digest = &address.hash;
-        let length = address.length;
-        let range = address.offset..address.offset + length;
-        if let Some(scan) = &self.scan {
-            // Branches follow the leaves in a pack. On multi-window scans
-            // read them exactly so they don't evict sequential leaf data.
-            let read_ahead = full_scan
-                && (address.depth == 0
-                    || pack.bytes <= u64::try_from(super::cache::range::WINDOW_BYTES)?);
-            let bytes = scan.read_with(store, pack, range.clone(), read_ahead).await?;
-            if u64::try_from(bytes.len())? != length || !hash_matches(&bytes, digest) {
-                scan.invalidate(pack, &range)?;
-                anyhow::bail!("index frame checksum/length mismatch");
-            }
-            return Ok(std::sync::Arc::new(bytes));
-        }
-        self.metrics.requested(false, length);
-        if let Some(bytes) = self.frame(address) {
-            return Ok(bytes);
-        }
-        self.metrics.fetching(false);
-        let bytes =
-            store.get_range(&object_store::path::Path::from(pack.path.clone()), range).await?;
-        self.metrics.fetched(false, u64::try_from(bytes.len())?);
-        let bytes = std::sync::Arc::new(bytes.to_vec());
-        self.frames.insert(digest, length, bytes.clone())?;
-        Ok(bytes)
-    }
     pub(super) fn frame<T>(&self, address: &Address<T>) -> Option<std::sync::Arc<Vec<u8>>> {
         self.frames.get(&address.hash, address.length)
     }
@@ -563,6 +526,59 @@ impl Cache {
         Ok(())
     }
 }
+impl super::BlockCache {
+    pub(super) async fn read_index<T: Sync>(
+        &self,
+        store: &std::sync::Arc<dyn object_store::ObjectStore>,
+        pack: &Pack,
+        address: &Address<T>,
+        full_scan: bool,
+    ) -> Result<std::sync::Arc<Vec<u8>>> {
+        use object_store::ObjectStoreExt as _;
+        address.validate(pack.bytes)?;
+        let digest = &address.hash;
+        let length = address.length;
+        let range = address.offset..address.offset + length;
+        if let Some(scan) = &self.index.scan {
+            // Branches follow the leaves in a pack. On multi-window scans
+            // read them exactly so they don't evict sequential leaf data.
+            let read_ahead = full_scan
+                && (address.depth == 0
+                    || pack.bytes <= u64::try_from(super::cache::range::WINDOW_BYTES)?);
+            if let Some(bytes) = scan.cached(self, pack, &range, digest).await? {
+                return Ok(std::sync::Arc::new(bytes));
+            }
+            let bytes = scan.read_with(store, pack, range.clone(), read_ahead).await?;
+            if u64::try_from(bytes.len())? != length || !hash_matches(&bytes, digest) {
+                scan.invalidate(pack, &range)?;
+                anyhow::bail!("index frame checksum/length mismatch");
+            }
+            return Ok(std::sync::Arc::new(bytes));
+        }
+        self.index.metrics.requested(false, length);
+        if let Some(bytes) = self.index.frame(address) {
+            return Ok(bytes);
+        }
+        if let Some(cache) = &self.encoded
+            && let Some(bytes) = cache.get(digest).await
+        {
+            let bytes = std::sync::Arc::new(bytes);
+            self.index.frames.insert(digest, length, bytes.clone())?;
+            return Ok(bytes);
+        }
+        self.index.metrics.fetching(false);
+        let bytes =
+            store.get_range(&object_store::path::Path::from(pack.path.clone()), range).await?;
+        self.index.metrics.fetched(false, u64::try_from(bytes.len())?);
+        let bytes = std::sync::Arc::new(bytes.to_vec());
+        self.index.frames.insert(digest, length, bytes.clone())?;
+        if let Some(cache) = &self.encoded {
+            cache.insert(digest, &bytes);
+        }
+        Ok(bytes)
+    }
+}
+
 impl<T: Serialize> Node<T> {
     pub(super) fn validate_inline(&self, address: &Address<T>) -> Result<Address<&T>> {
         address.validate(address.length)?;
@@ -601,11 +617,12 @@ impl<T: Ord + Clone + Serialize> Root<T> {
 }
 
 pub(super) async fn warm<K: BatchData, V: BatchData>(
-    cache: &Cache,
+    blocks: &super::BlockCache,
     root: &Root<(K, V)>,
     packed: &[u8],
 ) -> Result<()> {
     let Some(pack) = &root.pack else { return Ok(()) };
+    let cache = &blocks.index;
     let mut head = None;
     let mut pending = root.node.clone().into_iter().collect::<Vec<_>>();
     while let Some(address) = pending.pop() {
@@ -617,6 +634,9 @@ pub(super) async fn warm<K: BatchData, V: BatchData>(
         let bytes = packed.get(start..end).context("missing generated index node")?;
         super::work::spend(bytes.len()).await;
         cache.frames.insert(&address.hash, address.length, std::sync::Arc::new(bytes.to_vec()))?;
+        if let Some(encoded) = &blocks.encoded {
+            encoded.insert(&address.hash, bytes);
+        }
         let is_head = address.offset.checked_add(address.length) == Some(pack.bytes);
         if address.depth == 0 && !is_head {
             continue;

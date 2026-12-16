@@ -100,14 +100,32 @@ impl EncodedCache {
         self.cache.contains(&self.key(key))
     }
 
+    // A private scan must not fill the shared memory tier with disk promotions.
+    pub(super) async fn scan(&self, digest: &str) -> Option<Vec<u8>> {
+        let key = self.key(digest);
+        let bytes = if let Some(hit) = self.cache.memory().get(&key) {
+            hit.value().clone()
+        } else {
+            match self.cache.storage().load(&key).await.ok()? {
+                foyer::Load::Entry { value, .. } => value,
+                foyer::Load::Piece { piece, .. } => piece.value().clone(),
+                foyer::Load::Throttled | foyer::Load::Miss => return None,
+            }
+        };
+        self.checked(&key, digest, bytes)
+    }
+
     pub(super) async fn get(&self, digest: &str) -> Option<Vec<u8>> {
         let key = self.key(digest);
         let entry = self.cache.get(&key).await.ok().flatten()?;
-        if !hash_matches(entry.value(), digest) {
-            self.cache.remove(&key);
+        self.checked(&key, digest, entry.value().clone())
+    }
+    fn checked(&self, key: &str, digest: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
+        if !hash_matches(&bytes, digest) {
+            self.cache.remove(key);
             return None;
         }
-        Some(entry.value().clone())
+        Some(bytes)
     }
     pub(super) fn insert(&self, key: &str, value: &[u8]) {
         let key = self.key(key);

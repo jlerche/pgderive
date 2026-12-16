@@ -156,9 +156,10 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
                 Authenticated::from_validated(Arc::new(node), address).map(Arc::new)
             })
             .transpose()?;
-        super::index::warm(&cache.index, &root, &packed).await?;
         if let Some(pack) = &root.pack {
-            super::bounded::put(store, &pack.path, bytes::Bytes::from_owner(packed)).await?;
+            let packed =
+                super::bounded::put(store, &pack.path, bytes::Bytes::from_owner(packed)).await?;
+            super::index::warm(cache, &root, &packed).await?;
         }
         super::work::spend(index.len()).await;
         let digest = hash(&index);
@@ -330,7 +331,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let mut qualified = pack.clone();
         qualified.path = self.reference.child_path(&pack.path);
         let bytes =
-            self.cache.index.read(&self.store, &qualified, address, self.span.is_none()).await?;
+            self.cache.read_index(&self.store, &qualified, address, self.span.is_none()).await?;
         let decoded = super::compression::decode(&bytes)?;
         let node: Arc<Node<(K, V)>> = Arc::new(serde_json::from_slice(&decoded)?);
         let authenticated = Arc::new(Authenticated::new(node.clone(), address, pack.bytes)?);
@@ -553,32 +554,24 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     async fn encoded(&self, leaf: &Leaf<(K, V)>, read_ahead: bool) -> Result<Vec<u8>> {
         let block = &leaf.block;
         let range = block.range()?;
-        let cached = match &self.cache.encoded {
-            Some(cache) => cache.get(&block.hash).await,
-            None => None,
-        };
-        let bytes = if let Some(bytes) = cached {
-            bytes
+        let ranges = &self.cache.ranges;
+        if let Some(bytes) = ranges.cached(&self.cache, &leaf.pack, &range, &block.hash).await? {
+            return Ok(bytes);
+        }
+        let bytes = if let Some(hit) = self.cache.scan_cover(&leaf.pack, &range)? {
+            hit
         } else {
-            let bytes = if let Some(hit) = self.cache.scan_cover(&leaf.pack, &range)? {
-                hit
-            } else {
-                self.cache
-                    .ranges
-                    .read_with(&self.store, &leaf.pack, range.clone(), read_ahead)
-                    .await?
-            };
-            if !hash_matches(&bytes, &block.hash) {
-                self.cache.invalidate_block(&leaf.pack, &range)?;
-                anyhow::bail!("object block checksum mismatch");
-            }
-            if self.cache.admits_encoded()
-                && let Some(cache) = &self.cache.encoded
-            {
-                cache.insert(&block.hash, &bytes);
-            }
-            bytes
+            ranges.read_with(&self.store, &leaf.pack, range.clone(), read_ahead).await?
         };
+        if !hash_matches(&bytes, &block.hash) {
+            self.cache.invalidate_block(&leaf.pack, &range)?;
+            anyhow::bail!("object block checksum mismatch");
+        }
+        if self.cache.admits_encoded()
+            && let Some(cache) = &self.cache.encoded
+        {
+            cache.insert(&block.hash, &bytes);
+        }
         ensure!(u64::try_from(bytes.len())? == block.length, "object range length mismatch");
         Ok(bytes)
     }
