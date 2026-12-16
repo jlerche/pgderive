@@ -79,7 +79,7 @@ async fn disk_hit_never_masks_missing_or_corrupt_durable_state() -> Result<()> {
     let reference = ObjectBatch::write(store.clone(), &batch, "cache-fixture", 1).await?;
     let child = reference.dependencies(&store).await?[0].clone();
     let original = store.get(&Path::from(child.clone())).await?.bytes().await?;
-    let cache = Arc::new(BlockCache::new(0, 0).with_encoded(Some(encoded.clone())));
+    let cache = Arc::new(BlockCache::with_encoded(0, 0, Some(encoded.clone())));
     let object = ObjectBatch::<i64, String>::open_with_cache(
         store.clone(),
         reference.clone(),
@@ -92,7 +92,7 @@ async fn disk_hit_never_masks_missing_or_corrupt_durable_state() -> Result<()> {
     encoded.cache.close().await?;
     drop(encoded);
     let encoded = Arc::new(reopen(&settings).await?);
-    let cache = Arc::new(BlockCache::new(0, 0).with_encoded(Some(encoded.clone())));
+    let cache = Arc::new(BlockCache::with_encoded(0, 0, Some(encoded.clone())));
     let object = ObjectBatch::<i64, String>::open_with_cache(
         store.clone(),
         reference.clone(),
@@ -160,7 +160,7 @@ async fn shared_upload_seeds_every_encoded_block_without_a_read_back() -> Result
     use std::sync::{Arc, atomic::Ordering};
     let (_directory, settings) = fixture()?;
     let encoded = Arc::new(settings.open_with_capacity(None, Some("tenant".into())).await?);
-    let cache = Arc::new(BlockCache::new(0, 0).with_encoded(Some(encoded.clone())));
+    let cache = Arc::new(BlockCache::with_encoded(0, 0, Some(encoded.clone())));
     let store = Arc::new(Store::unpaced());
     let a = Batch::from_updates([((1_i64, 2_i64), -3)])?;
     let b = Batch::from_updates([((3_i64, 4_i64), 5), ((7, 8), -1)])?;
@@ -205,7 +205,7 @@ async fn point_prefetch_respects_encoded_cache_without_redundant_object_reads() 
         store.clone(),
         reference.clone(),
         "prefetch-encoded",
-        Arc::new(BlockCache::new(0, 0).with_encoded(Some(encoded.clone()))),
+        Arc::new(BlockCache::with_encoded(0, 0, Some(encoded.clone()))),
     )
     .await?;
     let mut cursor = warm.cursor().await?;
@@ -222,7 +222,7 @@ async fn point_prefetch_respects_encoded_cache_without_redundant_object_reads() 
         store.clone(),
         repacked,
         "prefetch-encoded",
-        Arc::new(BlockCache::new(16 * 1024 * 1024, 256).with_encoded(Some(encoded.clone()))),
+        Arc::new(BlockCache::with_encoded(16 * 1024 * 1024, 256, Some(encoded.clone()))),
     )
     .await?;
     let trace = TraceSnapshot::empty().append_validated(Run::Object(cold), 1)?;
@@ -270,17 +270,29 @@ async fn packed_index_reuses_encoded_frames_and_repairs_corrupt_hits() -> Result
     let store = Arc::new(Store::unpaced());
     let input = Batch::from_updates((0..32_i64).map(|key| ((key, "x".repeat(1024)), 1)))?;
     let encoded = Arc::new(settings.open_with_capacity(None, None).await?);
-    // One byte disables both decoded and compressed index retention.
-    let cache = Arc::new(BlockCache::new(1, 1).with_encoded(Some(encoded.clone())));
+    let cache = Arc::new(BlockCache::with_encoded(16 * 1024 * 1024, 256, Some(encoded.clone())));
     let object =
         ObjectBatch::write_resident(store.clone(), &input, "disk-index", (None, 1), cache).await?;
     assert!(object.index.pack.is_some());
+    let remote: Arc<dyn object_store::ObjectStore> = store.clone();
+    assert_eq!(object.cache.stats()?.index_encoded_entries, 0);
+    let dependencies = object.reference().dependencies(&remote).await?;
+    let pool = crate::engine::capacity::Pool::new(1, 1)?;
+    let mut constrained = object.clone();
+    constrained.share_cache(Arc::new(
+        BlockCache::with_encoded(1, 1, Some(encoded.clone()))
+            .with_capacity(Some((pool.tenant("gc"), pool.tenant("gc"))))?,
+    ));
+    assert!(constrained.resident_dependencies(&remote).await?.is_none());
+    assert_eq!(constrained.reference().dependencies(&remote).await?, dependencies);
+    drop(constrained);
+    assert_eq!(object.resident_dependencies(&remote).await?, Some(dependencies.clone()));
     let reference = object.reference().clone();
     drop(object);
     encoded.cache.close().await?;
     drop(encoded);
     let encoded = Arc::new(reopen(&settings).await?);
-    let cache = Arc::new(BlockCache::new(1, 1).with_encoded(Some(encoded.clone())));
+    let cache = Arc::new(BlockCache::with_encoded(1, 1, Some(encoded.clone())));
     let mut object = ObjectBatch::<i64, String>::open_with_cache(
         store,
         reference,
@@ -289,6 +301,7 @@ async fn packed_index_reuses_encoded_frames_and_repairs_corrupt_hits() -> Result
     )
     .await?;
     assert_eq!(object.read(31).await?.as_slice(), &[((31, "x".repeat(1024)), 1)]);
+    assert_eq!(object.resident_dependencies(&remote).await?, Some(dependencies));
     assert_eq!(encoded.cache.memory().entries(), 0);
     assert_eq!(cache.stats()?.scan_io.gets, 0);
     object.share_cache(cache.clone());
@@ -296,6 +309,8 @@ async fn packed_index_reuses_encoded_frames_and_repairs_corrupt_hits() -> Result
     assert!(cache.stats()?.index_requested_bytes > 0);
     assert_eq!(cache.stats()?.index_reads, 0);
     let Some(root) = &object.index.node else { bail!("missing index") };
+    encoded.insert(&root.hash, b"corrupt");
+    assert!(object.resident_dependencies(&remote).await?.is_none());
     encoded.insert(&root.hash, b"corrupt");
     assert_eq!(object.leaf(31).await?.block.first, (31, "x".repeat(1024)));
     assert_eq!(cache.stats()?.index_reads, 1);

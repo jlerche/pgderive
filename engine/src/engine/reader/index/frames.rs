@@ -3,6 +3,11 @@ use super::super::format::hash_matches;
 use anyhow::{Result, ensure};
 use std::sync::Arc;
 
+pub(super) fn verify(digest: &str, length: u64, bytes: &[u8]) -> Result<()> {
+    ensure!(u64::try_from(bytes.len())? == length, "index frame length mismatch");
+    ensure!(hash_matches(bytes, digest), "index frame checksum mismatch");
+    Ok(())
+}
 type Identity = (String, u64);
 #[derive(Debug)]
 pub(super) struct Frames {
@@ -33,8 +38,7 @@ impl Frames {
         self.cache.get(&(digest.into(), length)).map(|entry| entry.value().clone())
     }
     pub(super) fn insert(&self, digest: &str, length: u64, bytes: Arc<Vec<u8>>) -> Result<()> {
-        ensure!(u64::try_from(bytes.len())? == length, "index frame length mismatch");
-        ensure!(hash_matches(&bytes, digest), "index frame checksum mismatch");
+        verify(digest, length, &bytes)?;
         let identity = (digest.into(), length);
         if let Some(pool) = &self.capacity
             && !pool

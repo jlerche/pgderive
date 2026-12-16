@@ -42,28 +42,55 @@ impl ObjectRef {
         let path = self.child_path(&pack.path);
         let packed = super::bounded::get(store, &Path::from(path.clone()), pack.bytes).await?;
         ensure!(hash_matches(&packed, pack.digest()), "reachability index pack checksum mismatch");
-        walk(path, &pack, node, |address| {
-            let start = usize::try_from(address.offset)?;
-            let end = start
-                .checked_add(usize::try_from(address.length)?)
-                .context("reachability node range overflow")?;
-            Ok(Some(packed.get(start..end).context("reachability node exceeds packed index")?))
-        })
-        .await?
-        .context("missing reachability frame")
+        walk(path, &pack, node, Source::Packed(&packed))
+            .await?
+            .context("missing reachability frame")
     }
 }
 
 // Both cold and resident marks must traverse every physical leaf, even for a slice.
-async fn walk<T: serde::de::DeserializeOwned, B: std::ops::Deref>(
+enum Source<'a> {
+    Packed(&'a [u8]),
+    Cached(&'a super::BlockCache, &'a mut BTreeMap<u64, Arc<Vec<u8>>>),
+}
+impl Source<'_> {
+    async fn frame<T: Sync>(&mut self, address: &Address<T>) -> Result<Option<&[u8]>> {
+        let (cache, frames) = match self {
+            Self::Cached(cache, frames) => (cache, frames),
+            Self::Packed(packed) => {
+                let start = usize::try_from(address.offset)?;
+                let end = start
+                    .checked_add(usize::try_from(address.length)?)
+                    .context("reachability node range overflow")?;
+                return Ok(Some(
+                    packed.get(start..end).context("reachability node exceeds packed index")?,
+                ));
+            }
+        };
+        let data = match &cache.encoded {
+            Some(encoded) => encoded.scan(&address.hash).await.map(Arc::new),
+            None => cache.index.frame(address),
+        };
+        let Some(data) = data else { return Ok(None) };
+        ensure!(u64::try_from(data.len())? == address.length, "reachability frame length mismatch");
+        if cache.encoded.is_some()
+            && let Some(pool) = &cache.capacity
+            && !pool.try_admit(data.clone(), data.capacity().saturating_add(256))?
+        {
+            return Ok(None);
+        }
+        let std::collections::btree_map::Entry::Vacant(entry) = frames.entry(address.offset) else {
+            anyhow::bail!("duplicate index frame");
+        };
+        Ok(Some(entry.insert(data).as_slice()))
+    }
+}
+async fn walk<T: serde::de::DeserializeOwned + Send + Sync>(
     path: String,
     pack: &Pack,
     node: Address<T>,
-    mut frame: impl FnMut(&Address<T>) -> Result<Option<B>>,
-) -> Result<Option<Vec<String>>>
-where
-    B::Target: AsRef<[u8]>,
-{
+    mut source: Source<'_>,
+) -> Result<Option<Vec<String>>> {
     let mut dependencies = BTreeSet::from([path]);
     let mut pending = vec![node];
     let mut examined = 0_u64;
@@ -71,8 +98,7 @@ where
         examined = examined.checked_add(address.length).context("index traversal byte overflow")?;
         ensure!(examined <= pack.bytes, "index traversal exceeds physical metadata");
         address.validate(pack.bytes)?;
-        let Some(data) = frame(&address)? else { return Ok(None) };
-        let bytes = (*data).as_ref();
+        let Some(bytes) = source.frame(&address).await? else { return Ok(None) };
         super::work::spend(bytes.len()).await;
         ensure!(hash_matches(bytes, &address.hash), "reachability index page checksum mismatch");
         let decoded = super::compression::decode(bytes)?;
@@ -118,11 +144,12 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         };
         let node = self.index.node.clone().context("missing index root")?;
         let mut frames = BTreeMap::new();
-        let paths = walk(self.reference.child_path(&pack.path), pack, node, |address| {
-            let Some(data) = self.cache.index.frame(address) else { return Ok(None) };
-            ensure!(frames.insert(address.offset, data.clone()).is_none(), "duplicate index frame");
-            Ok(Some(data))
-        })
+        let paths = walk(
+            self.reference.child_path(&pack.path),
+            pack,
+            node,
+            Source::Cached(&self.cache, &mut frames),
+        )
         .await?;
         if paths.is_none() {
             return Ok(None);

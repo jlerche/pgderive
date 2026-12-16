@@ -150,6 +150,16 @@ impl BlockCache {
     /// decoded retention is disabled; enabled caches reserve bytes/4 for indexes.
     #[must_use]
     pub fn new(bytes: usize, entries: usize) -> Self {
+        Self::with_encoded(bytes, entries, None)
+    }
+
+    /// Use one storage tier for encoded frames, retaining the navigation budget.
+    #[must_use]
+    pub fn with_encoded(
+        bytes: usize,
+        entries: usize,
+        encoded: Option<Arc<super::EncodedCache>>,
+    ) -> Self {
         Self {
             capacity: None,
             pins: None,
@@ -159,6 +169,7 @@ impl BlockCache {
             index: Arc::new(super::index::Cache::new(
                 if bytes == 0 || entries == 0 { super::bounded::MAX_BYTES } else { bytes / 4 },
                 if bytes == 0 || entries == 0 { 17 } else { entries },
+                encoded.is_some(),
             )),
             ranges: Arc::new(range::Ranges::new(
                 bytes / 4,
@@ -169,12 +180,12 @@ impl BlockCache {
             parent: None,
             staged: false,
             state: Arc::new(Mutex::new(State::default())),
-            encoded: None,
+            encoded,
         }
     }
     #[cfg(test)]
     pub(crate) fn disable_index_retention(&mut self) {
-        self.index = Arc::new(super::index::Cache::new(0, 0));
+        self.index = Arc::new(super::index::Cache::new(0, 0, false));
     }
     /// Reuse foreground decoded blocks without admission or LRU promotion.
     /// Each cold scan owns bounded private data and index compressed windows;
@@ -264,12 +275,6 @@ impl BlockCache {
     }
     pub(crate) fn record_merge(&self, rows: usize) -> Result<()> {
         self.ranges.metrics.merged(rows)
-    }
-    /// Attach a shared Foyer cache for encoded immutable blocks.
-    #[must_use]
-    pub fn with_encoded(mut self, cache: Option<Arc<super::EncodedCache>>) -> Self {
-        self.encoded = cache;
-        self
     }
     /// Read usage including active pins and evicted live decoded blocks.
     ///

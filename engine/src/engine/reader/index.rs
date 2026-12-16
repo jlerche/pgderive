@@ -363,16 +363,14 @@ pub(super) struct Stats {
     pub(super) requested_bytes: u64,
 }
 impl Cache {
-    pub(super) fn new(bytes: usize, entries: usize) -> Self {
+    pub(super) fn new(bytes: usize, entries: usize, hybrid: bool) -> Self {
+        let decoded = if hybrid { bytes } else { bytes / 4 };
         Self {
             capacity: None,
-            bytes: bytes / 4,
+            bytes: decoded,
             entries,
             state: std::sync::Mutex::default(),
-            frames: frames::Frames::new(
-                bytes - bytes / 4,
-                ((bytes - bytes / 4) / 1024).max(entries),
-            ),
+            frames: frames::Frames::new(bytes - decoded, ((bytes - decoded) / 1024).max(entries)),
             scan: None,
             metrics: std::sync::Arc::default(),
             // Independent index reads in a probe batch can use the full hash byte.
@@ -539,14 +537,12 @@ impl super::BlockCache {
             return Ok(std::sync::Arc::new(bytes));
         }
         self.index.metrics.requested(false, length);
-        if let Some(bytes) = self.index.frame(address) {
-            return Ok(bytes);
-        }
-        if let Some(cache) = &self.encoded
-            && let Some(bytes) = cache.get(digest).await
-        {
-            let bytes = std::sync::Arc::new(bytes);
-            self.index.frames.insert(digest, length, bytes.clone())?;
+        if let Some(cache) = &self.encoded {
+            if let Some(bytes) = cache.get(digest).await {
+                ensure!(u64::try_from(bytes.len())? == length, "index frame length mismatch");
+                return Ok(std::sync::Arc::new(bytes));
+            }
+        } else if let Some(bytes) = self.index.frame(address) {
             return Ok(bytes);
         }
         self.index.metrics.fetching(false);
@@ -554,9 +550,11 @@ impl super::BlockCache {
             store.get_range(&object_store::path::Path::from(pack.path.clone()), range).await?;
         self.index.metrics.fetched(false, u64::try_from(bytes.len())?);
         let bytes = std::sync::Arc::new(bytes.to_vec());
-        self.index.frames.insert(digest, length, bytes.clone())?;
         if let Some(cache) = &self.encoded {
+            frames::verify(digest, length, &bytes)?;
             cache.insert(digest, &bytes);
+        } else {
+            self.index.frames.insert(digest, length, bytes.clone())?;
         }
         Ok(bytes)
     }
@@ -616,9 +614,15 @@ pub(super) async fn warm<K: BatchData, V: BatchData>(
             .context("generated index range overflow")?;
         let bytes = packed.get(start..end).context("missing generated index node")?;
         super::work::spend(bytes.len()).await;
-        cache.frames.insert(&address.hash, address.length, std::sync::Arc::new(bytes.to_vec()))?;
         if let Some(encoded) = &blocks.encoded {
+            frames::verify(&address.hash, address.length, bytes)?;
             encoded.insert(&address.hash, bytes);
+        } else {
+            cache.frames.insert(
+                &address.hash,
+                address.length,
+                std::sync::Arc::new(bytes.to_vec()),
+            )?;
         }
         let is_head = address.offset.checked_add(address.length) == Some(pack.bytes);
         if address.depth == 0 && !is_head {
@@ -708,7 +712,7 @@ mod tests {
     use super::*;
     #[test]
     fn scan_retains_parent_navigation_after_foreground_eviction() -> Result<()> {
-        let parent = std::sync::Arc::new(Cache::new(16384, 1));
+        let parent = std::sync::Arc::new(Cache::new(16384, 1, false));
         let child = |value| Address {
             offset: value,
             length: 1,

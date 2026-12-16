@@ -130,6 +130,16 @@ seeds the cache with encoded blocks and index frames, including blocks at
 nonzero offsets in shared uploads. Publication can still fail. Unreferenced entries expire by
 normal cache eviction. The reader checks hits against the expected SHA-256
 and fetches from object storage on corrupt or failed cache reads.
+
+With Foyer enabled, the full navigation budget holds decoded index nodes.
+The reader uses Foyer for compressed frames, eliminating the extra in-memory
+copy. Without Foyer, compressed frames use three quarters of the navigation
+budget. Private scans retain their own bounded windows in both configurations.
+Garbage collection can read Foyer frames without promoting disk hits. It charges
+retained copies to the shared cache pool and verifies the full pack checksum.
+If a frame is missing or the pool declines a copy, collection loads the
+authoritative index from object storage.
+
 Recovery always bypasses both cache tiers and verifies durable
 objects before attaching shared caches. Cache contents are disposable and confer
 no authority to publish or acknowledge WAL. Omit this section to disable Foyer.

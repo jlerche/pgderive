@@ -96,7 +96,8 @@ async fn overlapping_cold_runs_prefetch_all_windows_with_one_concurrency_bound()
         let mut cache = BlockCache::new(2 * 1024 * 1024, 32);
         // This fixture isolates compressed data prefetch after warming navigation.
         // Whole-worker and growth benchmarks account for index I/O separately.
-        cache.index = Arc::new(crate::engine::reader::index::Cache::new(16 * 1024 * 1024, 4096));
+        cache.index =
+            Arc::new(crate::engine::reader::index::Cache::new(16 * 1024 * 1024, 4096, false));
         let cache = Arc::new(cache);
         let base = Batch::from_updates((0..4096_i64).map(|key| ((key * 8, value(key * 8, 0)), 1)))?;
         let update = Batch::from_updates(
