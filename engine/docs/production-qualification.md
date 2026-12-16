@@ -14,7 +14,7 @@ resources rather than whole-process retained bytes.
 
 ## Readiness score
 
-**90/100 at revision `73524fe`.** This is a
+**90/100 at revision `08b3682`.** This is a
 weighted engineering checklist for the supported PostgreSQL deployment. It
 does not estimate uptime or the probability of a successful deployment.
 A row earns credit only with passing evidence for the candidate. A relevant
@@ -40,6 +40,44 @@ cannot substitute for any of them. At 100 points, readiness applies only to
 the measured workload, supported SQL and declared resource envelope. Keep
 operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
 defines the live rate, latency, state, WAL and cost limits.
+
+## Qualification at `08b3682` (2026-12-15)
+
+The full gate passed 1,040 active engine tests and 968 worker checks with
+96.86% line coverage (`nullable-full.log` and `worker/run-uuc6UID7` under
+`engine/artifacts/`). All seven optimized checks passed, including three
+maintenance trials. Growing maintenance used 3,968 GETs and 29,986,912 bytes.
+The cold screen now batches sparse reads without fetching gaps. Maximum
+virtual I/O fell from 12.86 to 2.00 seconds at 2,097,152 rows and from 21.36
+to 3.76 seconds at 4,194,304 rows (limit 4.096). Across all eight cycles
+foreground reads fell by 167 and compaction reads increased by 53.
+See `fast-validation/nullable-final-*`.
+
+The default growth, churn and recovery runs each passed 600,127 changes
+with native equality, safe acknowledgements and an empty journal. Both
+witnessed crashes caught up within 3.20 seconds. All 16,551 publication
+samples stayed inside the four credit limits. Median RSS rose from 49.28
+to 58.53 MiB in growth and from 42.64 to 44.60 MiB in churn across successive
+five-minute windows (`performance/nullable-{growth,churn,recovery}`).
+
+**Sustained growth failed.** After 5,383,799 changes, all nine native checks
+passed. Publication and checkpoint reached 44,650 with safe acknowledgement
+and zero journal rows. All 44,649 publication samples stayed within the
+credit limits. Peak RSS grew from 94,949,376 to 156,688,384 bytes against
+a 121,221,529.6-byte limit. Median RSS reached 142.95, 143.20 and 144.41 MiB
+over the final three five-minute windows. Sink p95 rose from 29.44 to 178.95 ms
+(limit 45.16 ms). Foreground reads fetched 15.20 GB in 49,217 GETs for
+2.78 GB of requested pages including cache hits. Processing, CPU, preparation,
+Class B, attempts and response bytes exceeded their growth limits.
+The failure archives remain under `performance/nullable-sustained`.
+
+Earlier attempts remain available. At `013c658` the default growth run
+observed 1,001 pending changes against 1,000 (`performance/exact-tight-growth`).
+Removing retained native copies alone failed all three maintenance trials
+on comparable read bytes (`fast-validation/canonical-maint*`). Encoding
+nullable SQL key fields directly removes nested JSON and requires plan v9.
+Older registrations require rebuilding. Remove `execution.native_cache_bytes`
+from configurations that set it.
 
 ## Qualification at `73524fe` (2026-12-15)
 
