@@ -5,7 +5,7 @@ use crate::engine::{
     reader::{BatchData, Cursor, KeyIdentity, ObjectBatch, PointRows, SelectedBlock},
 };
 use anyhow::{Context as _, Result};
-use futures_util::{StreamExt as _, TryStreamExt as _, stream};
+use futures_util::{StreamExt as _, TryStreamExt as _, stream::FuturesOrdered};
 use std::{collections::BTreeMap, sync::Arc};
 
 // Limit simultaneous selected-run GETs, including oversized single-row pages.
@@ -185,22 +185,6 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         self.current = None;
         Ok(cursor)
     }
-    async fn select(
-        run: &ProbeRun<K, V>,
-        head: Option<&Cursor<K, V>>,
-        key: &KeyIdentity<K>,
-        page: Option<&SelectedBlock<K, V>>,
-    ) -> Result<Option<Cursor<K, V>>> {
-        match run {
-            ProbeRun::Memory(batch) => {
-                Ok(Some(Cursor::memory_key_reusing(batch.shared_entries(), key.key(), head)))
-            }
-            ProbeRun::Object(batch) => match page {
-                Some(page) => Cursor::object_key_page(batch.clone(), key, page, head).await,
-                None => Ok(None),
-            },
-        }
-    }
     pub(crate) async fn cursor_prepared(
         &mut self,
         prepared: &PreparedKey<K, V>,
@@ -215,17 +199,32 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
             cursor.find().await?;
             return Ok(KeyCursor::new(cursor, None, key.clone(), 0));
         }
-        let runs = self.runs.as_slice();
-        let heads = self.heads.as_slice();
-        let pages = prepared.pages.as_slice();
-        let length = runs.len().min(heads.len()).min(pages.len());
-        let selected = stream::iter(0..length)
-            .map(|index| {
-                Self::select(&runs[index], heads[index].as_ref(), key, pages[index].as_deref())
-            })
-            .buffered(READ_CONCURRENCY)
-            .try_collect::<Vec<_>>()
-            .await?;
+        let mut selected = vec![None; prepared.pages.len()];
+        // Preserve slot order and retain the old heads until every read succeeds.
+        // Memory probes are synchronous. Only surviving pages need a read slot.
+        let mut reads = FuturesOrdered::new();
+        for (((run, head), page), slot) in
+            self.runs.iter().zip(&self.heads).zip(&prepared.pages).zip(&mut selected)
+        {
+            let head = head.as_ref();
+            match run {
+                ProbeRun::Memory(batch) => {
+                    *slot =
+                        Some(Cursor::memory_key_reusing(batch.shared_entries(), key.key(), head));
+                }
+                ProbeRun::Object(batch) => {
+                    let Some(page) = page.as_deref() else { continue };
+                    if reads.len() == READ_CONCURRENCY {
+                        reads.next().await.context("missing pending probe")??;
+                    }
+                    reads.push_back(async move {
+                        *slot = Cursor::object_key_page(batch.clone(), key, page, head).await?;
+                        Ok::<_, anyhow::Error>(())
+                    });
+                }
+            }
+        }
+        reads.try_collect::<()>().await?;
         let mut cursors = Vec::new();
         for index in &self.slots {
             if let Some(cursor) = selected.get(*index).context("missing selected run head")?

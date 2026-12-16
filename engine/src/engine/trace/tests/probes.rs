@@ -262,43 +262,39 @@ async fn cold_run_heads_overlap_bounded_gets_and_cancel_without_advancing_probes
     let store = Arc::new(store);
     let cache = Arc::new(BlockCache::new(0, 0));
     let mut runs = Vec::new();
-    for n in 0..20 {
+    let limit = crate::engine::reader::READ_CONCURRENCY;
+    let count = i64::try_from(limit)? + 1;
+    for n in 0..count {
         let batch = Batch::from_updates([((1, n), 1), ((2, n), -1)])?;
         runs.push(Run::Object(object(store.clone(), cache.clone(), &batch, 1).await?));
     }
     let snapshot = TraceSnapshot::from_runs(runs, 1, 1)?;
     let started = tokio::time::Instant::now();
     let actual = rows(snapshot.key_cursor(&1).await?).await?;
-    assert_eq!(actual, Batch::from_updates((0..20).map(|n| ((1, n), 1)))?);
-    assert_eq!(
-        store.read_peak.load(Ordering::SeqCst),
-        20.min(crate::engine::reader::READ_CONCURRENCY)
-    );
+    assert_eq!(actual, Batch::from_updates((0..count).map(|n| ((1, n), 1)))?);
+    assert_eq!(store.read_peak.load(Ordering::SeqCst), limit);
     assert_eq!(store.read_active.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        started.elapsed(),
-        Duration::from_millis(
-            10 * 20_u64.div_ceil(u64::try_from(crate::engine::reader::READ_CONCURRENCY)?)
-        )
-    );
+    assert_eq!(started.elapsed(), Duration::from_millis(20));
     let mut probes = snapshot.probes();
     let before = rows(probes.cursor(&1).await?).await?;
-    assert!(tokio::time::timeout(Duration::from_millis(1), probes.cursor(&2)).await.is_err());
-    assert_eq!(store.read_active.load(Ordering::SeqCst), 0);
-    let reads = store.reads.load(Ordering::SeqCst);
-    assert_eq!(rows(probes.cursor(&1).await?).await?, before);
-    assert_eq!(store.reads.load(Ordering::SeqCst), reads);
+    let pins = cache.stats()?.pins;
+    // Cancel both before any result and after the first wave has completed.
+    for (timeout, issued) in [(1, limit), (11, limit + 1)] {
+        let start = store.reads.load(Ordering::SeqCst);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(timeout), probes.cursor(&2)).await.is_err()
+        );
+        assert_eq!(store.read_active.load(Ordering::SeqCst), 0);
+        assert_eq!(cache.stats()?.pins, pins);
+        assert_eq!(rows(probes.cursor(&1).await?).await?, before);
+        assert_eq!(store.reads.load(Ordering::SeqCst) - start, issued);
+    }
     let started = tokio::time::Instant::now();
     assert_eq!(
         rows(probes.cursor(&2).await?).await?,
-        Batch::from_updates((0..20).map(|n| ((2, n), -1)))?
+        Batch::from_updates((0..count).map(|n| ((2, n), -1)))?
     );
-    assert_eq!(
-        started.elapsed(),
-        Duration::from_millis(
-            10 * 20_u64.div_ceil(u64::try_from(crate::engine::reader::READ_CONCURRENCY)?)
-        )
-    );
+    assert_eq!(started.elapsed(), Duration::from_millis(20));
     assert_eq!(store.read_active.load(Ordering::SeqCst), 0);
     Ok(())
 }
