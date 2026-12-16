@@ -615,8 +615,11 @@ must match on publication time, LSN, row count and the digest of every book ID,
 CTID and xmin. The crashed boundary must have published work beyond the durable checkpoint.
 Replay completion and readiness must report its exact published time and LSN,
 in that order. Recovery timing includes both audits and the row locks. Every ten minutes and at input end, the
-runner pauses source writes at a complete transaction boundary and compares both
-bags with native SQL using bidirectional EXCEPT ALL. Final graceful shutdown must
+runner pauses source writes at a complete transaction boundary, waits for
+publication through the last WAL fence and takes a read-only repeatable-read
+snapshot. Input resumes while PostgreSQL compares both bags in that snapshot
+using bidirectional EXCEPT ALL against a single materialized native result.
+A mismatch fails immediately. Final graceful shutdown must
 leave the durable checkpoint equal to published logical time with an empty epoch
 journal. Final verification also requires published progress to cover the last
 source transaction WAL fence, including unmarked transactions. ACK ordering is
@@ -634,15 +637,18 @@ Default budgets are 4 GiB engine RSS, 512 MiB retained WAL, 4 GiB S3-visible sta
 60,000 changes after the observed marker, 4,096 epoch journal rows and 1,024
 protection rows. Steady windows containing at least 20 marker samples must have
 freshness p50 at most 100 ms and p95 at most 250 ms. Windows crossing an intentional
-crash, native check or final drain are labelled and retain their measurements;
-resource and ACK budgets still apply. At least three steady windows are required.
+crash or final drain are labelled and retain their measurements;
+resource and ACK budgets still apply. Native checks count toward steady
+freshness. At least three steady windows are required. For longer runs size
+`--postgres-tmpfs` (default 6g) and `--postgres-memory` (default 8g) for the
+source, sink, WAL and comparison scratch space. Samples include database size.
 CLI options record any changed policy in the manifest. These are declared
 qualification limits, not promises for every query or data size.
 
 A short harness check uses `--duration 60 --state-rows 120 --groups 10
 --verify-seconds 15 --sample-seconds 5`. It exercises control flow and cleanup;
 it is recovery-only and does not qualify a steady state. Owned PostgreSQL and
-object-store containers use 6 GiB and 8 GiB tmpfs limits, respectively. Failure
+object-store containers default to 6 GiB and 8 GiB tmpfs limits, respectively. Failure
 preserves a database dump and object-store archive before cleanup. SIGTERM enters
 that cleanup path; SIGKILL of the runner or host failure cannot do so.
 

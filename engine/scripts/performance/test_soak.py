@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
-from soak import FreshnessExceeded, Sampler, SoakFixture, cleanup_owned, interrupted, pending_boundary, process_observation, restart_audited, validate_sample
+from soak import FreshnessExceeded, Sampler, SoakFixture, cleanup_owned, interrupted, pending_boundary, process_observation, restart_audited, validate_sample, verify
 
 
 class SoakTests(unittest.TestCase):
@@ -90,6 +90,42 @@ class SoakTests(unittest.TestCase):
             result=json.loads((root/'qualification.json').read_text())
             self.assertFalse(result['passed'])
             self.assertEqual(result['cleanup_errors'],errors)
+
+    def test_native_check_uses_caught_up_snapshot_with_producer_running(self):
+        fixture = mock.MagicMock()
+        connection = fixture.connect.return_value.__enter__.return_value
+        traffic = types.SimpleNamespace(pause=threading.Event(), paused=threading.Event(),
+                                        pending_count=lambda: 0, last_fence='0/24')
+        traffic.paused.set()
+        value = dict(ack_safe=True, end_lsn='0/25')
+
+        def snapshot(conn):
+            self.assertIs(conn, connection)
+            self.assertTrue(traffic.pause.is_set())
+            return value
+
+        def count(conn):
+            self.assertFalse(traffic.pause.is_set())
+            self.assertIs(conn, connection)
+            return dict(source_rows=13, groups=4)
+
+        def compare(conn):
+            self.assertIs(conn, connection)
+            self.assertFalse(traffic.pause.is_set())
+            return True
+
+        with (mock.patch('soak.read_boundary', side_effect=snapshot),
+              mock.patch('soak.native_equal', side_effect=compare),
+              mock.patch('soak.cardinality', side_effect=count)):
+            report = verify(fixture, traffic)
+            self.assertEqual(report, dict(value, native_equal=True, source_wal_fence='0/24', source_rows=13, groups=4))
+
+        for sample in (value, dict(value, ack_safe=False), dict(value, end_lsn='0/23')):
+            with mock.patch('soak.read_boundary', return_value=sample), mock.patch('soak.native_equal', return_value=False) as check:
+                with self.assertRaises(AssertionError):
+                    verify(fixture, traffic)
+                self.assertEqual(check.called, sample == value)
+                self.assertFalse(traffic.pause.is_set())
 
     def test_replay_requires_the_crashed_suffix_and_unchanged_sink(self):
         fixture = mock.MagicMock()

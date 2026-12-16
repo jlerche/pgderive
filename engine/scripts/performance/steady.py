@@ -6,18 +6,49 @@ from common import distribution, growth_intervals
 from request_metrics import object_requests
 
 
-def read_work(selected):
-    if len(selected)<2:return None
-    changes=sum(row['changes'] for row in selected[1:])
-    result={}
-    for origin in ['foreground','scan']:
-        result[origin]={}
-        for key in ['requested_bytes','gets','fetched_bytes']:
-            values=[row.get('cache',{}).get('io',{}).get(origin,{}).get(key) for row in selected]
-            if any(type(value) is not int or value<0 for value in values):return None
-            if any(a>b for a,b in zip(values,values[1:])):return None
-            result[origin][key+'_per_change']=(values[-1]-values[0])/max(1,changes)
-    return result
+def records(path):
+    opener = gzip.open if path.suffix == '.gz' else open
+    with opener(path, 'rt') as stream:
+        for line in stream:
+            yield json.loads(line)
+
+
+class Window:
+    """Keep exact latency samples, running totals and just two I/O snapshots."""
+    def __init__(self, begin, end):
+        self.begin, self.end = begin, end
+        self.elapsed, self.sink = [], []
+        self.changes = self.emitted = self.initial_changes = self.checkpoints = 0
+        self.phases = dict(prepare_including_object_io=0, publication=0)
+        self.first = self.last = None
+        self.valid = True
+
+    def publish(self, row):
+        self.elapsed.append(row['elapsed_ms'])
+        self.emitted += row['changes']
+        for key, total in self.phases.items():
+            value = row.get('phases_us', {}).get(key)
+            self.phases[key] = (total + value if total is not None and type(value) is int and value >= 0
+                                else None)
+        io = row.get('cache', {}).get('io', {})
+        if self.first is None:
+            self.first = io
+            self.initial_changes = row['changes']
+        for origin in ('foreground', 'scan'):
+            for key in ('requested_bytes', 'gets', 'fetched_bytes'):
+                value = io.get(origin, {}).get(key)
+                if type(value) is not int or value < 0 or (self.last and value < self.last[origin][key]):
+                    self.valid = False
+                    return
+        self.last = io
+
+    def read_work(self):
+        if not self.valid or len(self.elapsed) < 2:
+            return None
+        changes = max(1, self.emitted - self.initial_changes)
+        return {origin: {key + '_per_change': (self.last[origin][key] - self.first[origin][key]) / changes
+                         for key in ('requested_bytes', 'gets', 'fetched_bytes')}
+                for origin in ('foreground', 'scan')}
 
 
 def compactions(events,begin,end):
@@ -37,24 +68,17 @@ def compactions(events,begin,end):
     return witness
 
 
-def interval(events, commits, visible, samples, requests, begin, end):
-    selected = [row for row in events if row['event']=='published' and begin<=row['_observed_at']<end]
-    resource = [row for row in samples if begin<=row['at']<end and row['activities']==['steady']]
-    accepted = [row for row in commits if begin<=row['commit']<end]
-    changes = sum(row['source_changes'] for row in accepted)
-    emitted = sum(row['changes'] for row in selected)
-    sink = [max(0,(row['observed']-row['commit'])*1000) for row in visible if begin<=row['commit']<end]
-    phases = {}
-    for key in ['prepare_including_object_io','publication']:
-        values = [row.get('phases_us',{}).get(key) for row in selected]
-        phases[key] = (sum(values)/max(1,emitted)
-                       if values and all(type(value) is int and value>=0 for value in values) else None)
+def interval(window, samples, requests):
+    begin, end, changes = window.begin, window.end, window.changes
+    resource = [row for row in samples if begin <= row['at'] < end and row['activities'] == ['steady']]
+    phases = {key: total / max(1, window.emitted) if window.elapsed and total is not None else None
+              for key, total in window.phases.items()}
     cpu = ((resource[-1]['cpu_seconds']-resource[0]['cpu_seconds'])*1000 /
            max(1,resource[-1]['source_changes']-resource[0]['source_changes'])) if len(resource)>1 else None
-    return {'interval':[begin,end],'observations':{'epochs':len(selected),'resources':len(resource),'markers':len(sink),'checkpoints':sum(row['event']=='maintenance' and begin<=row['_observed_at']<end for row in events)},
-            'changes_per_second':changes/(end-begin),'source_changes':changes,'range_io_per_change':read_work(selected),
-            'processing_ms':distribution([row['elapsed_ms'] for row in selected]),
-            'sink_visibility_ms':distribution(sink),'phase_us_per_change':phases,
+    return {'interval':[begin,end],'observations':{'epochs':len(window.elapsed),'resources':len(resource),'markers':len(window.sink),'checkpoints':window.checkpoints},
+            'changes_per_second':changes/(end-begin),'source_changes':changes,'range_io_per_change':window.read_work(),
+            'processing_ms':distribution(window.elapsed),
+            'sink_visibility_ms':distribution(window.sink),'phase_us_per_change':phases,
             'cpu_ms_per_change':cpu,'peak_rss_bytes':max((row['rss_bytes'] for row in resource),default=None),
             'source_rows':[row['source_rows'] for row in resource],
             'groups':[row['groups'] for row in resource],
@@ -67,12 +91,27 @@ def assess(directory, samples, args, started):
     if args.warmup_seconds<width or args.warmup_seconds%width:
         raise ValueError('Warmup must be a positive multiple of the window width')
     ranges=growth_intervals(duration,width,args.warmup_seconds//width)
-    events=[json.loads(line) for line in (directory/'events-0.jsonl').read_text().splitlines()]
-    def records(name):
-        with gzip.open(directory/name,'rt') as stream: return [json.loads(line) for line in stream]
-    commits,visible=records('transactions.jsonl.gz'),records('observations.jsonl.gz')
+    windows = [Window(started+a, started+b) for a,b in ranges]
+    maintenance = []
+    for row in records(directory/'events-0.jsonl'):
+        if row['event'] == 'maintenance':
+            maintenance.append({key:row.get(key) for key in ('event','_observed_at','time','merges')})
+        for window in windows:
+            if window.begin <= row['_observed_at'] < window.end:
+                if row['event'] == 'published':
+                    window.publish(row)
+                elif row['event'] == 'maintenance':
+                    window.checkpoints += 1
+    for row in records(directory/'transactions.jsonl.gz'):
+        for window in windows:
+            if window.begin <= row['commit'] < window.end:
+                window.changes += row['source_changes']
+    for row in records(directory/'observations.jsonl.gz'):
+        for window in windows:
+            if window.begin <= row['commit'] < window.end:
+                window.sink.append(max(0,(row['observed']-row['commit'])*1000))
     resources=[{**row,'at':started+row['seconds']} for row in samples]
-    parts=[interval(events,commits,visible,resources,object_requests(directory,(started+a,started+b)),started+a,started+b) for a,b in ranges]
+    parts=[interval(w,resources,object_requests(directory,(w.begin,w.end))) for w in windows]
     issues=[]
     if any(not row['ack_safe'] for row in samples): issues.append('Unsafe source acknowledgement ordering')
     if any(row['worker_generation']!=0 for row in samples): issues.append('Uninterrupted qualification restarted the worker')
@@ -84,7 +123,7 @@ def assess(directory, samples, args, started):
         if part['requests']['transport_errors'] or part['requests']['unknown_request_body_sizes']:
             issues.append(f'Interval {number} has incomplete or failed storage attempts')
         if part['range_io_per_change'] is None:issues.append(f'Interval {number} lacks valid read-origin accounting')
-    cycles=compactions(events,started,started+args.duration)
+    cycles=compactions(maintenance,started,started+args.duration)
     if args.qualification=='growth' and (cycles is None or len({row['time'] for row in cycles})<2):
         issues.append('Fewer than two checkpoints witnessed completed merges of at least 65536 input rows')
     early,late=parts

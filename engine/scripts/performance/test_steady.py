@@ -71,7 +71,7 @@ class SteadyTests(unittest.TestCase):
                 self.assertFalse(assess(root,samples,args,1000)['passed'])
 
     def test_latency_preparation_and_request_regressions_fail(self):
-        for fault in ['latency','preparation','missing-phase','negative-phase','missing-io','missing-merges','one-cycle','requests','transport','unknown','no-checkpoints']:
+        for fault in ['latency','preparation','missing-phase','negative-phase','missing-io','counter-reset','missing-merges','one-cycle','requests','transport','unknown','no-checkpoints']:
             with self.subTest(fault=fault),tempfile.TemporaryDirectory() as temporary:
                 root=pathlib.Path(temporary);samples,args=self.fixture(root)
                 events=[json.loads(line) for line in (root/'events-0.jsonl').read_text().splitlines()]
@@ -84,6 +84,8 @@ class SteadyTests(unittest.TestCase):
                     if fault=='preparation' and row['event']=='published':row['phases_us']['prepare_including_object_io']*=10
                     if fault=='missing-phase' and row['event']=='published':row['phases_us'].pop('publication')
                     if fault=='negative-phase' and row['event']=='published':row['phases_us']['publication']=-1
+                    if fault=='counter-reset' and row['_observed_at']==1500.1:
+                        row['cache']['io']['foreground']['gets']=0
                     if fault=='missing-io' and row['event']=='published':row.pop('cache')
                 if fault=='no-checkpoints':events=[row for row in events if row['event']!='maintenance']
                 for row in requests:

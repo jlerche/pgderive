@@ -38,7 +38,7 @@ class SoakFixture(Fixture):
     def container(self, suffix, image, arguments, command):
         arguments = list(arguments)
         if suffix == 'pg':
-            arguments[arguments.index('--tmpfs') + 1] = '/var/lib/postgresql/data:rw,size=6g'
+            arguments[arguments.index('--tmpfs') + 1] = f'/var/lib/postgresql/data:rw,size={self.args.postgres_tmpfs}'
         if suffix == 's3':
             arguments[arguments.index('--tmpfs') + 1] = '/data:rw,size=8g'
             arguments[arguments.index('--memory') + 1] = '10g'
@@ -198,20 +198,33 @@ class Traffic:
 
 
 def boundary(fixture):
-    with fixture.connect() as connection:
-        row = connection.execute('''SELECT q.logical_time,p.published_time,
+    with fixture.connect() as connection, connection.transaction():
+        value = read_boundary(connection)
+        return {**value, **cardinality(connection)}
+
+
+def cardinality(connection):
+    rows, groups, size = connection.execute("""
+        SELECT (SELECT count(*) FROM positions), (SELECT count(*) FROM pgd.groups),
+               pg_database_size(current_database())
+        """).fetchone()
+    return dict(source_rows=rows, groups=groups, database_bytes=size)
+
+
+def read_boundary(connection):
+    connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+    row = connection.execute('''SELECT q.logical_time,p.published_time,
             s.confirmed_flush_lsn<=p.checkpoint_lsn AND p.checkpoint_lsn<=p.end_lsn,
             pg_wal_lsn_diff(pg_current_wal_lsn(),s.restart_lsn)::bigint,
             (SELECT count(*) FROM pgd.pgderive_epoch_boundaries),
             (SELECT count(*) FROM pgd.pgderive_protections),
             (SELECT count(*) FROM pgd.pgderive_roots),s.slot_name,
-            s.confirmed_flush_lsn::text,p.checkpoint_lsn::text,p.end_lsn::text,
-            (SELECT count(*) FROM positions),(SELECT count(*) FROM pgd.groups)
+            s.confirmed_flush_lsn::text,p.checkpoint_lsn::text,p.end_lsn::text
             FROM pgd.pgderive_queries q JOIN pgd.pgderive_progress p USING(query_id)
             JOIN pgd.pgderive_worker_registration r USING(query_id)
             JOIN pg_replication_slots s ON s.slot_name=r.slot_name''').fetchone()
     return dict(zip(['checkpoint_time','published_time','ack_safe','retained_wal_bytes',
-                     'journal_rows','protection_rows','roots','slot','ack_lsn','checkpoint_lsn','end_lsn','source_rows','groups'],row))
+                     'journal_rows','protection_rows','roots','slot','ack_lsn','checkpoint_lsn','end_lsn'],row))
 
 
 def pending_boundary(fixture):
@@ -219,11 +232,15 @@ def pending_boundary(fixture):
     return value if value['published_time'] > value['checkpoint_time'] else None
 
 
-def native_equal(fixture):
-    with fixture.connect() as connection:
-        connection.execute("SET statement_timeout='120s'")
-        return connection.execute('SELECT NOT EXISTS((('+QUERY+') EXCEPT ALL SELECT * FROM pgd.groups) '
-            'UNION ALL ((SELECT * FROM pgd.groups) EXCEPT ALL ('+QUERY+')))').fetchone()[0]
+def native_equal(connection):
+    connection.execute("SET LOCAL statement_timeout='120s'")
+    return connection.execute(f"""
+        WITH expected AS MATERIALIZED ({QUERY})
+        SELECT NOT EXISTS (
+            (TABLE expected EXCEPT ALL TABLE pgd.groups)
+            UNION ALL
+            (TABLE pgd.groups EXCEPT ALL TABLE expected))
+        """).fetchone()[0]
 
 
 def replay_audit(connection):
@@ -262,21 +279,26 @@ def restart_audited(fixture):
 
 
 def verify(fixture, traffic):
-    fixture.mark_activity('native-check')
-    traffic.pause.set()
-    try:
-        wait(traffic.paused.is_set, 20)
-        wait(lambda:native_equal(fixture), 180)
-        wait(lambda:traffic.pending_count()==0,30)
-        wait(lambda:lsn(boundary(fixture)['end_lsn'])>=lsn(traffic.last_fence),30)
-        value = boundary(fixture)
-        if not value['ack_safe']: raise AssertionError(value)
-        with fixture.connect() as connection:
-            rows,groups = connection.execute('SELECT count(*),count(DISTINCT book_id) FROM positions').fetchone()
-        return {'native_equal':True,'source_rows':rows,'groups':groups,**value}
-    finally:
-        traffic.pause.clear()
-        fixture.mark_activity('steady')
+    with fixture.connect() as connection:
+        traffic.pause.set()
+        try:
+            wait(traffic.paused.is_set, 20)
+            wait(lambda:traffic.pending_count()==0,30)
+            fence = traffic.last_fence
+            wait(lambda: connection.execute(
+                'SELECT end_lsn >= %s::pg_lsn FROM pgd.pgderive_progress', (fence,)
+            ).fetchone()[0], 30)
+            with connection.transaction():
+                # Establish the source and sink snapshot before releasing the producer.
+                value = read_boundary(connection)
+                traffic.pause.clear()
+                if not value['ack_safe'] or lsn(value['end_lsn']) < lsn(fence):
+                    raise AssertionError(value)
+                if not native_equal(connection):
+                    raise AssertionError(f'Native mismatch at {fence}: {value}')
+                return {'native_equal':True, 'source_wal_fence':fence, **value, **cardinality(connection)}
+        finally:
+            traffic.pause.clear()
 
 
 def crash(fixture, traffic, upload):
@@ -393,9 +415,11 @@ class Sampler:
             save(self.args.output/'freshness-failures.json',self.freshness_failures)
 
     def run(self):
+        deadline = time.monotonic()
         while not self.stop.is_set():
             self.capture()
-            self.stop.wait(self.args.sample_seconds)
+            deadline += self.args.sample_seconds
+            self.stop.wait(max(0, deadline - time.monotonic()))
 
     def finish(self):
         self.stop.set(); self.thread.join(timeout=30)
@@ -433,7 +457,7 @@ def qualify(args):
         'dependencies_sha256':{str(path.relative_to(ROOT)):sha256(path) for path in [*pathlib.Path(__file__).parent.glob('*.py'),ROOT/'scripts/s3_latency_proxy.py',ROOT/'worker.example.toml']},
         'binary_sha256':sha256(args.binary),
         'harness_sha256':sha256(pathlib.Path(__file__)), 'arguments':{key:str(value) if isinstance(value,pathlib.Path) else value for key,value in vars(args).items()},
-        'scope':'One aggregate circuit; qualification selects uninterrupted growth/churn or two witnessed crash boundaries. Native checks pause only source writes; storage latency proxy remains enabled.'})
+        'scope':'One aggregate circuit; qualification selects uninterrupted growth/churn or two witnessed crash boundaries. Native checks pause source writes through snapshot acquisition and measure concurrent comparison; storage latency proxy remains enabled.'})
     try:
         fixture.start()
         started = time.monotonic(); end = started+args.duration
@@ -542,6 +566,7 @@ def arguments():
     parser.add_argument('--sample-seconds',type=float,default=30)
     parser.add_argument('--postgres-image',default='postgres:17')
     parser.add_argument('--postgres-memory',default='8g')
+    parser.add_argument('--postgres-tmpfs',default='6g')
     parser.add_argument('--max-rss-bytes',type=int,default=4*1024**3)
     parser.add_argument('--max-wal-bytes',type=int,default=512*1024**2)
     parser.add_argument('--max-state-bytes',type=int,default=4*1024**3)
