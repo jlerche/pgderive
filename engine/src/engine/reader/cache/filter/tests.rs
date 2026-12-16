@@ -115,6 +115,12 @@ fn bloom_has_no_false_negatives_with_collisions_and_duplicate_keys() -> Result<(
         assert!(bloom.contains(&key)?);
     }
     assert!((1000_i64..2000).filter(|k| bloom.contains(k).unwrap_or(true)).count() < 100);
+    assert_eq!(bloom.bits.len(), 10_000_usize.div_ceil(64));
+    let mut positives = 0;
+    for key in 1000_i64..101_000 {
+        positives += usize::from(bloom.contains(&key)?);
+    }
+    assert!(positives < 1000, "{positives} false positives in 100,000 absent keys");
     bloom.bits.fill(u64::MAX);
     for key in 0..2000_i64 {
         assert!(bloom.contains(&key)?);

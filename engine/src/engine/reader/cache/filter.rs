@@ -58,13 +58,15 @@ impl Bloom {
         }
         Ok(bloom)
     }
-    fn positions(&self, key: &impl Hash) -> Result<[(usize, u64); 4]> {
+    // At ten bits per row, ln(2) * 10 rounds to seven probes. Space the
+    // six-bit mask selectors around one hash without overlapping them.
+    fn positions(&self, key: &impl Hash) -> Result<[(usize, u64); 7]> {
         let mut hasher = std::hash::DefaultHasher::new();
         key.hash(&mut hasher);
         let hash = hasher.finish();
         let words = u64::try_from(self.bits.len())?;
-        let mut result = [(0, 0); 4];
-        for (rotation, slot) in [0, 13, 26, 39].into_iter().zip(&mut result) {
+        let mut result = [(0, 0); 7];
+        for (rotation, slot) in [0, 9, 18, 27, 36, 45, 54].into_iter().zip(&mut result) {
             let bit = hash.rotate_left(rotation);
             *slot = (usize::try_from((bit >> 6) % words)?, 1_u64 << (bit % 64));
         }
