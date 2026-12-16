@@ -30,9 +30,9 @@ async fn reservations_are_atomic_charge_tails_and_reuse_old_widths() -> Result<(
     ranges.read(&remote, &pack, 0..10).await?;
     ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = MIN_WINDOW_BYTES;
     let mut old = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
-    assert!(old.reserve(&remote, &pack, 0..10)?);
+    assert!(old.reserve(&remote, &pack, 0..10, true)?);
     assert_eq!(old.bytes, MIN_WINDOW_BYTES);
-    assert!(!old.reserve(&remote, &pack, 0..pack.bytes)?);
+    assert!(!old.reserve(&remote, &pack, 0..pack.bytes, true)?);
     assert_eq!(old.windows.len(), 1);
     let before = store.reads.load(Ordering::SeqCst);
     let _read_ahead = ReadAhead::load(vec![old]).await?;
@@ -43,12 +43,12 @@ async fn reservations_are_atomic_charge_tails_and_reuse_old_widths() -> Result<(
     assert_eq!(store.reads.load(Ordering::SeqCst), before);
     ranges.invalidate(&pack, &(0..pack.bytes))?;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
-    assert!(plan.reserve(&remote, &pack, width - 10..width + 20)?);
-    assert!(plan.reserve(&remote, &pack, width * 4..pack.bytes)?);
+    assert!(plan.reserve(&remote, &pack, width - 10..width + 20, true)?);
+    assert!(plan.reserve(&remote, &pack, width * 4..pack.bytes, true)?);
     assert_eq!(plan.bytes, MIN_WINDOW_BYTES * 2 + 7);
-    assert!(!plan.reserve(&remote, &pack, 0..pack.bytes)?);
+    assert!(!plan.reserve(&remote, &pack, 0..pack.bytes, true)?);
     assert_eq!(plan.windows.len(), 3);
-    assert!(plan.reserve(&remote, &pack, width * 2..width * 3)?);
+    assert!(plan.reserve(&remote, &pack, width * 2..width * 3, true)?);
     let _read_ahead = ReadAhead::load(vec![plan]).await?;
     assert_eq!(store.reads.load(Ordering::SeqCst) - before, 2);
     assert_eq!(ranges.read(&remote, &pack, width - 10..width + 20).await?.len(), 30);
@@ -57,12 +57,12 @@ async fn reservations_are_atomic_charge_tails_and_reuse_old_widths() -> Result<(
     assert!(ReadAhead::new(Arc::new(Ranges::new(0, 1)))?.is_none());
     assert!(ReadAhead::new(Arc::new(Ranges::new(1, 0)))?.is_none());
     let mut tiny = ReadAhead::new(Arc::new(Ranges::new(1, 1)))?.context("missing tiny planner")?;
-    assert!(!tiny.reserve(&remote, &pack, 0..pack.bytes)?);
+    assert!(!tiny.reserve(&remote, &pack, 0..pack.bytes, true)?);
     assert_eq!(tiny.planning_steps, 0);
     let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 4, 1));
     ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = MIN_WINDOW_BYTES;
     let mut short = ReadAhead::new(ranges)?.context("missing short planner")?;
-    assert!(!short.reserve(&remote, &pack, 0..width * 3)?);
+    assert!(!short.reserve(&remote, &pack, 0..width * 3, true)?);
     assert_eq!(short.planning_steps, 2);
     assert!(short.windows.is_empty());
     Ok(())
@@ -188,7 +188,7 @@ async fn cached_wide_covers_do_not_starve_sparse_readiness() -> Result<()> {
     let mut requests = Vec::new();
     for n in 0..16_u64 {
         let start = n * u64::try_from(wide)? + 13;
-        assert!(plan.reserve(&remote, &pack, start..start + 1)?);
+        assert!(plan.reserve(&remote, &pack, start..start + 1, true)?);
         requests.push(start..start + 1);
     }
     assert_eq!(plan.bytes, MIN_WINDOW_BYTES * 16);
@@ -222,7 +222,7 @@ async fn cached_wide_covers_do_not_starve_sparse_readiness() -> Result<()> {
     odd.read(&remote, &pack, 99_999..100_000).await?;
     odd.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = 65_536;
     let mut plan = ReadAhead::new(odd.clone())?.context("missing odd planner")?;
-    assert!(plan.reserve(&remote, &pack, 99_999..100_000)?);
+    assert!(plan.reserve(&remote, &pack, 99_999..100_000, true)?);
     assert_eq!(plan.bytes, 65_536);
     let _read_ahead = ReadAhead::load(vec![plan]).await?;
     assert_eq!(odd.read(&remote, &pack, 99_999..100_000).await?, vec![u8::try_from(99_999 % 251)?]);
@@ -242,7 +242,7 @@ async fn contiguous_misses_share_one_get_and_admit_before_waking_waiters() -> Re
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
     let width = u64::try_from(MIN_WINDOW_BYTES)?;
     for index in [0, 2, 1, 3] {
-        assert!(plan.reserve(&store, &pack, index * width..index * width + 1)?);
+        assert!(plan.reserve(&store, &pack, index * width..index * width + 1, true)?);
     }
     assert_eq!(plan.missing, 1);
     let before = probe.reads.load(Ordering::SeqCst);
@@ -269,7 +269,7 @@ async fn raced_middle_window_is_not_downloaded_again() -> Result<()> {
     ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = MIN_WINDOW_BYTES;
     let width = u64::try_from(MIN_WINDOW_BYTES)?;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
-    assert!(plan.reserve(&store, &pack, 0..pack.bytes)?);
+    assert!(plan.reserve(&store, &pack, 0..pack.bytes, true)?);
     ranges.read(&store, &pack, width..width + 1).await?;
     let before = probe.reads.load(Ordering::SeqCst);
     let bytes = probe.range_bytes.load(Ordering::SeqCst);
@@ -290,7 +290,7 @@ async fn cancelled_contiguous_load_releases_all_stripes_for_retry() -> Result<()
     ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = MIN_WINDOW_BYTES;
     for timeout in [true, false] {
         let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
-        assert!(plan.reserve(&store, &pack, 0..pack.bytes)?);
+        assert!(plan.reserve(&store, &pack, 0..pack.bytes, true)?);
         if timeout {
             assert!(
                 tokio::time::timeout(Duration::from_millis(5), ReadAhead::load(vec![plan]))
@@ -322,7 +322,7 @@ async fn scoped_pins_survive_eviction_release_and_invalidate() -> Result<()> {
     let pack = packed(&remote, MIN_WINDOW_BYTES * 8).await?;
     let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 2, 2));
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
-    assert!(plan.reserve(&remote, &pack, 0..1)?);
+    assert!(plan.reserve(&remote, &pack, 0..1, true)?);
     let guard = ReadAhead::load(vec![plan]).await?;
     for n in 2..8 {
         ranges.read(&remote, &pack, n * width..n * width + 1).await?;
@@ -368,14 +368,14 @@ async fn overlapping_plans_respect_tenant_and_process_credits() -> Result<()> {
         BlockCache::new(65_536, 4).with_capacity(Some((pool.tenant("bob"), pool.tenant("bob"))))?;
     let mut first = ReadAhead::new(alice.clone())?.context("missing plan")?;
     let mut other = ReadAhead::new(bob.ranges)?.context("missing plan")?;
-    assert!(first.reserve(&remote, &pack, 0..1)?);
+    assert!(first.reserve(&remote, &pack, 0..1, true)?);
     let reserved = pool.stats()?.used;
     assert!(reserved >= baseline + 2 * MIN_WINDOW_BYTES);
-    assert!(first.reserve(&remote, &pack, 0..1)?);
+    assert!(first.reserve(&remote, &pack, 0..1, true)?);
     // The short tail fits process headroom but exceeds Alice's ceiling.
-    assert!(!first.reserve(&remote, &pack, width..width + 1)?);
+    assert!(!first.reserve(&remote, &pack, width..width + 1, true)?);
     // Bob has tenant headroom for a full window, but the process does not.
-    assert!(!other.reserve(&remote, &pack, 0..1)?);
+    assert!(!other.reserve(&remote, &pack, 0..1, true)?);
     assert_eq!(pool.stats()?.used, reserved);
     let before = store.reads.load(Ordering::SeqCst);
     let guard = ReadAhead::load(vec![first]).await?;
@@ -383,7 +383,7 @@ async fn overlapping_plans_respect_tenant_and_process_credits() -> Result<()> {
     assert_eq!(alice.snapshot()?.0, 0);
     assert_eq!(alice.read(&remote, &pack, 0..1).await?, vec![0]);
     assert_eq!(store.reads.load(Ordering::SeqCst), before + 1);
-    assert!(!other.reserve(&remote, &pack, 0..1)?);
+    assert!(!other.reserve(&remote, &pack, 0..1, true)?);
     assert!(cache.peek::<i64, i64>("hot", "page")?.is_some());
     let page = Arc::new(vec![0_u8; 4096]);
     cache.pin(&page, page.len())?;
@@ -392,7 +392,7 @@ async fn overlapping_plans_respect_tenant_and_process_credits() -> Result<()> {
     assert_eq!(pins.stats()?.used, 0);
     drop(guard);
     assert_eq!(pool.stats()?.used, baseline);
-    assert!(other.reserve(&remote, &pack, 0..1)?);
+    assert!(other.reserve(&remote, &pack, 0..1, true)?);
     drop(other);
     assert_eq!(pool.stats()?.used, baseline);
     Ok(())
@@ -414,8 +414,8 @@ async fn cancelled_partial_load_releases_registered_batches() -> Result<()> {
     ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.width = MIN_WINDOW_BYTES;
     let resident = pool.stats()?.used;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
-    assert!(plan.reserve(&store, &pack, 0..1)?);
-    assert!(plan.reserve(&store, &pack, width * 2..width * 2 + 1)?);
+    assert!(plan.reserve(&store, &pack, 0..1, true)?);
+    assert!(plan.reserve(&store, &pack, width * 2..width * 2 + 1, true)?);
     assert!(
         tokio::time::timeout(Duration::from_millis(5), ReadAhead::load(vec![plan])).await.is_err()
     );
@@ -455,7 +455,7 @@ async fn cached_groups_do_not_block_later_independent_misses() -> Result<()> {
         if index % 8 != 0 {
             ranges.read(&store, &pack, 0..1).await?;
         }
-        assert!(plan.reserve(&store, &pack, 0..1)?);
+        assert!(plan.reserve(&store, &pack, 0..1, true)?);
     }
     assert!(ReadAhead::ready(std::slice::from_ref(&plan)));
     probe.reads.store(0, Ordering::SeqCst);
@@ -478,11 +478,11 @@ async fn balanced_upload_windows_survive_eviction_during_planning() -> Result<()
     let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
     ranges.warm(&pack, &data).await?;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
-    assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
+    assert!(plan.reserve(&remote, &pack, 0..pack.bytes, true)?);
     assert_eq!(plan.windows.len(), 3);
     assert!(plan.windows.values().all(|w| w.length.abs_diff(size / 3) <= 1));
     ranges.reclaim();
-    assert!(plan.reserve(&remote, &pack, 1..pack.bytes)?);
+    assert!(plan.reserve(&remote, &pack, 1..pack.bytes, true)?);
     assert_eq!(plan.bytes, size);
     let _guard = ReadAhead::load(vec![plan]).await?;
     assert_eq!(ranges.read(&remote, &pack, 0..pack.bytes).await?, data);
@@ -504,14 +504,14 @@ async fn prefetch_and_direct_reads_only_download_the_gap_between_warm_neighbors(
         ranges.invalidate(&pack, &(middle..middle + 1))?;
         let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
         if evict {
-            assert!(plan.reserve(&remote, &pack, 0..1)?);
-            assert!(plan.reserve(&remote, &pack, pack.bytes - 1..pack.bytes)?);
+            assert!(plan.reserve(&remote, &pack, 0..1, true)?);
+            assert!(plan.reserve(&remote, &pack, pack.bytes - 1..pack.bytes, true)?);
             ranges.reclaim();
         }
         let before = store.range_bytes.load(Ordering::SeqCst);
         let reads = store.reads.load(Ordering::SeqCst);
         if prefetch {
-            assert!(plan.reserve(&remote, &pack, 0..pack.bytes)?);
+            assert!(plan.reserve(&remote, &pack, 0..pack.bytes, true)?);
             assert_eq!(plan.bytes, size);
             assert!(plan.bytes <= ranges.bytes);
             ranges.reclaim();
@@ -544,12 +544,12 @@ async fn pinned_neighbor_before_the_lookup_window_still_trims_the_fetch() -> Res
     for prefetch in [false, true] {
         ranges.warm(&pack, &data).await?;
         let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
-        assert!(plan.reserve(&remote, &pack, middle..middle + 1)?);
+        assert!(plan.reserve(&remote, &pack, middle..middle + 1, true)?);
         ranges.reclaim();
         let before = store.range_bytes.load(Ordering::SeqCst);
         let reads = store.reads.load(Ordering::SeqCst);
         if prefetch {
-            assert!(plan.reserve(&remote, &pack, end - 1..end)?);
+            assert!(plan.reserve(&remote, &pack, end - 1..end, true)?);
         }
         let _guard = ReadAhead::load(vec![plan]).await?;
         assert_eq!(
@@ -576,7 +576,7 @@ async fn straddling_block_only_pins_the_resident_suffix() -> Result<()> {
     ranges.read(&remote, &pack, 0..1).await?;
     let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
     let request = width - 7..width + 13;
-    assert!(plan.reserve(&remote, &pack, request.clone())?);
+    assert!(plan.reserve(&remote, &pack, request.clone(), true)?);
     ranges.reclaim();
     assert_eq!(plan.bytes, MIN_WINDOW_BYTES + 7);
     let (start, bytes) =
@@ -610,5 +610,37 @@ async fn private_window_does_not_block_decoding_its_own_rows() -> Result<()> {
     assert!(pins.stats()?.used > 3072);
     drop(page);
     assert_eq!(pins.stats()?.used, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sparse_prefetch_crosses_alignment_without_fetching_gaps() -> Result<()> {
+    let mut store = Store::unpaced();
+    store.record_ranges();
+    let store = Arc::new(store);
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let pack = packed(&remote, MIN_WINDOW_BYTES * 2).await?;
+    let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 4, 8));
+    let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
+    let boundary = plan.width;
+    let selected = boundary - 5..boundary + 7;
+    assert!(plan.reserve(&remote, &pack, selected.clone(), false)?);
+    assert!(plan.reserve(&remote, &pack, 5..9, false)?);
+    assert!(plan.reserve(&remote, &pack, selected.clone(), false)?);
+    assert_eq!(plan.bytes, 16);
+    let guard = ReadAhead::load(vec![plan]).await?;
+    assert_eq!(ranges.read_with(&remote, &pack, selected.clone(), false).await?.len(), 12);
+    assert_eq!(ranges.take_diagnostics()?["flight_stripes"], 0);
+    drop(guard);
+    assert!(ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.windows.is_empty());
+    assert_eq!(
+        store.take_ranges()?,
+        [((pack.path.clone(), 5, 9), 1), ((pack.path.clone(), selected.start, selected.end), 1),]
+            .into()
+    );
+    ranges.read(&remote, &pack, 0..1).await?;
+    let mut warm = ReadAhead::new(ranges)?.context("missing read ahead")?;
+    assert!(warm.reserve(&remote, &pack, 5..9, false)?);
+    assert_eq!(warm.bytes, 4);
     Ok(())
 }

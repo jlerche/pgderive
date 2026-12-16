@@ -340,7 +340,7 @@ pub(super) struct Cache {
     frames: frames::Frames,
     scan: Option<super::cache::range::Ranges>,
     metrics: std::sync::Arc<super::cache::metrics::Metrics>,
-    flights: [tokio::sync::Mutex<()>; 16],
+    flights: Box<[tokio::sync::Mutex<()>]>,
     parent: Option<std::sync::Arc<Self>>,
 }
 #[derive(Debug, Default)]
@@ -377,7 +377,8 @@ impl Cache {
             ),
             scan: None,
             metrics: std::sync::Arc::default(),
-            flights: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
+            // Independent index reads in a probe batch can use the full hash byte.
+            flights: Box::new([const { tokio::sync::Mutex::const_new(()) }; 256]),
             parent: None,
         }
     }
@@ -395,7 +396,7 @@ impl Cache {
             parent: Some(parent),
             bytes: 256 * 1024,
             entries: 17,
-            flights: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
+            flights: Box::new([const { tokio::sync::Mutex::const_new(()) }; 16]),
         }
     }
     pub(super) fn stats(&self) -> Result<Stats> {
@@ -467,8 +468,8 @@ impl Cache {
         use std::hash::{Hash as _, Hasher as _};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         hash.hash(&mut hasher);
-        let stripe = hasher.finish().to_le_bytes()[0] & 15;
-        self.flights[usize::from(stripe)].lock().await
+        let stripe = hasher.finish().to_le_bytes()[0];
+        self.flights[usize::from(stripe) % self.flights.len()].lock().await
     }
     pub(super) fn get<T: Ord + Clone + Serialize + Send + Sync + 'static>(
         &self,

@@ -521,7 +521,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     }
     fn reserve_leaf(&self, leaf: &Leaf<(K, V)>, plans: &mut Vec<super::ReadAhead>) -> Result<bool> {
         let block = &leaf.block;
-        if !leaf.dense_pack || block.length > 256 * 1024 {
+        if block.length > 256 * 1024 {
             return Ok(false);
         }
         if self.cache.peek::<K, V>(&self.reference.schema, &block.hash)?.is_some() {
@@ -542,7 +542,12 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
                 plans.push(plan);
                 plans.len() - 1
             };
-        plans[index].reserve(&self.store, &leaf.pack, block.range()?)
+        plans[index].reserve(
+            &self.store,
+            &leaf.pack,
+            block.range()?,
+            self.span.is_none() && leaf.dense_pack,
+        )
     }
     fn encoded_key(block: &Block<(K, V)>) -> String {
         format!("json-zstd-block:{}", block.hash)

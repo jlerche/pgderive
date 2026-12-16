@@ -413,7 +413,7 @@ async fn fractional_budget_keeps_prefetch_and_cached_cover_on_the_same_ladder() 
         ranges.read(&remote, &pack, 123..124).await?;
         let before = store.reads.load(Ordering::SeqCst);
         let mut plan = super::ReadAhead::new(ranges.clone())?.context("missing plan")?;
-        assert!(plan.reserve(&remote, &pack, 123..124)?);
+        assert!(plan.reserve(&remote, &pack, 123..124, true)?);
         let _guard = super::ReadAhead::load(vec![plan]).await?;
         ranges.read(&remote, &pack, 123..124).await?;
         assert_eq!(store.reads.load(Ordering::SeqCst), before);

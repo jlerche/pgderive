@@ -83,6 +83,8 @@ impl Group {
         let mut stripes = self
             .windows
             .iter()
+            // Pin-only reads publish no resident window for a waiter to reuse.
+            .filter(|(_, window)| window.retain)
             .map(|(identity, _)| Ranges::stripe(identity))
             .collect::<Result<Vec<_>>>()?;
         stripes.sort_unstable();
@@ -128,9 +130,11 @@ impl Group {
             }
             self.load_span(first..position, &mut loaded).await?;
         }
-        for ((identity, _), window) in self.windows.into_iter().zip(loaded) {
+        for ((identity, plan), window) in self.windows.into_iter().zip(loaded) {
             let window = window.context("missing coalesced window")?;
-            self.ranges.retain(identity.clone(), window.clone())?;
+            if plan.retain {
+                self.ranges.retain(identity.clone(), window.clone())?;
+            }
             self.pin.insert(identity, window)?;
         }
         drop(guards);
@@ -189,6 +193,7 @@ mod tests {
                 store: store.clone(),
                 bytes: cached.then(|| (start, Arc::new(vec![0; 100_000]))),
                 length: usize::try_from(length)?,
+                retain: true,
             };
             plan.admit_plan(identity, window)?;
             let snapshot = ReadAhead {

@@ -23,6 +23,7 @@ struct Planned {
     store: Arc<dyn ObjectStore>,
     bytes: Option<CachedRange>,
     length: usize,
+    retain: bool,
 }
 impl ReadAhead {
     pub(in crate::engine::reader) fn new(ranges: Arc<Ranges>) -> Result<Option<Self>> {
@@ -52,6 +53,7 @@ impl ReadAhead {
         store: &Arc<dyn ObjectStore>,
         pack: &Pack,
         requested: Range<u64>,
+        dense: bool,
     ) -> Result<bool> {
         ensure!(requested.start < requested.end, "empty prefetch range");
         ensure!(requested.end <= pack.bytes, "prefetch range exceeds pack");
@@ -62,13 +64,18 @@ impl ReadAhead {
         let mut position = requested.start;
         let mut bytes = 0_usize;
         let mut charge = self.charge;
+        // A sparse pack may contain unrelated blocks on either side of the selection.
         while position < requested.end {
             #[cfg(test)]
             {
                 self.planning_steps += 1;
             }
-            let Some((identity, window)) =
-                self.cover(store, pack, position..requested.end, position != requested.start)?
+            let Some((identity, window)) = self.cover(
+                store,
+                pack,
+                position..requested.end,
+                dense.then_some(if position == requested.start { 0 } else { position }),
+            )?
             else {
                 return Ok(false);
             };
@@ -135,7 +142,7 @@ impl ReadAhead {
         store: &Arc<dyn ObjectStore>,
         pack: &Pack,
         request: Range<u64>,
-        continuing: bool,
+        read_ahead_start: Option<u64>,
     ) -> Result<Option<(Identity, Planned)>> {
         let position = request.start;
         // Uploaded windows can be shorter than the aligned fetch width.
@@ -144,7 +151,9 @@ impl ReadAhead {
         let aligned = position / self.width * self.width;
         let start = aligned.saturating_sub(u64::try_from(super::WINDOW_BYTES)?);
         let keys = (pack.clone(), start, 0)..=(pack.clone(), position, u64::MAX);
-        let mut lower = if continuing { position } else { 0 };
+        let dense = read_ahead_start.is_some();
+        let mut lower = read_ahead_start.unwrap_or(position);
+        let upper = if dense { pack.bytes } else { request.end };
         for (identity, window) in self.windows.range(keys).rev() {
             lower = lower.max(identity.1 + u64::try_from(window.length)?);
             if position < lower {
@@ -153,8 +162,8 @@ impl ReadAhead {
         }
         let state =
             self.ranges.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
-        if let Some((identity, window)) = state.resident(pack, position, position + 1)? {
-            return self.cached_cover(store, request, identity.clone(), window).map(Some);
+        if let Some(hit) = state.resident(pack, position, position + 1)? {
+            return self.cached_cover(store, request, hit, dense).map(Some);
         }
         let Some(width) = self.ranges.fitting_width(pack, position, self.width)? else {
             return Ok(None);
@@ -164,19 +173,20 @@ impl ReadAhead {
             .range((pack.clone(), position, 0)..)
             .next()
             .filter(|(key, _)| key.0 == *pack)
-            .map_or(pack.bytes, |(key, _)| key.1);
+            .map_or(upper, |(key, _)| key.1.min(upper));
         let identity = state.gap(pack, position, width, lower..upper)?;
         drop(state);
         let length = usize::try_from(identity.2.min(pack.bytes - identity.1))?;
-        Ok(Some((identity, Planned { store: store.clone(), bytes: None, length })))
+        Ok(Some((identity, Planned { store: store.clone(), bytes: None, length, retain: dense })))
     }
     fn cached_cover(
         &self,
         store: &Arc<dyn ObjectStore>,
         request: Range<u64>,
-        identity: Identity,
-        window: &Window,
+        (identity, window): (&Identity, &Window),
+        dense: bool,
     ) -> Result<(Identity, Planned)> {
+        let identity = identity.clone();
         let start = request.start / self.width * self.width;
         let end = start.saturating_add(self.width).min(identity.0.bytes);
         let cached_end = identity
@@ -188,15 +198,15 @@ impl ReadAhead {
         // the next read-ahead reservation.
         let bytes = Some((identity.1, window.bytes.clone()));
         let (identity, length) =
-            if self.width < identity.2 && start >= identity.1 && end <= cached_end {
+            if dense && self.width < identity.2 && start >= identity.1 && end <= cached_end {
                 ((identity.0, start, self.width), usize::try_from(end - start)?)
-            } else if request.start > identity.1 && request.end > cached_end {
-                let length = cached_end - request.start;
+            } else if !dense || (request.start > identity.1 && request.end > cached_end) {
+                let length = request.end.min(cached_end) - request.start;
                 ((identity.0, request.start, length), usize::try_from(length)?)
             } else {
                 (identity, window.bytes.len())
             };
-        Ok((identity, Planned { store: store.clone(), bytes, length }))
+        Ok((identity, Planned { store: store.clone(), bytes, length, retain: false }))
     }
     pub(crate) fn ready(plans: &[Self]) -> bool {
         plans.iter().map(|plan| plan.missing).sum::<usize>()
