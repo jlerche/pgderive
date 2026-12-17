@@ -230,6 +230,39 @@ class ProxyFixtureLifecycleTests(unittest.TestCase):
 
 
 class EventStreamTests(unittest.TestCase):
+    def test_only_killed_workers_may_end_with_a_partial_event(self):
+        import io
+        import json
+        import pathlib
+        import signal
+        import tempfile
+        from unittest.mock import Mock
+        from worker_harness import EventStream
+        killed = -signal.SIGKILL
+        for status, tail, expected in [
+            (killed, '{"event":"epoch",', False),
+            (killed, '{"event":"retry",', True),
+            (killed, '{"event":"retry"}\n{"event":"epoch",', True),
+            (killed, '{', None),
+            (killed, '{\n', ValueError),
+            (0, '{', ValueError),
+        ]:
+            with self.subTest(status=status, tail=tail), tempfile.TemporaryDirectory() as directory:
+                stream = EventStream(pathlib.Path(directory))
+                self.addCleanup(stream.stderr.close)
+                self.addCleanup(stream.metrics.close)
+                raw = '{"event":"ready"}\n' + tail
+                stream.process = Mock(stdout=io.StringIO(raw))
+                stream.process.wait.return_value = status
+                if expected is not ValueError:
+                    stream.read()
+                    self.assertIs(stream.retried, expected)
+                else:
+                    with self.assertRaises(json.JSONDecodeError):
+                        stream.read()
+                    self.assertIsNone(stream.retried)
+                self.assertEqual(pathlib.Path(stream.metrics.name).read_text(), raw)
+
     def test_recorded_events_keep_cache_feedback_and_terminal_evidence(self):
         import json
         from pathlib import Path

@@ -14,6 +14,7 @@ import uuid
 import os
 import pathlib
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -55,6 +56,7 @@ class EventStream:
     def __init__(self, output):
         self.events = queue.Queue()
         self.latest_cache = None
+        self.retried = None
         self.metrics = (output / 'metrics.jsonl').open('w')
         self.stderr = (output / 'stderr.log').open('w')
 
@@ -64,13 +66,28 @@ class EventStream:
         self.reader.start()
 
     def read(self):
+        retried = False
         for line in self.process.stdout:
             self.metrics.write(line)
             self.metrics.flush()
-            value = json.loads(line)
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                # SIGKILL can split the last write. Preserve the raw tail above.
+                if line.endswith('\n') or self.process.wait(timeout=10) != -signal.SIGKILL:
+                    raise
+                # Only a complete leading event tag can rule out a torn retry.
+                tag = re.match(r'\{"event":"([a-z_]+)",', line)
+                if not tag:
+                    retried = None
+                elif tag[1] == 'retry':
+                    retried = True
+                break
+            retried |= value.get('event') == 'retry'
             if 'cache' in value:
                 self.latest_cache = value['cache']
             self.events.put(value)
+        self.retried = retried
         self.events.put(None)
 
     def event(self, kind, seconds=240, minimum_time=None):

@@ -132,8 +132,7 @@ def object_kill(output, command, index, restoring, collecting=False):
             assert fixture.sql(f'SELECT count(*) FROM {fixture.name}.pgderive_progress').strip() == '0'
         victim.abort()
         if collecting:
-            events = [json.loads(line) for line in pathlib.Path(victim.metrics.name).read_text().splitlines()]
-            assert not any(event.get('event') == 'retry' for event in events), 'collector witness crossed a retry'
+            assert victim.retried is False, 'collector witness crossed a retry or metrics did not finish'
         gate.touch()
         wait_for(lambda: any(json.loads(line).get('method') == ('POST' if collecting else 'GET' if restoring else 'PUT') for line in (output / 'proxy.jsonl').read_text().splitlines()[1:]), 'held request release')
         survivor = fixture.start(command, 'survivor', maximum=3 if collecting else 1)
