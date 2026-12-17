@@ -203,7 +203,10 @@ impl<T: Ord + Clone> Node<T> {
                 leaves.iter().all(|leaf| leaf.block.first <= leaf.block.last)
                     && leaves.windows(2).all(|pair| pair[0].block.last < pair[1].block.first)
             }
-            Self::Branch(children) => children.windows(2).all(|pair| pair[0].last < pair[1].first),
+            Self::Branch(children) => {
+                children.iter().all(|child| child.first <= child.last)
+                    && children.windows(2).all(|pair| pair[0].last < pair[1].first)
+            }
         };
         ensure!(valid, "invalid or overlapping index fences");
         Ok(())
@@ -659,16 +662,6 @@ pub(super) fn ordinal_child<'a, T>(
     }
     None
 }
-pub(super) fn seek_child<'a, T>(
-    children: &'a [Address<T>],
-    before: &impl Fn(&T) -> bool,
-    ordinal: &mut usize,
-) -> Option<&'a Address<T>> {
-    let position = children.partition_point(|child| before(&child.last));
-    *ordinal += children[..position].iter().map(|child| child.blocks).sum::<usize>();
-    children.get(position)
-}
-
 async fn append_level<T: Ord + Clone + Serialize + Send + Sync>(
     layer: &[Address<T>],
     bytes: &mut Payload,

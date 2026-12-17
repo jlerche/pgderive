@@ -24,6 +24,13 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     let depth = object.index.node.as_ref().context("missing root")?.depth;
     assert!(depth > 0);
     let before = cache.stats()?.index_reads;
+    // Key 1 falls between two leaf pages. The uncached parent alone proves
+    // absence for a point, an inclusive range and a full-tuple validation.
+    assert!(object.key_page(&1).await?.is_none());
+    assert!(Cursor::object_range(object.clone(), &1, &1).await?.is_none());
+    assert!(object.next_weight_page(&[&(1, 70), &(1, 79)], &mut 0).await?.is_none());
+    assert_eq!(cache.stats()?.index_reads - before, 3);
+    let before = cache.stats()?.index_reads;
     let page = object.key_page(&2).await?.context("missing spanning key")?;
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
     let before = cache.stats()?.index_reads;
@@ -34,6 +41,12 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
         .context("missing weight page")?;
     assert_eq!(weight.range, 2..3);
     assert_eq!(object.read_page(&weight.selected).await?[0], ((2, 80), 2));
+    assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
+    let extent = object.slice(117..150).await?;
+    let before = cache.stats()?.index_reads;
+    let first = extent.key_page(&2).await?.context("missing extent key")?;
+    assert_eq!(first.ordinal, 0);
+    assert_eq!(first.leaf.block.first, (2, 117));
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
     let mut cursor = Cursor::object_key_page(Arc::new(object.clone()), &2, &page, None)
         .await?
@@ -424,7 +437,11 @@ async fn prepared_extents_keep_bounded_fences_across_cache_rebinding() -> Result
     let before = store.reads.load(std::sync::atomic::Ordering::SeqCst);
     assert!(extent.key_page(&36).await?.is_some());
     assert_eq!(
-        extent.select_page(|last| last.0 < 36, None).await?.context("missing extent page")?.ordinal,
+        extent
+            .select_page(crate::engine::reader::object::Seek::From(&36))
+            .await?
+            .context("missing extent page")?
+            .ordinal,
         4
     );
     for ordinal in 0..8 {

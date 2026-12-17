@@ -2,6 +2,7 @@
 use super::{
     BatchData, ObjectBatch, bounded,
     index::{Leaf, Node},
+    object::Seek,
 };
 use anyhow::{Context as _, Result, ensure};
 use std::{ops::Range, sync::Arc};
@@ -17,11 +18,6 @@ pub(super) struct Span<K, V> {
     pub(super) pages: Option<Pages<K, V>>,
 }
 impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
-    pub(super) fn relative_block(&self, absolute: usize) -> usize {
-        absolute
-            .saturating_sub(self.span.as_ref().map_or(0, |span| span.range.start))
-            .min(self.block_count())
-    }
     #[cfg(test)]
     pub(super) fn span_charge(&self) -> Result<usize> {
         let Some(span) = &self.span else {
@@ -150,11 +146,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             }
         }
         let start = self
-            .select_page(|last| last.0 < *lower, None)
+            .select_page(Seek::From(lower))
             .await?
             .map_or_else(|| self.block_count(), |page| page.ordinal);
         // The block containing the upper fence belongs wholly to the merge.
-        let end = self.select_page(|last| last.0 <= *upper, None).await?.map_or_else(
+        let end = self.select_page(Seek::After(upper)).await?.map_or_else(
             || self.block_count(),
             |page| page.ordinal + usize::from(page.leaf.block.first.0 <= *upper),
         );

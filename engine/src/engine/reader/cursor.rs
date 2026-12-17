@@ -1,5 +1,5 @@
 use super::cache::SharedRows;
-use super::object::Page;
+use super::object::{Page, Seek};
 use super::{BatchData, BlockCache, Entry, ObjectBatch, SelectedBlock};
 use anyhow::Result;
 use std::sync::Arc;
@@ -168,12 +168,9 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
         lower: &K,
         upper: &K,
     ) -> Result<Option<Self>> {
-        let Some(page) = batch.select_page(|last| last.0 < *lower, None).await? else {
+        let Some(page) = batch.select_page(Seek::Range(lower, upper)).await? else {
             return Ok(None);
         };
-        if page.leaf.block.first.0 > *upper {
-            return Ok(None);
-        }
         let block = page.ordinal;
         let rows = batch.read_page(&page).await?;
         let position = rows.partition_point(|row| row.0.0 < *lower);
@@ -261,7 +258,7 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
     pub async fn seek_key(&mut self, key: &K) -> Result<()> {
         let (block, rows) = match &self.batch {
             None => (0, self.rows.clone()),
-            Some(batch) => match batch.select_page(|last| last.0 < *key, None).await? {
+            Some(batch) => match batch.select_page(Seek::From(key)).await? {
                 Some(page) => (page.ordinal, batch.read_page(&page).await?),
                 None => (batch.block_count(), Arc::new(Vec::new())),
             },

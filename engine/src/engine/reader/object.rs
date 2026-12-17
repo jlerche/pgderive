@@ -7,9 +7,33 @@ use super::{
 use anyhow::{Context, Result, ensure};
 use object_store::{ObjectStore, path::Path};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 type SharedNode<K, V> = Arc<Node<(K, V)>>;
+
+pub(super) enum Seek<'a, K, V> {
+    Key(&'a K),
+    Range(&'a K, &'a K),
+    From(&'a K),
+    After(&'a K),
+    Weights(&'a (K, V), &'a (K, V)),
+}
+impl<K: Ord, V: Ord> Seek<'_, K, V> {
+    fn before(&self, last: &(K, V)) -> bool {
+        match *self {
+            Self::Key(key) | Self::Range(key, _) | Self::From(key) => last.0 < *key,
+            Self::After(key) => last.0 <= *key,
+            Self::Weights(first, _) => last < first,
+        }
+    }
+    fn past(&self, first: &(K, V)) -> bool {
+        match *self {
+            Self::Key(key) | Self::Range(_, key) => first.0 > *key,
+            Self::From(_) | Self::After(_) => false,
+            Self::Weights(_, last) => first > last,
+        }
+    }
+}
 
 /// Coarse immutable-object reference suitable for a trusted membership catalog.
 /// Key/value fences stay in the object's index, not in `PostgreSQL`.
@@ -421,12 +445,10 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             return Ok(None);
         };
         let remaining = tuples.get(*position..).context("invalid weight-page position")?;
+        let Some(&last) = remaining.last() else { return Ok(None) };
         *position += remaining.partition_point(|tuple| *tuple < &root.first);
         while *position < tuples.len() {
-            if tuples[*position] > &root.last {
-                return Ok(None);
-            }
-            let Some(selected) = self.select_page(|last| last < tuples[*position], None).await?
+            let Some(selected) = self.select_page(Seek::Weights(tuples[*position], last)).await?
             else {
                 return Ok(None);
             };
@@ -453,67 +475,70 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         &self.cache
     }
     pub(crate) async fn key_page(&self, key: &K) -> Result<Option<SelectedBlock<K, V>>> {
-        if self.key_bounds().is_none_or(|(first, last)| key < first || key > last) {
-            return Ok(None);
-        }
-        self.select_page(|last| last.0 < *key, Some(key)).await
+        self.select_page(Seek::Key(key)).await
     }
     pub(super) async fn select_page(
         &self,
-        before: impl Fn(&(K, V)) -> bool + Send + Sync,
-        exact: Option<&K>,
+        seek: Seek<'_, K, V>,
     ) -> Result<Option<SelectedBlock<K, V>>> {
+        let Some(root) = self.index.node.as_ref() else { return Ok(None) };
+        let (first, last) =
+            self.span.as_ref().map_or((&root.first, &root.last), |span| (&span.first, &span.last));
+        if seek.before(last) || seek.past(first) {
+            return Ok(None);
+        }
+        // A key can span many pages before this extent. Clamp the descent
+        // to its first full tuple instead of seeking again by block ordinal.
+        let clamp = self.span.is_some() && !seek.before(first);
+        let before = |last: &(K, V)| if clamp { last < first } else { seek.before(last) };
         if let Some(span) = &self.span
             && let Some(pages) = &span.pages
         {
-            return self.select_leaf(pages, span.range.start, &before, exact).await;
-        }
-        let Some(root) = self.index.node.as_ref() else { return Ok(None) };
-        if before(&root.last) {
-            return Ok(None);
+            return self.select_leaf(pages, span.range.start, &seek, before);
         }
         let mut ordinal = 0;
         let Some(node) = self
-            .descend(root, |children| super::index::seek_child(children, &before, &mut ordinal))
+            .descend(root, |children| {
+                let position = children.partition_point(|child| before(&child.last));
+                let child = children.get(position)?;
+                // The first possible subtree starts beyond every requested identity.
+                if seek.past(&child.first) {
+                    return None;
+                }
+                ordinal += children[..position].iter().map(|child| child.blocks).sum::<usize>();
+                Some(child)
+            })
             .await?
         else {
             return Ok(None);
         };
         let Node::Leaf(leaves) = node.as_ref() else { anyhow::bail!("expected leaf") };
-        self.select_leaf(leaves, ordinal, &before, exact).await
+        self.select_leaf(leaves, ordinal, &seek, before)
     }
 
-    async fn select_leaf(
+    fn select_leaf(
         &self,
         leaves: &[Leaf<(K, V)>],
         ordinal: usize,
-        before: &(impl Fn(&(K, V)) -> bool + Sync),
-        exact: Option<&K>,
+        seek: &Seek<'_, K, V>,
+        before: impl Fn(&(K, V)) -> bool,
     ) -> Result<Option<SelectedBlock<K, V>>> {
         let position = leaves.partition_point(|leaf| before(&leaf.block.last));
-        let absolute = ordinal + position;
-        let relative = self.relative_block(absolute);
-        if relative >= self.block_count() {
+        let Some(leaf) = leaves.get(position) else { return Ok(None) };
+        let mut relative = ordinal + position;
+        if let Some(span) = &self.span {
+            ensure!(span.range.contains(&relative), "selected block outside extent");
+            relative -= span.range.start;
+        }
+        if seek.past(&leaf.block.first) {
             return Ok(None);
         }
-        // Eliminate gaps and verified misses while borrowing the index entry.
-        // Copying both full tuple fences is only necessary for surviving pages.
-        let leaf = if self.span.as_ref().is_some_and(|span| absolute < span.range.start) {
-            Cow::Owned(self.leaf(0).await?)
-        } else {
-            let Some(leaf) = leaves.get(position) else { return Ok(None) };
-            Cow::Borrowed(leaf)
-        };
-        if let Some(key) = exact
-            && (leaf.block.first.0 > *key || !self.may_contain_leaf(&leaf, key)?)
+        if let Seek::Key(key) = seek
+            && !self.may_contain_leaf(leaf, key)?
         {
             return Ok(None);
         }
-        Ok(Some(SelectedBlock {
-            ordinal: relative,
-            owner: self.index.clone(),
-            leaf: leaf.into_owned(),
-        }))
+        Ok(Some(SelectedBlock { ordinal: relative, owner: self.index.clone(), leaf: leaf.clone() }))
     }
     pub(crate) fn validate_page(&self, page: &SelectedBlock<K, V>) -> Result<()> {
         ensure!(

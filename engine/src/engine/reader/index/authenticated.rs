@@ -110,6 +110,15 @@ mod tests {
         Ok((node, address))
     }
     #[test]
+    fn reject_inverted_child_even_when_neighbor_fences_are_ordered() -> Result<()> {
+        let (mut node, address) = branch()?;
+        if let Node::Branch(children) = Arc::make_mut(&mut node) {
+            children[1].first = 2;
+        }
+        assert!(node.validate(&address, 3).is_err());
+        Ok(())
+    }
+    #[test]
     fn reuse_checks_every_parent_claim_and_relocated_child_bounds() -> Result<()> {
         let (node, address) = branch()?;
         let authenticated = Authenticated::new(node.clone(), &address, 3)?;
