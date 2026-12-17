@@ -97,15 +97,15 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         let heads = vec![None; runs.len()];
         Self { runs, slots, heads, cache }
     }
-    pub(crate) async fn prepare_key(&self, key: &K, allowance: usize) -> Result<PreparedKey<K, V>> {
+    pub(crate) async fn prepare_key(&self, key: K, allowance: usize) -> Result<PreparedKey<K, V>> {
         let (complete, ticket) = if let Some(cache) = &self.cache {
-            cache.lookup(key, allowance)?
+            cache.lookup(&key, allowance)?
         } else {
             (None, None)
         };
         if complete.is_some() {
             return Ok(PreparedKey {
-                key: key.clone(),
+                key,
                 pages: Vec::new(),
                 complete,
                 ticket: None,
@@ -116,11 +116,11 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         let mut pages = Vec::with_capacity(self.runs.len());
         for run in &self.runs {
             let page =
-                if let ProbeRun::Object(batch) = run { batch.key_page(key).await? } else { None };
+                if let ProbeRun::Object(batch) = run { batch.key_page(&key).await? } else { None };
             pages.push(page.map(Box::new));
         }
         Ok(PreparedKey {
-            key: key.clone(),
+            key,
             pages,
             complete: None,
             ticket,
@@ -147,7 +147,7 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
     pub(crate) async fn prefetch(&self, keys: &[&K]) -> Result<crate::engine::reader::ReadGuard> {
         let mut plans = Vec::new();
         for key in keys {
-            self.plan_key(&self.prepare_key(key, 128 * 1024).await?, &mut plans)?;
+            self.plan_key(&self.prepare_key((*key).clone(), 128 * 1024).await?, &mut plans)?;
         }
         crate::engine::reader::ReadAhead::load(plans).await
     }
@@ -156,8 +156,8 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
     /// # Errors
     /// Returns selected-block integrity/read or consolidated coefficient errors.
     pub async fn cursor(&mut self, key: &K) -> Result<KeyCursor<K, V>> {
-        let prepared = self.prepare_key(key, 128 * 1024).await?;
-        self.cursor_prepared(prepared).await
+        let prepared = self.prepare_key(key.clone(), 128 * 1024).await?;
+        Ok(self.cursor_prepared(prepared).await?.1)
     }
     // Join visits canonical keys once. Keep only heads selected for this key,
     // so disjoint runs cannot accumulate pinned decoded blocks across the tick.
@@ -177,13 +177,13 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
     pub(crate) async fn cursor_prepared(
         &mut self,
         prepared: PreparedKey<K, V>,
-    ) -> Result<KeyCursor<K, V>> {
+    ) -> Result<(K, KeyCursor<K, V>)> {
         let key = &prepared.key;
         if let Some(rows) = prepared.complete {
             // Complete cache entries already contain exactly one validated key.
             let mut cursor = MergedCursor::new(vec![Cursor::memory(rows.rows)]);
             cursor.find().await?;
-            return Ok(KeyCursor::new(cursor, None, prepared.key, 0));
+            return Ok((prepared.key, KeyCursor::new(cursor, None, 0)));
         }
         let mut selected = vec![None; prepared.pages.len()];
         // Preserve slot order and retain the old heads until every read succeeds.
@@ -225,7 +225,7 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
                 *head = Some(cursor);
             }
         }
-        Ok(KeyCursor::new(cursor, prepared.ticket, prepared.key, prepared.collector_limit))
+        Ok((prepared.key, KeyCursor::new(cursor, prepared.ticket, prepared.collector_limit)))
     }
 }
 
@@ -279,8 +279,8 @@ mod retention_tests {
         }
         let trace = TraceSnapshot::from_runs(runs, 1, 1)?;
         let mut probes = trace.probes();
-        let empty = probes.prepare_key(&9, 0).await?;
-        let hit = probes.prepare_key(&2, 0).await?;
+        let empty = probes.prepare_key(9, 0).await?;
+        let hit = probes.prepare_key(2, 0).await?;
         assert_eq!(empty.pages.iter().flatten().count(), 0);
         assert_eq!(
             empty.charge()?,

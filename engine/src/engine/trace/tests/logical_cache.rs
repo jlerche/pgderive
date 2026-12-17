@@ -328,8 +328,18 @@ async fn equivalent_keys_update_the_same_cached_bag() -> Result<()> {
     let mut empty = TraceSnapshot::empty();
     empty.share_cache(&cache);
     let base = empty.append_validated(Run::Memory(Arc::new(initial)), 1)?;
-    let mut cursor = base.key_cursor(&old).await?;
-    cursor.advance().await?;
+    let mut probes = base.probes();
+    for _ in 0..2 {
+        let requested = new.clone();
+        let allocation = requested.text.as_ptr();
+        let prepared = probes.prepare_key(requested, 4096).await?;
+        let (key, mut cursor) = probes.cursor_prepared(prepared).await?;
+        assert_eq!(key.text.as_ptr(), allocation);
+        assert_eq!(key.text, "updated");
+        assert_eq!(cursor.current().map(|(k, _, _)| k.text.as_str()), Some("original"));
+        cursor.advance().await?;
+    }
+    assert_eq!(cache.stats()?.point_hits, 1);
     assert_eq!(cache.stats()?.point_entries, 1);
     let delta = Batch::from_updates([((new.clone(), 7), -1)])?;
     let updated = base.append_validated(Run::Memory(Arc::new(delta)), 2)?;

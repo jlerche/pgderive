@@ -118,7 +118,7 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> Accumulator<K, V, S>
         }
         let serialized = usize::try_from(self.budget.bytes - before)?;
         let charge = retained_bytes(&self.values, serialized)?
-            .checked_add(size_of::<Pending<K, V, S, A>>())
+            .checked_add(size_of::<Pending<K, V, S, A>>() + size_of::<Delta<K, S>>())
             .context("statistics pending charge overflow")?;
         let values = std::mem::replace(&mut self.values, vec![A::default(); self.algebra.width]);
         Ok(Some(Box::new(Pending { algebra: self.algebra.clone(), values, charge })))

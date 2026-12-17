@@ -113,15 +113,19 @@ impl State {
 impl Ticket {
     pub(super) fn remember<K: BatchData, V: BatchData>(
         &self,
-        key: &K,
-        rows: Arc<Vec<Entry<K, V>>>,
+        rows: Vec<Entry<K, V>>,
     ) -> Result<()> {
+        let rows = Arc::new(rows);
+        let Some(((key, _), _)) = rows.first() else { return Ok(()) };
         let mut head = self.state.head.lock().map_err(|_| anyhow!("trace cache lock poisoned"))?;
         if !Arc::ptr_eq(&head.tag, &self.state.tag) || head.scope != self.scope {
             return Ok(());
         }
-        let admitted =
-            self.state.points.insert(&self.scope, key, rows).inspect_err(|_| head.clear())?;
+        let admitted = self
+            .state
+            .points
+            .insert(&self.scope, key, rows.clone())
+            .inspect_err(|_| head.clear())?;
         head.populated |= admitted;
         drop(head);
         Ok(())
@@ -156,7 +160,7 @@ mod tests {
         let (_, ticket) = next.lookup::<Counted, i64>(&key, 4096)?;
         ticket
             .ok_or_else(|| anyhow!("missing ticket"))?
-            .remember(&key, Arc::new(vec![((Counted(1), 1_i64), 1)]))?;
+            .remember(vec![((Counted(1), 1_i64), 1)])?;
         assert!(next.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
         HASHES.store(0, Ordering::Relaxed);
         let latest = next.append(&[run])?;
@@ -186,7 +190,7 @@ mod tests {
             let (_, ticket) = state.lookup::<i64, Failable>(&key, 4096)?;
             ticket
                 .ok_or_else(|| anyhow!("missing ticket"))?
-                .remember(&key, Arc::new(vec![((key, Failable(0)), 1)]))?;
+                .remember(vec![((key, Failable(0)), 1)])?;
             assert!(state.lookup::<i64, Failable>(&key, 4096)?.0.is_some());
         }
         assert_eq!(cache.stats()?.point_entries, 2);

@@ -54,14 +54,14 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
             let mut planned = 0;
             let prefetch_probes = &probes;
             let prepare = |key, delta| async move {
-                let selected = prefetch_probes.prepare_key(&key, allowance).await?;
-                Ok::<_, anyhow::Error>((key, delta, selected))
+                let selected = prefetch_probes.prepare_key(key, allowance).await?;
+                Ok::<_, anyhow::Error>((delta, selected))
             };
             let mut admitted = true;
             while admitted {
                 // Retry an unreserved key with fresh pins after this prefix.
                 // A key too large for even an empty plan advances on demand.
-                if let Some((_, _, selected, _)) = pending.get(planned) {
+                if let Some((_, selected, _)) = pending.get(planned) {
                     admitted = probes.plan_key(selected, &mut plans)?;
                     planned += usize::from(admitted || planned == 0);
                     continue;
@@ -95,22 +95,25 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
                     prepared.push_back(prepare(key, delta));
                 }
                 while let Some(result) = prepared.next().await {
-                    let (key, delta, selected) = result?;
+                    let (delta, selected) = result?;
                     let metadata = selected
                         .charge()?
                         .checked_add(std::mem::size_of::<usize>())
                         .ok_or_else(|| anyhow::anyhow!("statistics pending charge overflow"))?;
+                    // The gathered key now lives inside the prepared probe.
                     bytes = bytes
-                        .checked_add(metadata)
+                        .checked_sub(std::mem::size_of::<K>())
+                        .and_then(|remaining| remaining.checked_add(metadata))
                         .ok_or_else(|| anyhow::anyhow!("statistics metadata charge overflow"))?;
-                    pending.push((key, delta, selected, metadata));
+                    pending.push((delta, selected, metadata));
                 }
             }
             let _read_ahead: crate::engine::reader::ReadGuard =
                 crate::engine::reader::ReadAhead::load(plans).await?;
-            for (key, delta, selected, metadata) in pending.drain(..planned) {
-                bytes -= metadata + delta.charge() + std::mem::size_of::<K>();
-                let before = read(probes.cursor_prepared(selected).await?).await?;
+            for (delta, selected, metadata) in pending.drain(..planned) {
+                bytes -= metadata + delta.charge();
+                let (key, cursor) = probes.cursor_prepared(selected).await?;
+                let before = read(cursor).await?;
                 let after = delta.apply(&key, before.as_ref())?;
                 replace(&mut changes, key, before, after)?;
             }

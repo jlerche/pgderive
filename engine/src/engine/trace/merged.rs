@@ -1,7 +1,7 @@
 use super::Run;
 use crate::engine::reader::{BatchCursor, BatchData, BatchReader, Cursor, Entry};
 use anyhow::{Context as _, Result};
-use std::{cmp::Ordering, sync::Arc};
+use std::cmp::Ordering;
 
 #[derive(Debug)]
 pub struct CoefficientOverflow;
@@ -206,7 +206,6 @@ pub struct KeyCursor<K: BatchData, V: BatchData> {
 }
 struct Collector<K: BatchData, V: BatchData> {
     ticket: super::cache::Ticket,
-    key: K,
     rows: Vec<Entry<K, V>>,
     charge: usize,
     limit: usize,
@@ -220,14 +219,12 @@ impl<K: BatchData, V: BatchData> KeyCursor<K, V> {
     pub(super) fn new(
         cursor: MergedCursor<K, V>,
         ticket: Option<super::cache::Ticket>,
-        key: K,
         limit: usize,
     ) -> Self {
         Self {
             cursor,
             collector: ticket.filter(|_| limit >= 512).map(|ticket| Collector {
                 ticket,
-                key,
                 rows: Vec::new(),
                 charge: 512,
                 limit,
@@ -270,7 +267,7 @@ impl<K: BatchData, V: BatchData> KeyCursor<K, V> {
             if stage.workspace.current().is_none()
                 && let Some(collector) = self.collector.take()
             {
-                collector.ticket.remember(&collector.key, Arc::new(collector.rows))?;
+                collector.ticket.remember(collector.rows)?;
             }
         }
         stage.commit();
