@@ -701,3 +701,42 @@ async fn scattered_probes_bound_read_ahead_and_coalesce_neighbors() -> Result<()
     assert_eq!(store.range_bytes.load(Ordering::SeqCst), 4096 - 128 + 512 * 1024);
     Ok(())
 }
+
+#[tokio::test]
+async fn contiguous_prefetch_preserves_resident_reads_under_pressure() -> Result<()> {
+    let probe = Arc::new(Store::unpaced());
+    let store: Arc<dyn ObjectStore> = probe.clone();
+    let pack = packed(&store, MIN_WINDOW_BYTES * 10).await?;
+    let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 6, 6));
+    let width = u64::try_from(MIN_WINDOW_BYTES)?;
+    for i in 0..4 {
+        ranges.read(&store, &pack, i * width..i * width + 1).await?;
+    }
+    let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
+    assert!(plan.reserve(&store, &pack, 4 * width..8 * width, true)?);
+    let guard = ReadAhead::load(vec![plan]).await?;
+    for i in 4..8 {
+        let offset = i * width;
+        assert_eq!(
+            ranges.read(&store, &pack, offset..offset + 1).await?,
+            [u8::try_from(offset % 251)?]
+        );
+    }
+    drop(guard);
+    for i in 0..5 {
+        ranges.read(&store, &pack, i * width..i * width + 1).await?;
+    }
+    assert_eq!(probe.reads.load(Ordering::SeqCst), 5);
+    assert_eq!(ranges.take_diagnostics()?["pinned_windows"], 0);
+
+    // A new contiguous working set that fits must eventually displace stale data.
+    for _ in 0..6 {
+        let mut next = ReadAhead::new(ranges.clone())?.context("missing planner")?;
+        assert!(next.reserve(&store, &pack, 8 * width..10 * width, true)?);
+        drop(ReadAhead::load(vec![next]).await?);
+    }
+    let before = probe.reads.load(Ordering::SeqCst);
+    ranges.read(&store, &pack, 8 * width..10 * width).await?;
+    assert_eq!(probe.reads.load(Ordering::SeqCst), before);
+    Ok(())
+}

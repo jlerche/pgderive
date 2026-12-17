@@ -447,7 +447,7 @@ async fn changing_width_never_retains_duplicate_compressed_covers() -> Result<()
     let cached = ranges.fetch(&remote, key.clone()).await?;
     assert_eq!(cached.len(), narrow);
     assert_eq!(store.reads.load(Ordering::SeqCst), before);
-    ranges.retain(key, Window::new(Arc::new(vec![0; narrow])))?;
+    ranges.retain(key, Window::new(Arc::new(vec![0; narrow])), true)?;
     {
         let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
         assert_eq!(state.windows.len(), 1);
@@ -462,7 +462,7 @@ async fn changing_width_never_retains_duplicate_compressed_covers() -> Result<()
     }
     assert_eq!(ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.windows.len(), 2);
     let key = (pack.clone(), 0, u64::try_from(super::WINDOW_BYTES)?);
-    ranges.retain(key, Window::new(Arc::new(vec![0; super::WINDOW_BYTES])))?;
+    ranges.retain(key, Window::new(Arc::new(vec![0; super::WINDOW_BYTES])), true)?;
     let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
     assert_eq!(state.windows.len(), 1);
     assert_eq!(state.payload_bytes(), super::WINDOW_BYTES);
@@ -503,6 +503,7 @@ fn range_eviction_tracks_hits_and_releases_all_displaced_charges() -> Result<()>
         ranges.retain(
             (pack.clone(), start, length),
             super::Window::new(Arc::new(vec![0; usize::try_from(length)?])),
+            true,
         )
     };
     insert(0, 10)?;
@@ -532,6 +533,7 @@ fn resident_lookup_handles_crossing_windows_and_pack_boundaries() -> Result<()> 
         ranges.retain(
             (pack.clone(), start, length),
             super::Window::new(Arc::new(vec![0; usize::try_from(length)?])),
+            true,
         )?;
     }
     let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
@@ -554,6 +556,7 @@ fn scan_requires_complete_resident_coverage_across_windows() -> Result<()> {
         cache.ranges.retain(
             (pack.clone(), u64::from(start), u64::from(end - start)),
             super::Window::new(Arc::new((start..end).collect())),
+            true,
         )
     };
     insert(0, 4)?;

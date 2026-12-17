@@ -42,6 +42,7 @@ struct Window {
 struct State {
     windows: BTreeMap<Identity, Window>,
     charge: usize,
+    missed_groups: usize,
     lru: hashlink::LinkedHashMap<Identity, usize>,
     width: usize,
     #[cfg(test)]
@@ -467,7 +468,7 @@ impl Ranges {
             "cached pack range length mismatch"
         );
         let bytes = Arc::new(bytes.to_vec());
-        self.retain(identity, Window::new(bytes.clone()))?;
+        self.retain(identity, Window::new(bytes.clone()), true)?;
         Ok(bytes)
     }
     fn stripe(identity: &Identity) -> Result<usize> {
@@ -497,19 +498,13 @@ impl Ranges {
         for (index, chunk) in bytes.chunks(width).enumerate() {
             crate::engine::reader::work::spend(chunk.len()).await;
             let key = (pack.clone(), u64::try_from(index * width)?, u64::try_from(width)?);
-            self.retain(key, Window::new(Arc::new(chunk.to_vec())))?;
+            self.retain(key, Window::new(Arc::new(chunk.to_vec())), true)?;
         }
         Ok(())
     }
-    fn retain(&self, identity: Identity, window: Window) -> Result<()> {
+    fn retain(&self, identity: Identity, window: Window, evict: bool) -> Result<()> {
         let charge = Window::charge(&identity, window.bytes.len());
         if self.entries == 0 || charge > self.bytes {
-            return Ok(());
-        }
-        // Optional windows must not evict queries holding live prefetch pins.
-        if let Some(pool) = &self.capacity
-            && !pool.try_admit(window.bytes.clone(), charge)?
-        {
             return Ok(());
         }
         let weight = charge.max(self.bytes.div_ceil(self.entries));
@@ -522,8 +517,18 @@ impl Ranges {
         if state.resident(&identity.0, identity.1, end)?.is_some() {
             return Ok(());
         }
+        if !evict && state.charge > self.bytes - weight {
+            return Ok(());
+        }
+        // Optional windows must not evict queries holding live prefetch pins.
+        if let Some(pool) = &self.capacity
+            && !pool.try_admit(window.bytes.clone(), charge)?
+        {
+            return Ok(());
+        }
         state.remove_contained(&identity, end)?;
         while state.charge > self.bytes - weight {
+            state.missed_groups = 0;
             let (key, removed) = state.lru.pop_front().context("empty range eviction")?;
             state.windows.remove(&key).context("missing range payload")?;
             state.charge -= removed;
@@ -570,6 +575,7 @@ impl State {
         Self {
             windows: BTreeMap::new(),
             charge: 0,
+            missed_groups: 0,
             lru: hashlink::LinkedHashMap::new(),
             width,
             #[cfg(test)]
@@ -616,6 +622,7 @@ impl State {
         let Some((key, window)) = Self::cover(&self.windows, pack, start, end)? else {
             return Ok(None);
         };
+        self.missed_groups = 0;
         self.lru.to_back(key).context("missing range weight")?;
         Ok(Some((key.1, window.bytes.clone())))
     }

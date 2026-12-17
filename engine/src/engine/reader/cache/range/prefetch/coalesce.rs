@@ -118,16 +118,23 @@ impl Group {
             state.flight_groups += 1;
             state.flight_stripes += stripe_count;
         }
-        let mut loaded = Vec::new();
-        for (identity, _) in &self.windows {
-            let bytes = self
+        let mut loaded = Vec::with_capacity(self.windows.len());
+        let evict = {
+            let mut state = self
                 .ranges
                 .state
                 .lock()
-                .map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?
-                .get_or_cover(identity)?;
-            loaded.push(bytes.map(Window::new));
-        }
+                .map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
+            for (identity, _) in &self.windows {
+                loaded.push(state.get_or_cover(identity)?.map(Window::new));
+            }
+            // Count a contiguous miss once, regardless of size. After one
+            // miss per resident window without a hit, allow replacement.
+            if self.windows.len() > 1 && loaded.iter().all(Option::is_none) {
+                state.missed_groups = state.missed_groups.saturating_add(1);
+            }
+            self.windows.len() == 1 || state.missed_groups >= state.windows.len()
+        };
         let mut position = 0;
         while position < loaded.len() {
             if loaded[position].is_some() {
@@ -143,7 +150,7 @@ impl Group {
         for ((identity, plan), window) in self.windows.into_iter().zip(loaded) {
             let window = window.context("missing coalesced window")?;
             if plan.retain {
-                self.ranges.retain(identity.clone(), window.clone())?;
+                self.ranges.retain(identity.clone(), window.clone(), evict)?;
             }
             self.pin.insert(identity, window)?;
         }

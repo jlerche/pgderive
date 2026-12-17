@@ -42,7 +42,15 @@ identity and metadata charges. The entry cap is the larger of the decoded
 entry cap and the number of 4 KiB cells in this allowance. Matching misses
 share one of 256 striped locks. Waiters recheck the cache and can fetch again
 if admission failed or the bytes were evicted. A coalesced request takes its stripes in
-order and releases the cache state lock before I/O.
+order and releases the cache state lock before I/O. A group of adjacent
+prefetch misses fills free cache space first. Under pressure its guard
+keeps the bytes available for consumption. Each contiguous group
+counts as one miss regardless of its size. After as many consecutive group
+misses as there are resident windows, grouped reads can replace stale
+windows. A resident hit or LRU eviction restarts this count. A batch that
+repeatedly hits one resident window can therefore keep fetching the missing
+part of its range. Isolated misses, demand reads and uploads continue to
+replace windows immediately.
 
 In the worker, each read-ahead plan reserves shared process and tenant
 cache credits before loading. Each distinct planned window costs its
