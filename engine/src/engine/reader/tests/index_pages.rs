@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 #[tokio::test]
 async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Result<()> {
-    use crate::engine::reader::{Cursor, KeyIdentity};
+    use crate::engine::reader::Cursor;
     let store = Arc::new(Store::unpaced());
     let batch = Batch::from_updates(
         (0..256_i64).map(|n| (((n / 80) * 2, n), if n % 2 == 0 { 2 } else { -1 })),
@@ -35,10 +35,9 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     assert_eq!(weight.range, 2..3);
     assert_eq!(object.read_page(&weight.selected).await?[0], ((2, 80), 2));
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
-    let mut cursor =
-        Cursor::object_key_page(Arc::new(object.clone()), &KeyIdentity::new(&2)?, &page, None)
-            .await?
-            .context("missing cursor")?;
+    let mut cursor = Cursor::object_key_page(Arc::new(object.clone()), &2, &page, None)
+        .await?
+        .context("missing cursor")?;
     let mut rows = Vec::new();
     while let Some((key, value, weight)) = cursor.current() {
         rows.push(((*key, *value), weight));
@@ -187,25 +186,11 @@ async fn foreign_selected_metadata_cannot_bypass_validation_through_head_reuse()
     let first =
         ObjectBatch::<i64, i64>::open(store.clone(), root.clone(), "selected-owner").await?;
     let page = first.key_page(&1).await?.context("missing selected page")?;
-    let head = Cursor::object_key_page(
-        Arc::new(first),
-        &crate::engine::reader::KeyIdentity::new(&1)?,
-        &page,
-        None,
-    )
-    .await?
-    .context("missing reusable head")?;
+    let head = Cursor::object_key_page(Arc::new(first), &1, &page, None)
+        .await?
+        .context("missing reusable head")?;
     let other = ObjectBatch::<i64, i64>::open(store, root, "selected-owner").await?;
-    assert!(
-        Cursor::object_key_page(
-            Arc::new(other),
-            &crate::engine::reader::KeyIdentity::new(&1)?,
-            &page,
-            Some(&head)
-        )
-        .await
-        .is_err()
-    );
+    assert!(Cursor::object_key_page(Arc::new(other), &1, &page, Some(&head)).await.is_err());
     assert_eq!(head.current(), Some((&1, &2, 3)));
     Ok(())
 }
@@ -414,14 +399,7 @@ async fn prepared_pages_recheck_synopses_learned_after_metadata_selection() -> R
     cache.insert("other", "evict".into(), Arc::new(vec![((10_i64, 0_i64), 1)]), 16)?;
     let before = cache.stats()?;
     assert!(
-        Cursor::object_key_page(
-            Arc::new(object.clone()),
-            &crate::engine::reader::KeyIdentity::new(&3)?,
-            &selected,
-            None
-        )
-        .await?
-        .is_none()
+        Cursor::object_key_page(Arc::new(object.clone()), &3, &selected, None).await?.is_none()
     );
     let after = cache.stats()?;
     assert_eq!(after.decoded_bytes, before.decoded_bytes);
@@ -429,16 +407,7 @@ async fn prepared_pages_recheck_synopses_learned_after_metadata_selection() -> R
     assert_eq!(after.filter_rejections, before.filter_rejections + 1);
     assert!(object.key_page(&3).await?.is_none());
     let present = object.key_page(&4).await?.context("missing present page")?;
-    assert!(
-        Cursor::object_key_page(
-            Arc::new(object),
-            &crate::engine::reader::KeyIdentity::new(&4)?,
-            &present,
-            None
-        )
-        .await?
-        .is_some()
-    );
+    assert!(Cursor::object_key_page(Arc::new(object), &4, &present, None).await?.is_some());
     Ok(())
 }
 

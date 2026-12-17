@@ -2,7 +2,7 @@
 use super::{KeyCursor, MergedCursor, Run, TraceSnapshot};
 use crate::engine::{
     Batch,
-    reader::{BatchData, Cursor, KeyIdentity, ObjectBatch, PointRows, SelectedBlock},
+    reader::{BatchData, Cursor, ObjectBatch, PointRows, SelectedBlock},
 };
 use anyhow::{Context as _, Result};
 use futures_util::{StreamExt as _, TryStreamExt as _, stream::FuturesOrdered};
@@ -29,7 +29,7 @@ pub struct KeyProbes<K: BatchData, V: BatchData> {
     reason = "resolved probes are internal capabilities, not public engine APIs"
 )]
 pub(crate) struct PreparedKey<K: BatchData, V: BatchData> {
-    key: KeyIdentity<K>,
+    key: K,
     // A rejected run needs one empty slot. SelectedBlock::charge includes
     // the separately allocated descriptor and its owned tuple fences.
     pages: Vec<PageSlot<K, V>>,
@@ -39,7 +39,9 @@ pub(crate) struct PreparedKey<K: BatchData, V: BatchData> {
 }
 impl<K: BatchData, V: BatchData> PreparedKey<K, V> {
     pub(crate) fn charge(&self) -> Result<usize> {
-        let key = self.key.charge();
+        let key = crate::engine::execution::record_size(&self.key, usize::MAX)?
+            .checked_mul(2)
+            .context("prepared key payload overflow")?;
         let initial = self
             .pages
             .capacity()
@@ -96,15 +98,14 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         Self { runs, slots, heads, cache }
     }
     pub(crate) async fn prepare_key(&self, key: &K, allowance: usize) -> Result<PreparedKey<K, V>> {
-        let identity = KeyIdentity::new(key)?;
         let (complete, ticket) = if let Some(cache) = &self.cache {
-            cache.lookup(&identity, allowance)?
+            cache.lookup(key, allowance)?
         } else {
             (None, None)
         };
         if complete.is_some() {
             return Ok(PreparedKey {
-                key: identity,
+                key: key.clone(),
                 pages: Vec::new(),
                 complete,
                 ticket: None,
@@ -119,7 +120,7 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
             pages.push(page.map(Box::new));
         }
         Ok(PreparedKey {
-            key: identity,
+            key: key.clone(),
             pages,
             complete: None,
             ticket,
@@ -194,8 +195,7 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
             let head = head.as_ref();
             match run {
                 ProbeRun::Memory(batch) => {
-                    *slot =
-                        Some(Cursor::memory_key_reusing(batch.shared_entries(), key.key(), head));
+                    *slot = Some(Cursor::memory_key_reusing(batch.shared_entries(), key, head));
                 }
                 ProbeRun::Object(batch) => {
                     let Some(page) = page.as_deref() else { continue };
@@ -213,7 +213,7 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         let mut cursors = Vec::new();
         for index in &self.slots {
             if let Some(cursor) = selected.get(*index).context("missing selected run head")?
-                && cursor.current().is_some_and(|(found, _, _)| found == key.key())
+                && cursor.current().is_some_and(|(found, _, _)| found == key)
             {
                 cursors.push(cursor.clone());
             }
@@ -285,7 +285,7 @@ mod retention_tests {
         assert_eq!(
             empty.charge()?,
             std::mem::size_of_val(&empty)
-                + empty.key.charge()
+                + serde_json::to_vec(&empty.key)?.len() * 2
                 + empty.pages.capacity() * std::mem::size_of::<usize>()
         );
         let page = hit.pages[2].as_ref().ok_or_else(|| anyhow::anyhow!("missing page"))?;

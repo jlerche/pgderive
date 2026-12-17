@@ -2,7 +2,7 @@
 use super::{BatchData, Entry, SharedRows};
 use crate::engine::execution::{CapacityExceeded, record_size};
 use anyhow::{Context as _, Result, ensure};
-use sha2::{Digest as _, Sha256};
+use std::hash::{BuildHasher as _, RandomState};
 use std::{any::TypeId, sync::Arc};
 
 // Owning pointer identity prevents scope reuse while cached entries remain.
@@ -24,27 +24,8 @@ impl std::hash::Hash for CacheScope {
         std::hash::Hash::hash(&Arc::as_ptr(&self.0), state);
     }
 }
-type Identity = (CacheScope, [u8; 32], TypeId);
-pub struct KeyIdentity<K: BatchData> {
-    key: K,
-    digest: [u8; 32],
-    charge: usize,
-}
-impl<K: BatchData> KeyIdentity<K> {
-    pub(crate) fn new(key: &K) -> Result<Self> {
-        let bytes = serde_json::to_vec(key)?;
-        let digest = <[u8; 32]>::from(Sha256::digest(&bytes));
-        // PreparedKey already includes the inline identity. Charge its owned key payload.
-        let charge = bytes.len().checked_mul(2).context("key identity charge overflow")?;
-        Ok(Self { key: key.clone(), digest, charge })
-    }
-    pub(crate) const fn charge(&self) -> usize {
-        self.charge
-    }
-    pub(crate) const fn key(&self) -> &K {
-        &self.key
-    }
-}
+// Cache identity must follow Eq even when equal keys serialize differently.
+type Identity = (CacheScope, u64, TypeId);
 #[derive(Clone, Debug)]
 pub struct PointRows<K: BatchData, V: BatchData> {
     pub(crate) rows: SharedRows<K, V>,
@@ -59,6 +40,7 @@ struct Cached {
 pub struct Points {
     pub(super) capacity: Option<crate::engine::capacity::Admission>,
     cache: foyer::Cache<Identity, Cached>,
+    hash: RandomState,
     bytes: usize,
     hits: std::sync::atomic::AtomicU64,
 }
@@ -69,7 +51,13 @@ impl Points {
             .with_eviction_config(foyer::S3FifoConfig::default())
             .with_weighter(|_: &Identity, entry: &Cached| entry.charge)
             .build();
-        Self { capacity: None, cache, bytes, hits: std::sync::atomic::AtomicU64::new(0) }
+        Self {
+            capacity: None,
+            cache,
+            hash: RandomState::new(),
+            bytes,
+            hits: std::sync::atomic::AtomicU64::new(0),
+        }
     }
     pub(super) fn stats(&self) -> (usize, usize, u64) {
         (
@@ -81,50 +69,47 @@ impl Points {
     pub(crate) fn record_hit(&self) {
         self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    fn identity<K: BatchData, V: BatchData>(scope: &CacheScope, key: &KeyIdentity<K>) -> Identity {
-        (scope.clone(), key.digest, TypeId::of::<Vec<Entry<K, V>>>())
+    fn identity<K: BatchData, V: BatchData>(&self, scope: &CacheScope, key: &K) -> Identity {
+        (scope.clone(), self.hash.hash_one(key), TypeId::of::<Vec<Entry<K, V>>>())
     }
     pub(crate) fn get<K: BatchData, V: BatchData>(
         &self,
         scope: &CacheScope,
-        key: &KeyIdentity<K>,
+        key: &K,
         allowance: usize,
     ) -> Result<Option<PointRows<K, V>>> {
         if self.bytes == 0 || allowance < 512 {
             return Ok(None);
         }
-        self.cache
-            .get(&Self::identity::<K, V>(scope, key))
+        let Some(entry) = self
+            .cache
+            .get(&self.identity::<K, V>(scope, key))
             .filter(|entry| entry.value().charge <= allowance)
-            .map(|entry| {
-                let rows = entry
-                    .value()
-                    .rows
-                    .clone()
-                    .downcast::<Vec<Entry<K, V>>>()
-                    .map_err(|_| anyhow::anyhow!("point cache type mismatch"))?;
-                ensure!(
-                    rows.first().is_some_and(|row| &row.0.0 == key.key()),
-                    "point cache key mismatch"
-                );
-                Ok(PointRows { rows, charge: entry.value().charge })
-            })
-            .transpose()
+        else {
+            return Ok(None);
+        };
+        let rows = entry
+            .value()
+            .rows
+            .clone()
+            .downcast::<Vec<Entry<K, V>>>()
+            .map_err(|_| anyhow::anyhow!("point cache type mismatch"))?;
+        // The hash only locates a candidate. A collision is a miss.
+        Ok(rows
+            .first()
+            .is_some_and(|row| &row.0.0 == key)
+            .then_some(PointRows { rows, charge: entry.value().charge }))
     }
-    pub(crate) fn discard<K: BatchData, V: BatchData>(
-        &self,
-        scope: &CacheScope,
-        key: &KeyIdentity<K>,
-    ) {
-        drop(self.cache.remove(&Self::identity::<K, V>(scope, key)));
+    pub(crate) fn discard<K: BatchData, V: BatchData>(&self, scope: &CacheScope, key: &K) {
+        drop(self.cache.remove(&self.identity::<K, V>(scope, key)));
     }
     pub(crate) fn insert<K: BatchData, V: BatchData>(
         &self,
         scope: &CacheScope,
-        key: &KeyIdentity<K>,
+        key: &K,
         rows: SharedRows<K, V>,
     ) -> Result<bool> {
-        let identity = Self::identity::<K, V>(scope, key);
+        let identity = self.identity::<K, V>(scope, key);
         if rows.is_empty() {
             drop(self.cache.remove(&identity));
             return Ok(false);
@@ -156,7 +141,7 @@ impl Points {
             return Ok(false);
         }
         super::super::format::validate(&rows)?;
-        ensure!(rows.iter().all(|row| &row.0.0 == key.key()), "incomplete point cache key slice");
+        ensure!(rows.iter().all(|row| &row.0.0 == key), "incomplete point cache key slice");
         if let Some(pool) = &self.capacity
             && !pool.retain(rows.clone(), charge)?
         {
@@ -180,7 +165,7 @@ mod tests {
     fn insert<K: BatchData, V: BatchData>(
         points: &Points,
         scope: &CacheScope,
-        key: &KeyIdentity<K>,
+        key: &K,
         rows: &[Entry<K, V>],
     ) -> Result<()> {
         points.insert(scope, key, Arc::new(rows.to_vec())).map(|_| ())
@@ -191,7 +176,7 @@ mod tests {
         let scope = CacheScope::new();
         let other = CacheScope::new();
         assert_ne!(scope, other);
-        let key = KeyIdentity::new(&1_i64)?;
+        let key = 1_i64;
         let rows = Arc::new(vec![((1, 7_i64), -3), ((1, 8), 4)]);
         points.insert(&scope, &key, rows.clone())?;
         let retained = points.get::<i64, i64>(&scope, &key, 4096)?.context("missing point")?;
@@ -199,16 +184,18 @@ mod tests {
         assert!(points.get::<i64, i64>(&scope, &key, retained.charge - 1)?.is_none());
         assert!(points.get::<i64, String>(&scope, &key, 4096)?.is_none());
         assert!(points.get::<i64, i64>(&other, &key, 4096)?.is_none());
-        let mut forged = KeyIdentity::new(&2_i64)?;
-        forged.digest = key.digest;
-        assert!(points.get::<i64, i64>(&scope, &forged, 4096).is_err());
+        drop(points.cache.insert(
+            points.identity::<i64, i64>(&scope, &2),
+            Cached { rows: rows.clone(), charge: 512 },
+        ));
+        assert!(points.get::<i64, i64>(&scope, &2, 4096)?.is_none());
         insert::<i64, i64>(&points, &scope, &key, &[])?;
         assert!(points.get::<i64, i64>(&scope, &key, 4096)?.is_none());
         assert_eq!(retained.rows.as_slice(), rows.as_slice());
         assert!(insert(&points, &scope, &key, &[((2, 3_i64), 1)]).is_err());
         assert!(insert(&points, &scope, &key, &[((1, 3_i64), 0)]).is_err());
         for value in 0..100 {
-            insert(&points, &scope, &KeyIdentity::new(&value)?, &[((value, value), 1)])?;
+            insert(&points, &scope, &value, &[((value, value), 1)])?;
             assert!(points.stats().0 <= 4096);
         }
         let disabled = Points::new(0);
@@ -220,14 +207,14 @@ mod tests {
     fn oversized_replacements_evict_and_wrong_dynamic_types_are_rejected() -> Result<()> {
         let points = Points::new(4096);
         let scope = CacheScope::new();
-        let key = KeyIdentity::new(&1_i64)?;
+        let key = 1_i64;
         insert(&points, &scope, &key, &[((1, "small".to_owned()), -2)])?;
         let retained = points.get::<i64, String>(&scope, &key, 4096)?.context("missing point")?;
         insert(&points, &scope, &key, &[((1, "x".repeat(70 * 1024)), 1)])?;
         assert!(points.get::<i64, String>(&scope, &key, usize::MAX)?.is_none());
         assert_eq!(retained.rows.as_slice(), &[((1, "small".to_owned()), -2)]);
         drop(points.cache.insert(
-            Points::identity::<i64, String>(&scope, &key),
+            points.identity::<i64, String>(&scope, &key),
             Cached { rows: Arc::new(17_i64), charge: 512 },
         ));
         assert!(points.get::<i64, String>(&scope, &key, 511)?.is_none());
@@ -237,7 +224,7 @@ mod tests {
     #[test]
     fn frequent_scopes_survive_churn_and_old_popularity_ages() -> Result<()> {
         let points = Points::new(16 * 1024);
-        let key = KeyIdentity::new(&1_i64)?;
+        let key = 1_i64;
         let scopes = (0..132).map(|_| CacheScope::new()).collect::<Vec<_>>();
         for scope in &scopes[..4] {
             insert(&points, scope, &key, &[((1, 7_i64), -2)])?;
@@ -263,7 +250,7 @@ mod tests {
         assert!(
             scopes[..4]
                 .iter()
-                .all(|scope| !points.cache.contains(&Points::identity::<i64, i64>(scope, &key)))
+                .all(|scope| !points.cache.contains(&points.identity::<i64, i64>(scope, &key)))
         );
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! One bounded logical-key cache across physical trace representations.
 use super::Run;
 use crate::engine::reader::{BatchData, BlockCache};
-use crate::engine::reader::{CacheScope, Entry, KeyIdentity, PointRows, Points};
+use crate::engine::reader::{CacheScope, Entry, PointRows, Points};
 use crate::engine::{
     Batch,
     execution::{CapacityExceeded, record_size},
@@ -51,7 +51,7 @@ impl State {
     }
     pub(super) fn lookup<K: BatchData, V: BatchData>(
         &self,
-        key: &KeyIdentity<K>,
+        key: &K,
         allowance: usize,
     ) -> Result<Lookup<K, V>> {
         let mut head = self.head.lock().map_err(|_| anyhow!("trace cache lock poisoned"))?;
@@ -94,37 +94,26 @@ impl State {
         batch: &Batch<K, V>,
     ) -> Result<()> {
         let rows = batch.shared_entries();
-        let mut start = 0;
-        while start < rows.len() {
-            let key = KeyIdentity::new(&rows[start].0.0)?;
-            let end = start + rows[start..].partition_point(|row| &row.0.0 == key.key());
-            self.update_key(scope, &key, &rows[start..end])?;
-            start = end;
+        for group in rows.chunk_by(|a, b| a.0.0 == b.0.0) {
+            let key = &group[0].0.0;
+            let Some(prior) = self.points.get::<K, V>(scope, key, 64 * 1024)? else { continue };
+            if let Err(error) = record_size(&group, 64 * 1024) {
+                if error.is::<CapacityExceeded>() {
+                    self.points.discard::<K, V>(scope, key);
+                    continue;
+                }
+                return Err(error);
+            }
+            let merged = crate::engine::zset::merge_canonical(&prior.rows, group)?;
+            self.points.insert(scope, key, Arc::new(merged))?;
         }
         Ok(())
-    }
-    fn update_key<K: BatchData, V: BatchData>(
-        &self,
-        scope: &CacheScope,
-        key: &KeyIdentity<K>,
-        rows: &[Entry<K, V>],
-    ) -> Result<()> {
-        let Some(prior) = self.points.get::<K, V>(scope, key, 64 * 1024)? else { return Ok(()) };
-        if let Err(error) = record_size(&rows, 64 * 1024) {
-            if error.is::<CapacityExceeded>() {
-                self.points.discard::<K, V>(scope, key);
-                return Ok(());
-            }
-            return Err(error);
-        }
-        let merged = crate::engine::zset::merge_canonical(&prior.rows, rows)?;
-        self.points.insert(scope, key, Arc::new(merged)).map(|_| ())
     }
 }
 impl Ticket {
     pub(super) fn remember<K: BatchData, V: BatchData>(
         &self,
-        key: &KeyIdentity<K>,
+        key: &K,
         rows: Arc<Vec<Entry<K, V>>>,
     ) -> Result<()> {
         let mut head = self.state.head.lock().map_err(|_| anyhow!("trace cache lock poisoned"))?;
@@ -144,13 +133,13 @@ mod tests {
     use super::*;
     use serde::{Deserialize, Serialize};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    static SERIALIZATIONS: AtomicUsize = AtomicUsize::new(0);
-    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+    static HASHES: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
     struct Counted(i64);
-    impl Serialize for Counted {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            SERIALIZATIONS.fetch_add(1, Ordering::Relaxed);
-            serializer.serialize_i64(self.0)
+    impl std::hash::Hash for Counted {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            HASHES.fetch_add(1, Ordering::Relaxed);
+            self.0.hash(state);
         }
     }
     #[test]
@@ -158,20 +147,20 @@ mod tests {
         let state = State::new(&BlockCache::new(4096, 8))
             .ok_or_else(|| anyhow::anyhow!("cache disabled"))?;
         let run = Run::Memory(Arc::new(Batch::from_updates([((Counted(1), 1_i64), 1)])?));
-        SERIALIZATIONS.store(0, Ordering::Relaxed);
+        HASHES.store(0, Ordering::Relaxed);
         let next = state.append(std::slice::from_ref(&run))?;
-        assert_eq!(SERIALIZATIONS.load(Ordering::Relaxed), 0);
+        assert_eq!(HASHES.load(Ordering::Relaxed), 0);
         assert!(!next.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
         assert!(!Arc::ptr_eq(&state.tag, &next.tag));
-        let key = KeyIdentity::new(&Counted(1))?;
+        let key = Counted(1);
         let (_, ticket) = next.lookup::<Counted, i64>(&key, 4096)?;
         ticket
             .ok_or_else(|| anyhow!("missing ticket"))?
             .remember(&key, Arc::new(vec![((Counted(1), 1_i64), 1)]))?;
         assert!(next.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
-        SERIALIZATIONS.store(0, Ordering::Relaxed);
+        HASHES.store(0, Ordering::Relaxed);
         let latest = next.append(&[run])?;
-        assert!(SERIALIZATIONS.load(Ordering::Relaxed) > 0);
+        assert!(HASHES.load(Ordering::Relaxed) > 0);
         let (rows, ticket) = latest.lookup::<Counted, i64>(&key, 4096)?;
         assert!(ticket.is_none());
         assert_eq!(rows.ok_or_else(|| anyhow::anyhow!("missing updated key"))?.rows[0].1, 2);
@@ -186,27 +175,30 @@ mod tests {
         impl Serialize for Failable {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 if self.0 == 2 {
-                    return Err(serde::ser::Error::custom("key cannot be encoded"));
+                    return Err(serde::ser::Error::custom("value cannot be encoded"));
                 }
                 serializer.serialize_i64(self.0)
             }
         }
-        let state =
-            State::new(&BlockCache::new(4096, 8)).ok_or_else(|| anyhow!("cache disabled"))?;
-        let key = KeyIdentity::new(&Failable(1))?;
-        let (_, ticket) = state.lookup::<Failable, i64>(&key, 4096)?;
-        ticket
-            .ok_or_else(|| anyhow!("missing ticket"))?
-            .remember(&key, Arc::new(vec![((Failable(1), 0_i64), 1)]))?;
-        assert!(state.lookup::<Failable, i64>(&key, 4096)?.0.is_some());
-
+        let cache = BlockCache::new(4096, 8);
+        let state = State::new(&cache).ok_or_else(|| anyhow!("cache disabled"))?;
+        for key in [1_i64, 2] {
+            let (_, ticket) = state.lookup::<i64, Failable>(&key, 4096)?;
+            ticket
+                .ok_or_else(|| anyhow!("missing ticket"))?
+                .remember(&key, Arc::new(vec![((key, Failable(0)), 1)]))?;
+            assert!(state.lookup::<i64, Failable>(&key, 4096)?.0.is_some());
+        }
+        assert_eq!(cache.stats()?.point_entries, 2);
+        // Retract the first entry before the second update fails serialization.
         let run = Run::Memory(Arc::new(Batch::from_updates([
-            ((Failable(1), 0_i64), 1),
-            ((Failable(2), 0_i64), 1),
+            ((1_i64, Failable(0)), -1),
+            ((2, Failable(2)), 1),
         ])?));
         let err = state.append(&[run]).err().ok_or_else(|| anyhow!("cache update succeeded"))?;
-        assert!(err.to_string().contains("key cannot be encoded"));
-        assert!(state.lookup::<Failable, i64>(&key, 4096)?.0.is_none());
+        assert!(err.to_string().contains("value cannot be encoded"));
+        assert!(state.lookup::<i64, Failable>(&1, 4096)?.0.is_none());
+        assert!(state.lookup::<i64, Failable>(&2, 4096)?.0.is_none());
         Ok(())
     }
 }

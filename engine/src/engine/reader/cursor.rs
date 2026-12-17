@@ -135,11 +135,10 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
 
     pub(crate) async fn object_key_page(
         batch: Arc<ObjectBatch<K, V>>,
-        identity: &super::KeyIdentity<K>,
+        key: &K,
         page: &SelectedBlock<K, V>,
         previous: Option<&Self>,
     ) -> Result<Option<Self>> {
-        let key = identity.key();
         batch.validate_page(page)?;
         let block = page.ordinal;
         let loaded = if let Some(head) = previous.filter(|c| c.holds_block(&batch, block)) {

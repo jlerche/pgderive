@@ -1,4 +1,4 @@
-use super::{BlockCache, Cursor, KeyIdentity, ObjectBatch};
+use super::{BlockCache, Cursor, ObjectBatch};
 use crate::engine::{Batch, tests::store::Store};
 use anyhow::{Context as _, Result};
 use std::{sync::Arc, time::Duration};
@@ -17,7 +17,7 @@ async fn scans_do_not_use_or_admit_foreground_complete_key_entries() -> Result<(
     )
     .await?;
     let page = object.key_page(&1).await?.context("missing key")?;
-    Cursor::object_key_page(Arc::new(object.clone()), &KeyIdentity::new(&1)?, &page, None).await?;
+    Cursor::object_key_page(Arc::new(object.clone()), &1, &page, None).await?;
     let before = cache.stats()?;
     assert_eq!(before.point_entries, 0);
     let scan = ObjectBatch::<i64, i64>::open_with_cache(
@@ -28,7 +28,7 @@ async fn scans_do_not_use_or_admit_foreground_complete_key_entries() -> Result<(
     )
     .await?;
     let page = scan.key_page(&2).await?.context("missing scan key")?;
-    Cursor::object_key_page(Arc::new(scan), &KeyIdentity::new(&2)?, &page, None).await?;
+    Cursor::object_key_page(Arc::new(scan), &2, &page, None).await?;
     let after = cache.stats()?;
     assert_eq!(
         (before.point_bytes, before.point_entries, before.point_hits),
@@ -46,18 +46,18 @@ async fn cancelled_page_read_has_no_logical_admission_and_retries_exactly() -> R
     let batch = Batch::from_updates([((1_i64, 7_i64), -3), ((1, 8), 2)])?;
     let root = ObjectBatch::write(store.clone(), &batch, "point-cancel", 10).await?;
     let object = ObjectBatch::open_with_cache(store, root, "point-cancel", cache.clone()).await?;
-    let identity = KeyIdentity::new(&1)?;
+    let key = 1;
     let page = object.key_page(&1).await?.context("missing key")?;
     assert!(
         tokio::time::timeout(
             Duration::from_millis(5),
-            Cursor::object_key_page(Arc::new(object.clone()), &identity, &page, None)
+            Cursor::object_key_page(Arc::new(object.clone()), &key, &page, None)
         )
         .await
         .is_err()
     );
     assert_eq!(cache.stats()?.point_entries, 0);
-    let cursor = Cursor::object_key_page(Arc::new(object), &identity, &page, None)
+    let cursor = Cursor::object_key_page(Arc::new(object), &key, &page, None)
         .await?
         .context("missing cursor")?;
     assert_eq!(cursor.current(), Some((&1, &7, -3)));

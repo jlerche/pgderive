@@ -1,3 +1,4 @@
+use crate::engine::tests::Representative;
 use crate::engine::{
     Batch,
     dataflow::{Arrangement, Partition, PartitionWork, TimedBatch},
@@ -187,32 +188,6 @@ async fn retained_output_evaluates_only_the_new_partition() -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct Representative {
-    id: i64,
-    text: String,
-}
-impl PartialEq for Representative {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-impl Eq for Representative {}
-impl std::hash::Hash for Representative {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.id, state);
-    }
-}
-impl PartialOrd for Representative {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Representative {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.id.cmp(&other.id)
-    }
-}
 #[tokio::test]
 async fn partition_preserves_old_ordering_representative() -> Result<()> {
     use crate::engine::trace::Run;

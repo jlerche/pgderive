@@ -1,9 +1,6 @@
 use super::{Run, TraceSnapshot};
 use crate::engine::Batch;
-use crate::engine::{
-    dataflow::Arrangement,
-    reader::{BlockCache, KeyIdentity},
-};
+use crate::engine::{dataflow::Arrangement, reader::BlockCache};
 use anyhow::{Context, Result};
 use object_store::memory::InMemory;
 use std::sync::Arc;
@@ -106,7 +103,7 @@ async fn empty_retractions_physical_compaction_rebase_and_reopen_are_exact() -> 
             .logical_cache
             .as_ref()
             .context("missing cache")?
-            .lookup::<i64, i64>(&KeyIdentity::new(&1)?, 0)?
+            .lookup::<i64, i64>(&1, 0)?
             .0
             .is_none()
     );
@@ -318,5 +315,29 @@ async fn hot_replacements_survive_one_use_churn_and_repeated_physical_cycles() -
     // Four repeatedly demanded entries fit half the point budget. One-use cold
     // keys must not evict them once the first 32 iterations have warmed policy.
     assert_eq!(steady_hits, 4 * (512 - 32), "replacement/churn windows: {windows:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn equivalent_keys_update_the_same_cached_bag() -> Result<()> {
+    use crate::engine::tests::Representative;
+    let cache = Arc::new(BlockCache::new(64 * 1024, 32));
+    let old = Representative { id: 1, text: "original".into() };
+    let new = Representative { id: 1, text: "updated".into() };
+    let initial = Batch::from_updates([((old.clone(), 7_i64), 2)])?;
+    let mut empty = TraceSnapshot::empty();
+    empty.share_cache(&cache);
+    let base = empty.append_validated(Run::Memory(Arc::new(initial)), 1)?;
+    let mut cursor = base.key_cursor(&old).await?;
+    cursor.advance().await?;
+    assert_eq!(cache.stats()?.point_entries, 1);
+    let delta = Batch::from_updates([((new.clone(), 7), -1)])?;
+    let updated = base.append_validated(Run::Memory(Arc::new(delta)), 2)?;
+    for key in [&old, &new] {
+        let mut cursor = updated.key_cursor(key).await?;
+        assert_eq!(cursor.current(), Some((key, &7, 1)));
+        cursor.advance().await?;
+        assert!(cursor.current().is_none());
+    }
     Ok(())
 }

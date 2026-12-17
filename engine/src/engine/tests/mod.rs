@@ -38,3 +38,31 @@ pub fn definition<'a>(
         outputs: outputs.iter().map(|id| (*id).into()).collect(),
     }
 }
+
+/// Equal keys may have different serialized representations.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Representative {
+    pub id: i64,
+    pub text: String,
+}
+impl PartialEq for Representative {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for Representative {}
+impl std::hash::Hash for Representative {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.id, state);
+    }
+}
+impl PartialOrd for Representative {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Representative {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.id.cmp(&other.id)
+    }
+}

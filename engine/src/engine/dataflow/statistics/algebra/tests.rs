@@ -1,5 +1,6 @@
 use super::{Additive, Budget, tuple_size};
 use crate::engine::execution::{CapacityExceeded, Limits, paired_record_size, record_size};
+use crate::engine::tests::Representative;
 use anyhow::Result;
 use num_bigint::BigInt;
 
@@ -48,29 +49,6 @@ fn group_boundaries_reset_cached_key_size_and_keep_running_record_checks() -> Re
     Ok(())
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct Representative(u64, String);
-impl PartialEq for Representative {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-impl Eq for Representative {}
-impl std::hash::Hash for Representative {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.0, state);
-    }
-}
-impl PartialOrd for Representative {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Representative {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.cmp(&other.0)
-    }
-}
 #[tokio::test]
 async fn equal_ordering_keys_preserve_each_rows_serialized_record_guard() -> Result<()> {
     use crate::engine::{
@@ -82,8 +60,8 @@ async fn equal_ordering_keys_preserve_each_rows_serialized_record_guard() -> Res
     let input = TimedBatch {
         time: 1,
         batch: Batch::from_updates([
-            ((Representative(1, String::new()), 0_u64), 1),
-            ((Representative(1, "x".repeat(80)), 1_u64), 1),
+            ((Representative { id: 1, text: String::new() }, 0_u64), 1),
+            ((Representative { id: 1, text: "x".repeat(80) }, 1_u64), 1),
         ])?,
     };
     let limits = Limits { record_bytes: 128, ..Limits::default() };

@@ -1,4 +1,5 @@
 use super::{Consolidator, Limits, OrderedTerm};
+use crate::engine::tests::Representative;
 use anyhow::{Context as _, Result};
 use num_bigint::BigInt;
 
@@ -216,36 +217,10 @@ fn canonical_sizes_match_after_cross_run_cancellation() -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct Representative {
-    id: u64,
-    payload: String,
-}
-impl PartialEq for Representative {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-impl Eq for Representative {}
-impl std::hash::Hash for Representative {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
-}
-impl PartialOrd for Representative {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Representative {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.id.cmp(&other.id)
-    }
-}
 #[test]
 fn occupied_spill_rechecks_the_new_representative_size() -> Result<()> {
-    let a = Representative { id: 0, payload: "a".into() };
-    let b = Representative { id: 1, payload: "b".into() };
+    let a = Representative { id: 0, text: "a".into() };
+    let b = Representative { id: 1, text: "b".into() };
     let bound = encode(&(a.clone(), ()), &BigInt::from(9), 4096)?.len()
         + encode(&(b.clone(), ()), &BigInt::from(9), 4096)?.len();
     let mut weights = Consolidator::new(Limits {
@@ -256,9 +231,7 @@ fn occupied_spill_rechecks_the_new_representative_size() -> Result<()> {
     weights.add((a, ()), 9)?;
     weights.add((b, ()), 9)?;
     assert_eq!(weights.bytes, bound);
-    assert!(
-        weights.add((Representative { id: 0, payload: "large".repeat(bound) }, ()), 1).is_err()
-    );
+    assert!(weights.add((Representative { id: 0, text: "large".repeat(bound) }, ()), 1).is_err());
     assert!(weights.bytes <= bound);
     assert!(weights.finish_batch().is_err());
     Ok(())

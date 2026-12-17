@@ -1,5 +1,5 @@
 use super::Run;
-use crate::engine::reader::{BatchCursor, BatchData, BatchReader, Cursor, Entry, KeyIdentity};
+use crate::engine::reader::{BatchCursor, BatchData, BatchReader, Cursor, Entry};
 use anyhow::{Context as _, Result};
 use num_bigint::BigInt;
 use std::sync::Arc;
@@ -209,7 +209,7 @@ pub struct KeyCursor<K: BatchData, V: BatchData> {
 }
 struct Collector<K: BatchData, V: BatchData> {
     ticket: super::cache::Ticket,
-    key: KeyIdentity<K>,
+    key: K,
     rows: Vec<Entry<K, V>>,
     charge: usize,
     limit: usize,
@@ -223,7 +223,7 @@ impl<K: BatchData, V: BatchData> KeyCursor<K, V> {
     pub(super) fn new(
         cursor: MergedCursor<K, V>,
         ticket: Option<super::cache::Ticket>,
-        key: KeyIdentity<K>,
+        key: K,
         limit: usize,
     ) -> Self {
         Self {

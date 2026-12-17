@@ -20,7 +20,7 @@ pub use streaming::WriteLimits;
 
 use super::Batch;
 use anyhow::Result;
-pub use cache::points::{CacheScope, KeyIdentity, PointRows, Points};
+pub use cache::points::{CacheScope, PointRows, Points};
 pub use cache::{BlockCache, CacheStats};
 pub use cache::{ReadAhead, ReadGuard};
 pub use cursor::Cursor;
