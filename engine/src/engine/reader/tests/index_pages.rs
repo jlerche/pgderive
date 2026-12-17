@@ -158,12 +158,12 @@ async fn batched_index_misses_read_exact_neighbors_and_retry_after_cancellation(
     let Node::Branch(children) = head.as_ref() else { anyhow::bail!("expected branch") };
     let pack = object.index.pack.as_ref().context("missing pack")?;
     let pages = [&children[1], &children[3], &children[0]];
-    let read = || {
-        index_batch(try_join_all(
-            pages
-                .map(|address| object.cache.read_index(&object.store, pack, (address, None), true)),
-        ))
-    };
+    let read =
+        || {
+            index_batch(try_join_all(pages.map(|address| {
+                object.cache.read_index(&object.store, pack, (address, vec![]), true)
+            })))
+        };
     let nodes = || index_batch(try_join_all(pages.map(|address| object.node(address))));
     assert!(tokio::time::timeout(Duration::from_millis(1), nodes()).await.is_err());
     assert_eq!(store.read_active.load(Ordering::SeqCst), 0);
@@ -191,7 +191,7 @@ async fn batched_index_misses_read_exact_neighbors_and_retry_after_cancellation(
 }
 
 #[tokio::test(start_paused = true)]
-async fn batched_descent_authenticates_a_skipped_sibling_before_reuse() -> Result<()> {
+async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Result<()> {
     use crate::engine::reader::{index::Node, index_batch};
     use futures_util::future::try_join_all;
 
@@ -202,11 +202,14 @@ async fn batched_descent_authenticates_a_skipped_sibling_before_reuse() -> Resul
     let object = open().await?;
     let head = object.node(object.index.node.as_ref().context("missing root")?).await?;
     let Node::Branch(children) = head.as_ref() else { anyhow::bail!("expected branch") };
-    let pages =
-        children.windows(3).find(|p| p[1].length <= p[0].length).context("missing neighbors")?;
+    let pages = children
+        .windows(4)
+        .find(|p| p[1].length + p[2].length < p[0].length + p[3].length)
+        .context("missing neighbors")?;
     let left = usize::try_from(pages[0].first.0)?;
     let middle = usize::try_from(pages[1].first.0)?;
-    let right = usize::try_from(pages[2].first.0)?;
+    let intact = usize::try_from(pages[2].first.0)?;
+    let right = usize::try_from(pages[3].first.0)?;
     let path = Path::from(object.index.pack.as_ref().context("missing index pack")?.path.clone());
     let original = store.get(&path).await?.bytes().await?;
     let mut damaged = original.to_vec();
@@ -222,6 +225,8 @@ async fn batched_descent_authenticates_a_skipped_sibling_before_reuse() -> Resul
             after.index_read_bytes - before.index_read_bytes,
             pages.iter().map(|p| p.length).sum::<u64>()
         );
+        cold.leaf(intact).await?;
+        assert_eq!(cold.cache.stats()?.index_reads, after.index_reads);
         assert_eq!(cold.leaf(middle).await.is_err(), corrupt);
         assert_eq!(cold.cache.stats()?.index_reads - after.index_reads, u64::from(corrupt));
         store.put(&path, original.clone().into()).await?;
@@ -377,12 +382,12 @@ async fn generated_index_frames_authenticate_qualified_locations_and_cold_reopen
     .await?;
     let before = cache.stats()?.index_reads;
     let root = object.index.node.as_ref().context("missing index address")?;
-    let left = cache.read_index(&object.store, &pack, (root, None), true).await?;
+    let left = cache.read_index(&object.store, &pack, (root, vec![]), true).await?;
     pack = other.index.pack.clone().context("missing other pack")?;
     pack.path = other.reference().child_path(&pack.path);
     let other_root = other.index.node.as_ref().context("missing other address")?;
     assert_ne!(root.hash, other_root.hash);
-    let right = cache.read_index(&other.store, &pack, (other_root, None), true).await?;
+    let right = cache.read_index(&other.store, &pack, (other_root, vec![]), true).await?;
     assert!(!Arc::ptr_eq(&left, &right));
     for key in [0_i64, 31, 128, 255] {
         assert_eq!(object.tuple_weight(&(key, key * 2)).await?, 1);

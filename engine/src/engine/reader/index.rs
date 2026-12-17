@@ -519,7 +519,7 @@ impl super::BlockCache {
         &self,
         store: &std::sync::Arc<dyn object_store::ObjectStore>,
         pack: &Pack,
-        (address, sibling): (&Address<T>, Option<Identity>),
+        (address, siblings): (&Address<T>, Vec<Identity>),
         full_scan: bool,
     ) -> Result<std::sync::Arc<Vec<u8>>> {
         address.validate(pack.bytes)?;
@@ -552,7 +552,7 @@ impl super::BlockCache {
         } else if let Some(bytes) = self.index.frame(address) {
             return Ok(bytes);
         }
-        let bytes = reads::read(store, pack, &self.index, range, sibling).await?;
+        let bytes = reads::read(store, pack, &self.index, range, siblings).await?;
         let bytes = std::sync::Arc::new(bytes.to_vec());
         if let Some(cache) = &self.encoded {
             frames::verify(digest, length, &bytes)?;

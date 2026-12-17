@@ -13,7 +13,7 @@ struct Request {
     store: Arc<dyn ObjectStore>,
     pack: Pack,
     cache: Arc<Cache>,
-    sibling: Option<Identity>,
+    siblings: Vec<Identity>,
     range: Range<u64>,
     reply: Option<oneshot::Sender<Bytes>>,
 }
@@ -30,16 +30,25 @@ tokio::task_local! {
     static PENDING: RefCell<Batch>;
 }
 
-pub(in crate::engine::reader) fn sibling<T>(
+pub(in crate::engine::reader) fn siblings<T>(
     address: &Address<T>,
     children: &[Address<T>],
-) -> Option<Identity> {
+) -> Vec<Identity> {
     if PENDING.try_with(|_| ()).is_err() {
-        return None;
+        return Vec::new();
     }
-    let end = address.offset.checked_add(address.length)?;
-    let next = children.get(children.partition_point(|child| child.offset < end))?;
-    (next.offset == end && next.length <= 4096).then(|| (next.hash.clone(), next.length))
+    let mut offset = address.offset + address.length;
+    let mut remaining = 4096;
+    let mut frames = Vec::new();
+    for child in &children[children.partition_point(|child| child.offset < offset)..] {
+        if child.offset != offset || child.length > remaining {
+            break;
+        }
+        frames.push((child.hash.clone(), child.length));
+        offset += child.length;
+        remaining -= child.length;
+    }
+    frames
 }
 
 // Drive the callers and their reads in the same scope. A failed GET or
@@ -102,8 +111,20 @@ fn extend(a: &Request, b: &Request, width: u64, credit: Option<u64>) -> Option<u
     if gap == 0 {
         return Some(available);
     }
-    let next = a.sibling.as_ref()?;
-    (gap < available && gap == next.1 && a.cache.frames.vacant(next)).then(|| available - gap)
+    if gap >= available {
+        return None;
+    }
+    let mut remaining = gap;
+    for frame in &a.siblings {
+        remaining = remaining.checked_sub(frame.1)?;
+        if !a.cache.frames.vacant(frame) {
+            return None;
+        }
+        if remaining == 0 {
+            return Some(available - gap);
+        }
+    }
+    None
 }
 
 async fn load(requests: &mut [Request]) -> Result<()> {
@@ -111,23 +132,25 @@ async fn load(requests: &mut [Request]) -> Result<()> {
     let start = first.range.start;
     let end = requests.last().context("empty index batch")?.range.end;
     let bytes = fetch(&first.store, &first.pack, &first.cache.metrics, start..end).await?;
-    for pair in requests.windows(2) {
-        let left = &pair[0];
-        let right = &pair[1];
-        if left.range.end < right.range.start {
-            let gap = usize::try_from(left.range.end - start)?
-                ..usize::try_from(right.range.start - start)?;
-            let sibling = left.sibling.clone().context("missing index sibling")?;
-            // Copy the small gap so a seed cannot pin an entire GET response.
+    let mut remaining = requests;
+    while let Some((request, rest)) = remaining.split_first_mut() {
+        remaining = rest;
+        let mut offset = request.range.end;
+        let stop = remaining.first().map_or(end, |next| next.range.start);
+        for frame in request.siblings.drain(..) {
+            if offset == stop {
+                break;
+            }
+            let next = offset + frame.1;
+            let gap = usize::try_from(offset - start)?..usize::try_from(next - start)?;
             PENDING.with(|pending| {
                 let mut batch = pending.borrow_mut();
                 if batch.seeds.len() < crate::engine::reader::READ_CONCURRENCY {
-                    batch.seeds.push((left.cache.clone(), sibling, bytes[gap].to_vec()));
+                    batch.seeds.push((request.cache.clone(), frame, bytes[gap].to_vec()));
                 }
             });
+            offset = next;
         }
-    }
-    for request in requests {
         let range = usize::try_from(request.range.start - start)?
             ..usize::try_from(request.range.end - start)?;
         let reply = request.reply.take().context("missing index receiver")?;
@@ -141,7 +164,7 @@ pub(super) async fn read(
     pack: &Pack,
     cache: &Arc<Cache>,
     range: Range<u64>,
-    sibling: Option<Identity>,
+    siblings: Vec<Identity>,
 ) -> Result<Bytes> {
     // Large standalone frames must not wait for slower siblings while pinned.
     if range.end - range.start <= u64::try_from(WINDOW_BYTES)?
@@ -151,7 +174,7 @@ pub(super) async fn read(
                 store: store.clone(),
                 pack: pack.clone(),
                 cache: cache.clone(),
-                sibling,
+                siblings,
                 range: range.clone(),
                 reply: Some(reply),
             });
@@ -195,18 +218,23 @@ mod tests {
         let cache = Arc::new(Cache::new(8192, 8, false));
         // Two requested pairs can each cover a three-byte gap. Extending
         // either to a third frame would fetch six gap bytes for six demanded.
-        let gaps = [hash(&data[2..5]), hash(&data[7..10]), hash(&data[12..15])];
+        let gaps = [2..5, 7..10, 12..15].map(|r| {
+            let (head, tail) = data[r].split_at(1);
+            vec![(hash(head), 1), (hash(tail), 2)]
+        });
         let frames = index_batch(try_join_all((0_u8..4).map(|i| {
-            let start = i * 5;
-            let sibling = gaps.get(usize::from(i)).map(|digest| (digest.clone(), 3));
-            read(&store, &pack, &cache, u64::from(start)..u64::from(start + 2), sibling)
+            let start = u64::from(i) * 5;
+            let siblings = gaps.get(usize::from(i)).cloned().unwrap_or_default();
+            read(&store, &pack, &cache, start..start + 2, siblings)
         })))
         .await?;
         assert_eq!(frames.len(), 4);
         let io = cache.metrics.total_io();
         assert_eq!((io.gets, io.fetched_bytes), (2, 14));
-        for (i, digest) in gaps.iter().enumerate() {
-            assert_eq!(cache.frames.get(digest, 3).is_some(), i != 1);
+        for (i, gap) in gaps.iter().enumerate() {
+            for (digest, length) in gap {
+                assert_eq!(cache.frames.get(digest, *length).is_some(), i != 1);
+            }
         }
         Ok(())
     }
@@ -242,11 +270,11 @@ mod tests {
             );
             let owner: Arc<dyn Reclaim> = cache.clone();
             tenant.register(&owner)?;
-            cache.read_index(&store, &pack, (&pages[3], None), true).await?;
-            let gap = Some((pages[1].hash.clone(), pages[1].length));
+            cache.read_index(&store, &pack, (&pages[3], vec![]), true).await?;
+            let gap = vec![(pages[1].hash.clone(), pages[1].length)];
             index_batch(try_join_all([
                 cache.read_index(&store, &pack, (&pages[0], gap), true),
-                cache.read_index(&store, &pack, (&pages[2], None), true),
+                cache.read_index(&store, &pack, (&pages[2], vec![]), true),
             ]))
             .await?;
             assert_eq!(cache.stats()?.index_reads, 2);
@@ -268,7 +296,7 @@ mod tests {
         let cache = Arc::new(Cache::new(4096, 4, false));
         let split = pack.bytes - 1;
         let work = index_batch(try_join_all(
-            [0..split, split..pack.bytes].map(|range| read(&store, &pack, &cache, range, None)),
+            [0..split, split..pack.bytes].map(|range| read(&store, &pack, &cache, range, vec![])),
         ));
         let frames = tokio::time::timeout(Duration::from_secs(1), work).await??;
         assert_eq!(frames[0].len(), size - 1);

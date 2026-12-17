@@ -353,7 +353,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if let Some(hit) = self.cached_child(address)? {
             return Ok(hit);
         }
-        self.fetch_node(address, None).await
+        self.fetch_node(address, vec![]).await
     }
     fn cached_child(&self, address: &Address<(K, V)>) -> Result<Option<SharedNode<K, V>>> {
         let pack = self.index.pack.as_ref().context("missing index pack")?;
@@ -366,7 +366,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     async fn fetch_node(
         &self,
         address: &Address<(K, V)>,
-        sibling: Option<super::index::Identity>,
+        siblings: Vec<super::index::Identity>,
     ) -> Result<SharedNode<K, V>> {
         let _flight = self.cache.index.flight(&address.hash).await;
         if let Some(hit) = self.cached_child(address)? {
@@ -377,7 +377,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         qualified.path = self.reference.child_path(&pack.path);
         let bytes = self
             .cache
-            .read_index(&self.store, &qualified, (address, sibling), self.span.is_none())
+            .read_index(&self.store, &qualified, (address, siblings), self.span.is_none())
             .await?;
         let decoded = super::compression::decode(&bytes)?;
         let node: SharedNode<K, V> = Arc::new(serde_json::from_slice(&decoded)?);
@@ -411,14 +411,14 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
                 node = hit;
             } else {
                 // Do not pin a wide parent while the bounded group waits for I/O.
-                let sibling = if self.span.is_none() {
-                    super::index::reads::sibling(address, children)
+                let siblings = if self.span.is_none() && self.cache.encoded.is_none() {
+                    super::index::reads::siblings(address, children)
                 } else {
-                    None
+                    vec![]
                 };
                 let address = address.clone();
                 drop(node);
-                node = self.fetch_node(&address, sibling).await?;
+                node = self.fetch_node(&address, siblings).await?;
             }
         }
         Ok(Some(node))
