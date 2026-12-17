@@ -54,3 +54,48 @@ fn cache_paths_resolve_existing_symlinks_and_missing_children() -> Result<()> {
     assert_eq!(directory(&actual.join("missing/../child"))?, actual.join("child"));
     Ok(())
 }
+
+#[tokio::test]
+async fn default_hybrid_cache_is_reserved_once_per_tenant() -> Result<()> {
+    use crate::{
+        engine::reader::CacheConfig,
+        worker::resources::{Limits, install, pooled},
+    };
+    let mut queries = [
+        config("left", "alice", "root")?,
+        config("right", "alice", "peer")?,
+        config("other", "bob", "other")?,
+    ];
+    let charge = CacheConfig::default().reservation()?;
+    let limits =
+        Limits { cache_bytes: 2 * charge, cache_bytes_per_tenant: charge, ..Limits::default() };
+    let _storage = install(&mut queries, &limits)?;
+    let left = pooled(&queries[0])?;
+    let right = pooled(&queries[1])?;
+    let other = pooled(&queries[2])?;
+    assert!(std::ptr::eq(left, right));
+    assert!(!std::ptr::eq(left, other));
+    assert_eq!(left.process.cache.stats()?.used, 2 * charge);
+    let _opened = tokio::try_join!(left.encoded("a".into()), right.encoded("b".into()))?;
+    assert_eq!(left.process.cache.stats()?.used, 2 * charge);
+    Ok(())
+}
+
+#[test]
+fn tenant_cache_overrides_must_agree_and_directories_cannot_overlap() -> Result<()> {
+    use crate::{
+        engine::reader::CacheConfig,
+        worker::resources::{Limits, install},
+    };
+    let directory = tempfile::tempdir()?;
+    let cache = CacheConfig { directory: Some(directory.path().into()), ..CacheConfig::default() };
+    let left = Config { encoded_cache: Some(cache.clone()), ..config("left", "alice", "root")? };
+    let right = Config {
+        encoded_cache: Some(CacheConfig { memory_bytes: 2 * 1024 * 1024, ..cache.clone() }),
+        ..config("right", "alice", "peer")?
+    };
+    assert!(install(&mut [left.clone(), right], &Limits::default()).is_err());
+    let other = Config { encoded_cache: Some(cache), ..config("other", "bob", "other")? };
+    assert!(validate(&[left, other]).is_err());
+    Ok(())
+}

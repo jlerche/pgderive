@@ -133,18 +133,29 @@ limits. Streaming block-byte budgets refer to uncompressed JSON. Each root's pac
 complete before its root PUT. All root PUTs precede PostgreSQL publication.
 Acknowledgement waits for checkpoint-covered durable progress.
 
-An optional Foyer memory/disk cache retains encoded immutable blocks:
+Workers enable Foyer by default. Each tenant in a worker process gets a
+1 MiB weighted memory tier and 64 MiB of disk for encoded immutable blocks
+and index frames. Queries share the device and write queue within that tenant.
+Keys include the durable catalog ID. Separate processes use separate devices.
+
+By default the worker creates a private directory in `TMPDIR` or, when unset,
+`/var/tmp`. Mount this location on local disk for a disk-backed tier. A tmpfs
+mount uses RAM. Once the device opens, the worker unlinks temporary files.
+The OS reclaims their space on exit, including SIGKILL. To reuse disk contents
+across restarts, configure a dedicated path on the same worker host.
 
 ```toml
 [encoded_cache]
-directory = "/var/cache/pgderive/my-worker"
-memory_bytes = 16777216
-disk_bytes = 268435456
+directory = "/var/cache/pgderive/my-tenant"
+memory_bytes = 1048576
+disk_bytes = 67108864
 ```
 
-Use a dedicated directory per worker. Disk capacity must be a multiple of 16 MiB
+Each field is optional. An override applies to the entire tenant in that worker
+process. Multiple explicit configurations for one tenant must agree. Different
+tenants need disjoint directories. Disk capacity must be a multiple of 16 MiB
 and at least 64 MiB. The weighted memory tier must be at least 256 KiB.
-Each worker reserves `memory_bytes` plus 1.5 MiB for disk write staging from
+Each device reserves `memory_bytes` plus 1.5 MiB for disk write staging from
 the shared cache pool. The charge follows the directory lease through asynchronous
 shutdown. A key and payload larger than 252 KiB combined bypass this tier.
 Decoded blocks have a separate execution cache limit. A directory lease prevents
@@ -163,10 +174,8 @@ Publication can still fail. Unreferenced entries expire by
 normal cache eviction. The reader checks hits against the expected SHA-256
 and fetches from object storage on corrupt or failed cache reads.
 
-With Foyer enabled, the full navigation budget holds decoded index nodes.
-The reader uses Foyer for compressed frames, eliminating the extra in-memory
-copy. Without Foyer, compressed frames use three quarters of the navigation
-budget. Private scans retain their own bounded windows in both configurations.
+The full navigation budget holds decoded index nodes. The reader uses Foyer
+for compressed frames. Private scans retain their own bounded windows.
 Garbage collection can read Foyer frames without promoting disk hits. It charges
 retained copies to the shared cache pool and verifies the full pack checksum.
 If a frame is missing or the pool declines a copy, collection loads the
@@ -174,7 +183,7 @@ authoritative index from object storage.
 
 Recovery always bypasses both cache tiers and verifies durable
 objects before attaching shared caches. Cache contents are disposable and confer
-no authority to publish or acknowledge WAL. Omit this section to disable Foyer.
+no authority to publish or acknowledge WAL.
 
 Compaction streams consolidated weighted rows in-process and advances the
 physical membership generation independently of logical time. The worker holds

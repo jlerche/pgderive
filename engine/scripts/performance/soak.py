@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-from common import ROOT, QUERY, distribution, docker, process_stats, save, sha256, wait
+from common import cache_options, ROOT, QUERY, distribution, docker, process_stats, save, sha256, wait
 from fixture import Fixture
 from request_metrics import object_requests
 from metrics import lsn
@@ -551,7 +551,7 @@ def cleanup_owned(fixture, traffic, sampler, success):
 
 def arguments():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--encoded-cache',action='store_true')
+    cache_options(parser)
     parser.add_argument('--binary',type=pathlib.Path,required=True)
     parser.add_argument('--output',type=pathlib.Path,required=True)
     parser.add_argument('--qualification',choices=['growth','churn','recovery'],required=True)

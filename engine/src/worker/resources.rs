@@ -1,11 +1,14 @@
 //! One process capacity domain, with explicit per-tenant admission ceilings.
 use crate::{
     Config,
-    engine::capacity::{Pool, Query},
+    engine::{
+        capacity::{Pool, Query},
+        reader::{CacheConfig, EncodedCache},
+    },
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 use tokio::sync::{Semaphore, watch};
 
 /// Shared process retention budgets. These are charges, not an RSS limit.
@@ -90,10 +93,22 @@ pub struct Process {
 pub struct Resources {
     pub(crate) query: Query,
     pub(crate) process: Arc<Process>,
-    pub(crate) encoded: Option<Arc<()>>,
+    config: CacheConfig,
+    reservation: Arc<()>,
+    encoded: tokio::sync::OnceCell<EncodedCache>,
     pub(crate) pressure: watch::Sender<u64>,
 }
 impl Resources {
+    pub(super) async fn encoded(&self, namespace: String) -> Result<Arc<EncodedCache>> {
+        let shared = self
+            .encoded
+            .get_or_try_init(|| {
+                self.config.open_with_capacity(Some(self.reservation.clone()), None)
+            })
+            .await?;
+        Ok(shared.scoped(namespace))
+    }
+
     pub(crate) fn request_checkpoints(&self, tenant_only: bool) {
         let tenant = self.query.memtable.tenant_id();
         for (id, signal) in &self.process.pressure {
@@ -114,10 +129,17 @@ pub(super) fn install(
 ) -> Result<Arc<crate::storage::tenant::Registry>> {
     limits.validate()?;
     ensure!(configs.len() <= limits.max_queries, "process query limit exceeded");
-    let mut tenants = std::collections::BTreeMap::new();
+    let mut tenants = BTreeMap::new();
     for config in &*configs {
         let tenant = &config.worker.as_ref().context("worker settings missing")?.tenant_id;
-        let count = tenants.entry(tenant).or_insert(0_usize);
+        let (count, cache) = tenants.entry(tenant.clone()).or_insert((0_usize, None));
+        if let Some(settings) = &config.encoded_cache {
+            ensure!(
+                cache.as_ref().is_none_or(|prior| prior == settings),
+                "conflicting encoded caches for tenant"
+            );
+            *cache = Some(settings.clone());
+        }
         *count += 1;
         ensure!(*count <= limits.max_queries_per_tenant, "tenant query limit exceeded");
     }
@@ -126,39 +148,42 @@ pub(super) fn install(
         upload: Pool::new(limits.upload_bytes, limits.upload_bytes_per_tenant)?,
         cache: Pool::new(limits.cache_bytes, limits.cache_bytes_per_tenant)?,
         memtable: Pool::new(limits.memtable_bytes, limits.memtable_bytes_per_tenant)?,
-        pressure: tenants.keys().map(|tenant| ((*tenant).clone(), watch::channel(0).0)).collect(),
+        pressure: tenants.keys().map(|tenant| (tenant.clone(), watch::channel(0).0)).collect(),
         recovery: Arc::new(Semaphore::new(1)),
     });
     let storage_runtime = Arc::new(crate::storage::tenant::Registry::default());
+    let mut resources = BTreeMap::new();
+    for (tenant, (_, config)) in tenants {
+        let config = config.unwrap_or_default();
+        let query = Query {
+            cache: process.cache.tenant(&tenant),
+            pins: process.pins.tenant(&tenant),
+            upload: process.upload.tenant(&tenant),
+            memtable: process.memtable.tenant(&tenant),
+        };
+        let reservation = Arc::new(());
+        ensure!(
+            query.cache.try_admit(reservation.clone(), config.reservation()?)?,
+            "encoded cache exceeds process or tenant cache capacity"
+        );
+        let pressure =
+            process.pressure.get(&tenant).context("tenant pressure channel missing")?.clone();
+        resources.insert(
+            tenant,
+            Arc::new(Resources {
+                query,
+                process: process.clone(),
+                config,
+                reservation,
+                encoded: tokio::sync::OnceCell::new(),
+                pressure,
+            }),
+        );
+    }
     for config in configs {
         config.storage_runtime = Arc::downgrade(&storage_runtime);
         let tenant = &config.worker.as_ref().context("worker settings missing")?.tenant_id;
-        let query = Query {
-            cache: process.cache.tenant(tenant),
-            pins: process.pins.tenant(tenant),
-            upload: process.upload.tenant(tenant),
-            memtable: process.memtable.tenant(tenant),
-        };
-        let encoded = if let Some(cache) = &config.encoded_cache {
-            let reservation = Arc::new(());
-            ensure!(
-                query.cache.try_admit(reservation.clone(), cache.reservation()?)?,
-                "encoded cache exceeds process or tenant cache capacity"
-            );
-            Some(reservation)
-        } else {
-            None
-        };
-        config.capacity = Some(Arc::new(Resources {
-            query,
-            process: process.clone(),
-            encoded,
-            pressure: process
-                .pressure
-                .get(tenant)
-                .context("tenant pressure channel missing")?
-                .clone(),
-        }));
+        config.capacity = Some(resources.get(tenant).context("tenant resources missing")?.clone());
     }
     Ok(storage_runtime)
 }

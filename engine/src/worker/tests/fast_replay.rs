@@ -157,11 +157,11 @@ async fn replay_settings(
     let mut settings = settings();
     settings.block_rows = 4096;
     settings.limits = limits.validate()?;
-    if let Some(path) = std::env::var_os("PGDERIVE_FAST_CACHE_CONFIG") {
-        let config: crate::engine::reader::CacheConfig =
-            serde_json::from_slice(&std::fs::read(path)?)?;
-        settings.encoded_cache = Some(Arc::new(config.open_with_capacity(None, None).await?));
-    }
+    let config = match std::env::var_os("PGDERIVE_FAST_CACHE_CONFIG") {
+        Some(path) => serde_json::from_slice(&std::fs::read(path)?)?,
+        None => crate::engine::reader::CacheConfig::default(),
+    };
+    settings.encoded_cache = Some(Arc::new(config.open_with_capacity(None, None).await?));
     Ok(settings)
 }
 async fn verify_snapshot(
@@ -301,10 +301,11 @@ async fn run(
             check_expected(&output, step.expected, &case.name, index, step.representatives)?;
     }
     lifecycle.drain(&mut query).await?;
+    let encoded = settings.encoded_cache.take().context("replay cache missing")?.usage();
     verify_cold(&query, &native, &compiled, &settings, &output).await?;
     let objects = store.list(None).try_collect::<Vec<_>>().await?;
     Ok(
-        serde_json::json!({"case":case.name,"cold_reopen_equal":true,"lifecycle":lifecycle.report,"bootstrap_ns":bootstrap_metrics.0,"bootstrap_rows":bootstrap_metrics.1,"prepare_commit_ns":elapsed,
+        serde_json::json!({"encoded_cache":encoded,"case":case.name,"cold_reopen_equal":true,"lifecycle":lifecycle.report,"bootstrap_ns":bootstrap_metrics.0,"bootstrap_rows":bootstrap_metrics.1,"prepare_commit_ns":elapsed,
         "object_puts":store.puts.load(Ordering::SeqCst),"stored_objects":objects.len(),
         "stored_bytes":objects.iter().map(|object| object.size).sum::<u64>(),
         "measured_decoded_bytes":decoded_bytes,"measured_decoded_rows":decoded_rows,"measured_object_reads":object_reads,"measured_object_puts":object_puts,

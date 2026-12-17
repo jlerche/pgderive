@@ -32,6 +32,8 @@ executable.parent.mkdir(parents=True)
 shutil.copy2(binary, executable)
 (output / "runtime-libraries.log").write_text(copy_libraries(binary, root))
 (root / "etc").mkdir(exist_ok=True)
+(root / "var/tmp").mkdir(parents=True, exist_ok=True)
+(root / "var/tmp").chmod(0o1777)
 (root / "etc/nsswitch.conf").write_text("hosts: files dns\n")
 certs = root / "etc/ssl/certs"
 certs.mkdir(parents=True)

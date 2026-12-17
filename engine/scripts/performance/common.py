@@ -30,9 +30,18 @@ def docker(*args):
     return subprocess.check_output(['docker', *args], text=True).strip()
 
 
-def encoded_cache(directory):
-    return dict(directory=str((directory / 'encoded-cache').resolve()),
-                memory_bytes=4 * 1024**2, disk_bytes=256 * 1024**2)
+def cache_options(parser):
+    parser.add_argument('--cache-memory-mib', type=int, help='Override Foyer memory per tenant in MiB')
+    parser.add_argument('--cache-disk-mib', type=int, help='Override Foyer disk per tenant in MiB')
+
+
+def encoded_cache(args):
+    cache = {}
+    for tier in ('memory', 'disk'):
+        size = getattr(args, f'cache_{tier}_mib', None)
+        if size is not None:
+            cache[tier + '_bytes'] = size * 1024**2
+    return cache
 
 
 def growth_intervals(duration, width, warmup):

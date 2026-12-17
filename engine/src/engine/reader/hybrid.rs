@@ -14,23 +14,28 @@ use std::{fs::File, path::PathBuf, sync::Arc};
 // small even for large disk caches. Oversized blocks bypass this tier.
 const IO_BYTES: usize = 256 * 1024;
 
-/// Optional disposable encoded-block cache. Use a dedicated directory per worker.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Disposable encoded-block cache shared by one tenant in a worker.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct CacheConfig {
-    /// Dedicated local directory; never put authoritative data here.
-    pub directory: PathBuf,
+    /// Dedicated local directory. Omit for private temporary storage.
+    pub directory: Option<PathBuf>,
     /// Weighted memory tier in bytes, at least 256 KiB.
     pub memory_bytes: usize,
     /// Local disk capacity in bytes (at least 64 MiB, a multiple of 16 MiB).
     pub disk_bytes: usize,
 }
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self { directory: None, memory_bytes: 1024 * 1024, disk_bytes: 64 * 1024 * 1024 }
+    }
+}
 /// Foyer memory/disk cache of immutable encoded blocks, never authoritative state.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct EncodedCache {
     cache: HybridCache<String, Vec<u8>>,
     namespace: Option<String>,
-    staging: tokio::sync::Mutex<Staging>,
+    staging: Arc<tokio::sync::Mutex<Staging>>,
     // Retain ownership until the hybrid cache has been dropped/closed.
     _ownership: Arc<File>,
 }
@@ -51,7 +56,7 @@ impl CacheConfig {
     }
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
-            !self.directory.as_os_str().is_empty()
+            self.directory.as_ref().is_none_or(|path| !path.as_os_str().is_empty())
                 && self.memory_bytes >= IO_BYTES
                 && self.disk_bytes >= 64 * 1024 * 1024
                 && self.disk_bytes.is_multiple_of(16 * 1024 * 1024),
@@ -65,19 +70,29 @@ impl CacheConfig {
         namespace: Option<String>,
     ) -> Result<EncodedCache> {
         self.validate()?;
-        std::fs::create_dir_all(&self.directory)?;
+        let (directory, temporary) = if let Some(path) = &self.directory {
+            std::fs::create_dir_all(path)?;
+            (path.clone(), None)
+        } else {
+            let root = std::env::var_os("TMPDIR").unwrap_or_else(|| "/var/tmp".into());
+            let mut builder = tempfile::Builder::new();
+            #[cfg(unix)]
+            builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+            let dir = builder.prefix("pgderive-foyer-").tempdir_in(root)?;
+            (dir.path().to_owned(), Some(dir))
+        };
         let lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(self.directory.join("pgderive.lock"))?;
+            .open(directory.join("pgderive.lock"))?;
         lock.try_lock().context("Foyer directory already owned by another worker")?;
         let lock = Arc::new(lock);
-        let ownership = Arc::new(DeviceOwnership { lock: lock.clone(), _capacity: capacity });
-        let device = FsDeviceBuilder::new(self.directory.join("blocks"))
+        let device = FsDeviceBuilder::new(directory.join("blocks"))
             .with_capacity(self.disk_bytes)
             .build()?;
+        let ownership = Arc::new(DeviceOwnership { lock: lock.clone(), _capacity: capacity });
         let cache = HybridCache::<String, Vec<u8>>::builder()
             .with_name("pgderive-encoded")
             .with_policy(foyer::HybridCachePolicy::WriteOnInsertion)
@@ -96,15 +111,28 @@ impl CacheConfig {
             )
             .build()
             .await?;
-        Ok(EncodedCache {
-            cache,
-            namespace,
-            staging: tokio::sync::Mutex::default(),
-            _ownership: lock,
-        })
+        // Foyer opens all block partitions during build. Unlink disposable
+        // files now so the OS reclaims them even if the worker is killed.
+        if let Some(dir) = temporary {
+            dir.close()?;
+        }
+        Ok(EncodedCache { cache, namespace, staging: Arc::default(), _ownership: lock })
     }
 }
 impl EncodedCache {
+    pub(crate) fn scoped(&self, namespace: String) -> Arc<Self> {
+        Arc::new(Self { namespace: Some(namespace), ..self.clone() })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn usage(&self) -> serde_json::Value {
+        let io = self.cache.statistics();
+        serde_json::json!({
+            "memory_bytes": self.cache.memory().usage(),
+            "disk_read_bytes": io.disk_read_bytes(), "disk_write_bytes": io.disk_write_bytes(),
+        })
+    }
+
     fn key(&self, key: &str) -> String {
         self.namespace
             .as_ref()

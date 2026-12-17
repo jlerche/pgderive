@@ -368,18 +368,20 @@ The lower rate exercises a day of clock progression with roughly 86,400
 changes. It cannot establish capacity at 86.4 million changes or satisfy the
 live deployment gate.
 
-Pass `--encoded-cache` to either `logical_soak.py` or `soak.py` to measure the
-optional Foyer tier. Each new run starts with a private empty cache in its
-output directory, with a 4 MiB weighted memory tier and 256 MiB of local disk.
-Worker restarts reuse that directory. Live workers reserve 5.5 MiB from the
-existing tenant and process pool for this tier and [write staging](multi-tenant-worker.md).
+Both soak harnesses use Foyer by default. Use `--cache-memory-mib` and
+`--cache-disk-mib` to override the 1 MiB memory and 64 MiB disk defaults.
+Live workers start with a fresh temporary cache, including after restart.
+Logical replay uses the same temporary device setup and
+disconnects it for the final cold verification. Its summary includes the
+memory usage and Foyer disk I/O sampled before that verification.
+Live workers reserve 2.5 MiB by default per tenant in each process for the
+memory tier and [write staging](multi-tenant-worker.md).
 The reservation excludes transient copies, concurrent queue overshoot and disk indexes.
 The unpaced replay has no worker pool and cannot qualify worker memory.
 Keep the trace fixed with `--reuse` when comparing cache settings. Requested
 compressed bytes include encoded-cache hits. GETs and fetched bytes count
 only object storage traffic. Compare total
-CPU and latency as well as object requests. Neither harness enables the tier
-by default.
+CPU and latency as well as object requests.
 
 The default covers 5,400 logical seconds at 1,000 changes per second.
 Use `--seconds 60` for a smoke test or `--workload updates` for churn.

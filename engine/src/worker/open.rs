@@ -96,23 +96,14 @@ impl Open {
         let contract = registration::source(&mut session.client, config, settings).await?;
         let mut replication = config.clone();
         replication.replication.slot = contract.slot.clone();
-        let encoded_cache = match &config.encoded_cache {
-            Some(cache) => Some(Arc::new(
-                cache
-                    .open_with_capacity(
-                        config.capacity.as_ref().and_then(|resources| resources.encoded.clone()),
-                        Some(super::tenant::cache_scope(&*session.client, settings).await?),
-                    )
-                    .await?,
-            )),
-            None => None,
-        };
+        let resources = super::resources::pooled(config)?;
+        let namespace = super::tenant::cache_scope(&*session.client, settings).await?;
         let options = EngineSettings {
             store: store.clone(),
             block_rows: settings.block_rows,
             limits: config.execution,
-            encoded_cache,
-            capacity: config.capacity.as_ref().map(|resources| resources.query.clone()),
+            encoded_cache: Some(resources.encoded(namespace).await?),
+            capacity: Some(resources.query.clone()),
         };
         let compiled = settings.query.compile_bound(&*session.client, &contract).await?;
         let mut query = relational::build_committed(&contract, &compiled, &options)?;

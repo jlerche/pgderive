@@ -6,7 +6,7 @@ use std::time::Duration;
 fn fixture() -> Result<(tempfile::TempDir, CacheConfig)> {
     let directory = tempfile::tempdir()?;
     let settings = CacheConfig {
-        directory: directory.path().into(),
+        directory: Some(directory.path().into()),
         memory_bytes: 1024 * 1024,
         disk_bytes: 64 * 1024 * 1024,
     };
@@ -369,5 +369,27 @@ async fn cancelled_drain_skips_seeding_until_the_same_marker_completes() -> Resu
     cache.seed(&digest, payload).await;
     assert_eq!(cache.get(&digest).await.as_deref(), Some(payload.as_slice()));
     cache.cache.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_default_device_isolates_catalogs_and_writes_to_disk() -> Result<()> {
+    let config: CacheConfig = serde_json::from_str("{}")?;
+    let shared = config.open_with_capacity(None, None).await?;
+    let a = shared.scoped("a".into());
+    let b = shared.scoped("b".into());
+    let bytes = vec![9; 32 * 1024];
+    let key = hash(&bytes);
+    a.seed(&key, &bytes).await;
+    a.cache.storage().wait().await;
+    assert!(a.cache.statistics().disk_write_bytes() > 0);
+    assert!(a.cache.memory().usage() > 0);
+    assert!(matches!(
+        a.cache.storage().load(&a.key(&key)).await?,
+        foyer::Load::Entry { value, .. } if value == bytes
+    ));
+    assert_eq!(shared.scoped("a".into()).get(&key).await, Some(bytes));
+    assert!(b.get(&key).await.is_none());
+    shared.cache.close().await?;
     Ok(())
 }

@@ -7,7 +7,12 @@ pub(super) fn validate(configs: &[Config]) -> Result<()> {
     let paths = configs
         .iter()
         .map(|config| {
-            config.encoded_cache.as_ref().map(|cache| directory(&cache.directory)).transpose()
+            config
+                .encoded_cache
+                .as_ref()
+                .and_then(|cache| cache.directory.as_deref())
+                .map(directory)
+                .transpose()
         })
         .collect::<Result<Vec<_>>>()?;
     for (index, config) in configs.iter().enumerate() {
@@ -37,7 +42,9 @@ pub(super) fn validate(configs: &[Config]) -> Result<()> {
                     "one catalog requires one object namespace"
                 );
             }
-            if let (Some(left), Some(right)) = (&paths[index], &paths[other_index]) {
+            if left.tenant_id != right.tenant_id
+                && let (Some(left), Some(right)) = (&paths[index], &paths[other_index])
+            {
                 ensure!(
                     !left.starts_with(right) && !right.starts_with(left),
                     "encoded cache directories overlap"

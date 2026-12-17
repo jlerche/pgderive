@@ -9,7 +9,7 @@ import time
 import tomllib
 from contextlib import closing
 
-from common import QUERY, ROOT, encoded_cache, save, sha256
+from common import cache_options, QUERY, ROOT, encoded_cache, save, sha256
 from workload import operation, transaction_size
 
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -108,7 +108,7 @@ def read_windows(samples, steps, rate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--encoded-cache', action='store_true')
+    cache_options(parser)
     parser.add_argument('--rate', type=int, default=1000, help='Changes per logical second')
     parser.add_argument('--seconds', type=int, default=5400)
     parser.add_argument('--workload', choices=['mixed', 'updates'], default='mixed')
@@ -142,11 +142,10 @@ def main():
         export(trace, args, steps)
         digest = sha256(trace)
     save(output/'input.json', dict(manifest, trace_sha256=digest))
-    cache = encoded_cache(output) if args.encoded_cache else None
+    cache = encoded_cache(args)
     config = output / 'encoded-cache.json'
-    if cache:
-        save(config, cache)
-    replay = run_replay(binary, output, cache_config=config if cache else None)
+    save(config, cache)
+    replay = run_replay(binary, output, cache_config=config)
     report, = json.loads((output/'engine.json').read_text())
     life = report['lifecycle']
     validate_lifecycle(life, steps, report, args.rate)
@@ -158,7 +157,7 @@ def main():
     result = dict(scope='Unpaced component replay only', workload=args.workload,
                   rate=args.rate, logical_ms=life['logical_ms'], source_changes=life['source_rows'],
                   transactions=len(steps)-1, checkpoints=life['checkpoints'], foreground=io,
-                  trace_sha256=digest, encoded_cache=cache, replay_seconds=replay['seconds'],
+                  trace_sha256=digest, encoded_cache=cache, cache_io=report['encoded_cache'], replay_seconds=replay['seconds'],
                   wall_seconds=time.monotonic()-start)
     save(output/'summary.json', result)
     print(json.dumps(result))

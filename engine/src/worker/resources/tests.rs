@@ -49,7 +49,9 @@ fn memtable_pressure_wakes_checkpoint_owners_without_evicting_read_caches() -> R
             pressure: [("alice".into(), alice.clone()), ("bob".into(), bob)].into(),
             recovery: Arc::new(Semaphore::new(1)),
         }),
-        encoded: None,
+        config: CacheConfig::default(),
+        reservation: Arc::new(()),
+        encoded: tokio::sync::OnceCell::new(),
         pressure: alice,
     };
     resources.query.cache.register(&registered)?;

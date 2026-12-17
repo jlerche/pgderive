@@ -9,7 +9,7 @@ mod preflight;
 /// Run independent queries concurrently on the caller's runtime in one process.
 ///
 /// Each configuration must exclusively own its catalog, sink, slot and object
-/// prefix, exactly as for separate processes. Caches and state remain per query.
+/// prefix. Queries share a tenant Foyer device with separate catalog namespaces.
 /// SIGINT/SIGTERM asks every query to drain its durable work. A terminal query
 /// failure is reported without cancelling healthy peers. After all queries stop,
 /// this function returns the first error. Broken process diagnostics stop all peers.

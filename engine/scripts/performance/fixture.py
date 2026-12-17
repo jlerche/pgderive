@@ -169,9 +169,8 @@ class Fixture:
             if before not in template:
                 raise ValueError('Configuration template changed: ' + before)
             template = template.replace(before, after)
-        if getattr(self.args, 'encoded_cache', False):
-            template += '\n[encoded_cache]\n' + ''.join(
-                f'{key} = {json.dumps(value)}\n' for key, value in encoded_cache(self.directory).items())
+        if overrides := encoded_cache(self.args):
+            template += '\n[encoded_cache]\n' + ''.join(f'{k} = {v}\n' for k, v in overrides.items())
         config = self.directory / 'pgderive.toml'
         config.write_text(template + '\n[worker.query]\nsql = ' + json.dumps(QUERY) + '\n')
         self.engine_config = effective_worker_config(config.read_text())
