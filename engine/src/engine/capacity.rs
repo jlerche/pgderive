@@ -140,20 +140,6 @@ impl Pool {
             tenant_used: state.tenants.get(tenant).copied().unwrap_or(0),
         })
     }
-    pub(crate) fn reclaim(&self, tenant: Option<&str>) {
-        // Reclamation is best effort; admission still fails closed on a poisoned lock.
-        let Ok(state) = self.state.try_lock() else { return };
-        let owners = state
-            .owners
-            .iter()
-            .filter(|(id, _)| tenant.is_none_or(|tenant| id.as_ref() == tenant))
-            .filter_map(|(_, owner)| owner.upgrade())
-            .collect::<Vec<_>>();
-        drop(state);
-        for owner in owners {
-            owner.reclaim();
-        }
-    }
 }
 
 impl Admission {

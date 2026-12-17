@@ -78,6 +78,12 @@ once per generation, using its existing slot and durable progress. A second
 signal loss in that generation requires explicit retry. Startup failures and
 reported engine errors do not trigger this replacement. Restarting the supervisor
 resumes active queries from their durable registrations.
+Compose limits the worker container to 4 GiB by default, with no extra swap.
+Set `PGDERIVE_WORKER_MEMORY` to size the supervisor and all query children
+together. This cgroup limit includes memory outside the engine pools.
+Leave headroom for checkpoints and recovery. Exceeding it can trigger an
+out-of-memory kill. The API, PostgreSQL and object storage run separately.
+
 Shutdown closes the control pipe and drains engines through the library's
 `run_many_until` entry point. Source catalog/progress/results, control metadata,
 and SeaweedFS objects must all survive for recovery; the local stack deliberately

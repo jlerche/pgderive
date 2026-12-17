@@ -94,9 +94,8 @@ pub struct Resources {
     pub(crate) pressure: watch::Sender<u64>,
 }
 impl Resources {
-    pub(crate) fn pressure(&self, tenant_only: bool) {
+    pub(crate) fn request_checkpoints(&self, tenant_only: bool) {
         let tenant = self.query.memtable.tenant_id();
-        self.process.cache.reclaim(tenant_only.then_some(tenant));
         for (id, signal) in &self.process.pressure {
             if !tenant_only || id == tenant {
                 signal.send_modify(|value| *value = value.wrapping_add(1));

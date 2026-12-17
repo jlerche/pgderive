@@ -135,6 +135,8 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     command: ["worker"]
+    mem_limit: ${PGDERIVE_WORKER_MEMORY:-4g}
+    memswap_limit: ${PGDERIVE_WORKER_MEMORY:-4g}
     network_mode: service:objects
     environment:
       PGDERIVE_CREDENTIAL_KEY_FILE: /keys/connection.key

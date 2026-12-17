@@ -49,9 +49,10 @@ Charges follow retained allocation owners, including evicted rows pinned by read
 old memtables, candidates and checkpoints. Retained cache families use the shared cache
 pool. Pressure and sampled diagnostics retire expired allocation credits.
 Diagnostic usage and high-water credits may conservatively include expired
-weak-backed reservations awaiting a sweep; these are not physical memory peaks. Pressure evicts disposable cache data and
-requests checkpoints; tenant-only pressure targets that tenant, while exhausted
-process capacity can request peers to release capacity. A blocked complete epoch
+weak-backed reservations awaiting a sweep. Cache pressure evicts disposable
+entries. Memtable pressure requests checkpoints from the affected tenant or,
+when the process pool is full, from peers. Flushing read caches would not free
+memtable credit. A blocked complete epoch
 is retried without consuming more source transactions. Recovery is serialized and
 can checkpoint reconstructed published prefixes before continuing WAL replay.
 An intrinsically oversized input fails with a capacity error.
