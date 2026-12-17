@@ -24,6 +24,7 @@ type Seed = (Arc<Cache>, Identity, Vec<u8>);
 struct Batch {
     requests: Vec<Request>,
     seeds: Vec<Seed>,
+    seed_bytes: usize,
 }
 
 tokio::task_local! {
@@ -38,15 +39,13 @@ pub(in crate::engine::reader) fn siblings<T>(
         return Vec::new();
     }
     let mut offset = address.offset + address.length;
-    let mut remaining = 4096;
     let mut frames = Vec::new();
     for child in &children[children.partition_point(|child| child.offset < offset)..] {
-        if child.offset != offset || child.length > remaining {
+        if child.offset != offset {
             break;
         }
         frames.push((child.hash.clone(), child.length));
         offset += child.length;
-        remaining -= child.length;
     }
     frames
 }
@@ -145,7 +144,11 @@ async fn load(requests: &mut [Request]) -> Result<()> {
             let gap = usize::try_from(offset - start)?..usize::try_from(next - start)?;
             PENDING.with(|pending| {
                 let mut batch = pending.borrow_mut();
-                if batch.seeds.len() < crate::engine::reader::READ_CONCURRENCY {
+                // Share the 128 KiB speculative budget across all GETs in the group.
+                if batch.seeds.len() < crate::engine::reader::READ_CONCURRENCY
+                    && batch.seed_bytes + gap.len() <= 128 * 1024
+                {
+                    batch.seed_bytes += gap.len();
                     batch.seeds.push((request.cache.clone(), frame, bytes[gap].to_vec()));
                 }
             });
@@ -208,6 +211,50 @@ mod tests {
     use object_store::limit::LimitStore;
     use std::time::Duration;
 
+    fn page(offset: u64, length: u64, data: &[u8]) -> Address<()> {
+        Address {
+            offset,
+            length,
+            hash: crate::engine::reader::format::hash(data),
+            first: (),
+            last: (),
+            blocks: 1,
+            rows: 1,
+            payload_bytes: 1,
+            max_weight: 1,
+            depth: 0,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skipped_frames_share_one_byte_budget_across_rounds() -> Result<()> {
+        let store: Arc<dyn ObjectStore> = Arc::new(Store::unpaced());
+        let cache = Arc::new(Cache::new(1024 * 1024, 8, false));
+        let width = 72 * 1024;
+        let data = [vec![1; WINDOW_BYTES], vec![2; WINDOW_BYTES]].concat();
+        let pack = Pack { path: "rounds".into(), bytes: u64::try_from(data.len())? };
+        store.put(&Path::from(pack.path.clone()), data.clone().into()).await?;
+        index_batch(async {
+            for (i, chunk) in data.chunks(WINDOW_BYTES).enumerate() {
+                let start = u64::try_from(i * WINDOW_BYTES)?;
+                let len = u64::try_from(width)?;
+                let first = page(start, len, &chunk[..width]);
+                let next = page(start + len, len, &chunk[width..2 * width]);
+                let gap = siblings(&first, &[next]);
+                try_join_all([
+                    read(&store, &pack, &cache, start..start + len, gap),
+                    read(&store, &pack, &cache, start + 2 * len..start + 3 * len, vec![]),
+                ])
+                .await?;
+            }
+            Ok(())
+        })
+        .await?;
+        assert_eq!(cache.metrics.total_io().gets, 2);
+        assert_eq!(cache.frames.stats().1, 1);
+        Ok(())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn gap_budget_is_spent_once_and_resets_on_each_get() -> Result<()> {
         use crate::engine::reader::format::hash;
@@ -243,23 +290,12 @@ mod tests {
     async fn demanded_frames_take_priority_over_gap_under_pressure() -> Result<()> {
         use crate::engine::{
             capacity::{Pool, Reclaim},
-            reader::{BlockCache, format::hash},
+            reader::BlockCache,
         };
         let store: Arc<dyn ObjectStore> = Arc::new(Store::unpaced());
         let pack = Pack { path: "pressure".into(), bytes: 4 };
         store.put(&Path::from(pack.path.clone()), vec![0, 1, 2, 3].into()).await?;
-        let pages = [0_u8, 1, 2, 3].map(|i| Address {
-            offset: u64::from(i),
-            length: 1,
-            hash: hash(&[i]),
-            first: i,
-            last: i,
-            blocks: 1,
-            rows: 1,
-            payload_bytes: 1,
-            max_weight: 1,
-            depth: 0,
-        });
+        let pages = [0_u8, 1, 2, 3].map(|i| page(u64::from(i), 1, &[i]));
         // Each frame weighs at least 1 KiB. Exercise each ceiling independently.
         for (local, shared) in [(16384, 8192), (32768, 3072)] {
             let pool = Pool::new(shared, shared)?;

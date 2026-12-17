@@ -94,8 +94,8 @@ multiple blocks, and roots can reference multiple packs. PostgreSQL stores coars
 When preparing statistics probes, the reader combines missing index frames
 from the same pack within a 256 KiB window. A GET may bridge contiguous uncached
 siblings between requested frames if the parent identifies every skipped page.
-Each gap is at most 4 KiB, and total gap bytes must be less than requested
-bytes in that GET. Each probe group can hold up to 32 skipped frames (128 KiB)
+Each GET must fetch fewer skipped bytes than requested bytes. Across all GETs,
+a probe group can hold up to 32 skipped frames totaling at most 128 KiB
 until the requested reads finish. The reader then caches verified siblings
 using spare capacity. A damaged sibling is discarded. Each requested frame
 must pass its own checksum and index validation. Cancelling the group

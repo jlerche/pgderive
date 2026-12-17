@@ -201,7 +201,7 @@ async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Re
     use futures_util::future::try_join_all;
 
     let store = Arc::new(Store::unpaced());
-    // Use branch frames so two skipped siblings fit the 4 KiB gap budget.
+    // Use branch frames to exercise two skipped siblings in one GET.
     // Probe a gap between leaves in each branch to isolate its GET.
     let width = i64::try_from(LEAF_BLOCKS)?;
     let rows = width * (3 * i64::try_from(crate::engine::reader::index::FANOUT)? + 1);
