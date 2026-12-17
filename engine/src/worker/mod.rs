@@ -14,6 +14,8 @@ pub(crate) mod resources;
 pub use health::Policy as HealthPolicy;
 pub use resources::Limits as ProcessLimits;
 mod measurements;
+mod memory;
+pub use memory::MemoryPressure;
 mod multiple;
 pub use multiple::{run_many, run_many_until};
 mod open;

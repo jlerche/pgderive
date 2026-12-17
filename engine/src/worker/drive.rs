@@ -278,7 +278,7 @@ async fn consume(
         let durable = confirmed_boundary(open, &mut startup).await?;
         let pending = durable.checkpoint_end < durable.end;
         let stopping = count.0.stopping(settings, *stop.borrow());
-        let pooled_pressure = pressure.requested()?;
+        let pooled_pressure = pressure.requested();
         if stopping || (pooled_pressure && pending) || super::checkpoint::must_drain(open, &durable)
         {
             count.1.record(open, "maintenance")?;
@@ -646,10 +646,10 @@ impl Pressure {
     fn new(open: &Open) -> Result<Self> {
         Ok(Self(resources::pooled(&open.replication)?.pressure.subscribe(), false))
     }
-    fn requested(&mut self) -> Result<bool> {
-        let changed = std::mem::take(&mut self.1) || self.0.has_changed()?;
-        drop(self.0.borrow_and_update());
-        Ok(changed)
+    fn requested(&mut self) -> bool {
+        // Observe and acknowledge the same generation, including sends racing the poll.
+        let current = self.0.borrow_and_update();
+        std::mem::take(&mut self.1) || current.has_changed()
     }
 }
 
@@ -661,8 +661,12 @@ mod retry_tests {
         let mut pressure = super::Pressure(receiver, false);
         sender.send_replace(1);
         pressure.changed().await?;
-        assert!(pressure.requested()?);
-        assert!(!pressure.requested()?);
+        assert!(pressure.requested());
+        assert!(!pressure.requested());
+        sender.send_replace(2);
+        sender.send_replace(3);
+        assert!(pressure.requested());
+        assert!(!pressure.requested());
         Ok(())
     }
     #[test]

@@ -71,7 +71,9 @@ async fn signal_failure_still_drains_queries() -> Result<()> {
         Ok(())
     });
     let result = supervise(workers, stop, async { Err(std::io::Error::other("fixture")) }).await;
-    assert!(result.is_err_and(|error| error.to_string() == "worker Ctrl-C monitor failed"));
+    assert!(
+        result.is_err_and(|error| error.to_string() == "worker shutdown or memory monitor failed")
+    );
     Ok(())
 }
 

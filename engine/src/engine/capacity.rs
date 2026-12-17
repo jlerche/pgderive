@@ -129,6 +129,20 @@ impl Pool {
         let used = state.total;
         Ok(Stats { used, peak: state.peak, tenants })
     }
+    pub(crate) fn reclaimers(&self, only: Option<&str>) -> Result<Vec<Arc<dyn Reclaim>>> {
+        let mut state = self.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
+        state.owners.retain(|(_, owner)| owner.strong_count() > 0);
+        let len = state.owners.len();
+        let offset = state.hand.min(len);
+        state.owners.rotate_left(offset);
+        state.hand = usize::from(len > 1);
+        Ok(state
+            .owners
+            .iter()
+            .filter(|(tenant, _)| only.is_none_or(|id| tenant.as_ref() == id))
+            .filter_map(|(_, owner)| owner.upgrade())
+            .collect())
+    }
     pub(crate) fn observation(&self, tenant: &str) -> Result<Observation> {
         let mut state = self.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
         state.observe()?;
@@ -245,21 +259,7 @@ impl Admission {
         if bytes > self.pool.tenant_limit {
             return Ok(false);
         }
-        let owners = {
-            let mut state =
-                self.pool.state.lock().map_err(|_| Invariant("capacity lock poisoned"))?;
-            state.owners.retain(|(_, owner)| owner.strong_count() > 0);
-            let len = state.owners.len();
-            let offset = state.hand.min(len);
-            state.owners.rotate_left(offset);
-            state.hand = usize::from(len > 1);
-            state
-                .owners
-                .iter()
-                .filter(|(tenant, _)| !tenant_pressure || tenant == &self.tenant)
-                .filter_map(|(_, owner)| owner.upgrade())
-                .collect::<Vec<_>>()
-        };
+        let owners = self.pool.reclaimers(tenant_pressure.then_some(&self.tenant))?;
         for owner in owners {
             owner.reclaim();
             if self.admit_batch(&requested)?.is_none() {

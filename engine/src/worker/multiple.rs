@@ -39,6 +39,7 @@ where
     }
     preflight::validate(&configs)?;
     let storage_runtime = super::resources::install(&mut configs, &limits)?;
+    let cache = super::resources::pooled(&configs[0])?.process.cache.clone();
     let mut queries = Vec::with_capacity(configs.len());
     for config in configs {
         let settings = config.worker.clone().context("configuration requires a worker section")?;
@@ -57,7 +58,13 @@ where
                 .with_context(|| format!("query {name} failed"))
         });
     }
-    let result = supervise(pending, stop, shutdown).await;
+    let result = supervise(pending, stop, async {
+        tokio::select! {
+            signal = shutdown => signal,
+            failed = super::memory::monitor(&cache) => failed,
+        }
+    })
+    .await;
     crate::outcome::combine(result, storage_runtime.close().await, "tenant uploader shutdown")
 }
 
@@ -74,7 +81,7 @@ where
             signal = &mut shutdown, if !stopping => {
                 stopping = true;
                 stop.send_replace(true);
-                signal.context("worker Ctrl-C monitor failed")
+                signal.context("worker shutdown or memory monitor failed")
             }
             completion = pending.next() => {
                 if completion.fatal {
