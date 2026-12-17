@@ -184,22 +184,6 @@ impl ObjectStore for Scoped {
             extensions,
         })
     }
-    async fn get_ranges(
-        &self,
-        path: &Path,
-        ranges: &[std::ops::Range<u64>],
-    ) -> Result<Vec<bytes::Bytes>> {
-        let request = self.accounting.request();
-        let _permit = request.permit(&self.requests).await?;
-        for range in ranges {
-            request.reading(range.end.saturating_sub(range.start));
-        }
-        let result = self.inner.get_ranges(path, ranges).await?;
-        for bytes in &result {
-            request.read(bytes.len());
-        }
-        Ok(result)
-    }
     fn delete_stream(
         &self,
         paths: BoxStream<'static, Result<Path>>,

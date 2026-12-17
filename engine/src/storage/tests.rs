@@ -245,6 +245,31 @@ async fn maintenance_requests_leave_headroom_and_account_actual_consumption() ->
 }
 
 #[tokio::test(start_paused = true)]
+async fn multi_range_admission_counts_physical_gets_and_gap_bytes() -> Result<()> {
+    use super::PageStore as _;
+    use crate::engine::tests::store::Store;
+    use anyhow::Context as _;
+    use object_store::{ObjectStore as _, ObjectStoreExt as _, path::Path};
+    use std::sync::{Arc, atomic::Ordering};
+
+    let mut raw = Store::unpaced();
+    raw.read_delay = std::time::Duration::from_millis(10);
+    let raw = Arc::new(raw);
+    let key = Path::from("ranges");
+    let end = object_store::OBJECT_STORE_COALESCE_DEFAULT + 8;
+    raw.put(&key, vec![7; usize::try_from(end)?].into()).await?;
+    let store = super::scoped::Scoped::new(raw.clone(), raw.clone(), Path::default(), 1)?;
+    let slices = store.get_ranges(&key, &[0..1, 4..5, end - 1..end]).await?;
+    assert_eq!(slices.len(), 3);
+    assert!(slices.iter().all(|bytes| bytes.as_ref() == [7]));
+    assert_eq!(raw.read_peak.load(Ordering::SeqCst), 1);
+    let report = store.service_stats()?.context("missing service stats")?.foreground;
+    assert_eq!(report.requests, 2);
+    assert_eq!((report.read_requested_bytes, report.read_bytes), (6, 6));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn failed_and_capacity_one_requests_keep_attempts_distinct_from_success() -> Result<()> {
     use crate::engine::{
         execution::{Workspaces, service},
