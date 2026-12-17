@@ -71,9 +71,19 @@ pub(super) fn missing_after(
         .context("invalid missing-window components")
 }
 impl Group {
-    pub(super) async fn load(self) -> Result<()> {
-        if let [(identity, Planned { bytes: Some((_, bytes)), .. })] = self.windows.as_slice() {
-            return self.pin.insert(identity.clone(), Window::new(bytes.clone()));
+    pub(super) async fn load(mut self) -> Result<()> {
+        if let [(key, plan)] = self.windows.as_mut_slice() {
+            if let Some((_, bytes)) = plan.bytes.take() {
+                return self.pin.insert(key.clone(), Window::new(bytes));
+            }
+            // Keep adjacent misses together. Trim isolated reads before taking flight locks.
+            let span = plan.needed.end - plan.needed.start;
+            let length = usize::try_from(span)?;
+            if plan.length > length + super::MAX_UNUSED_EDGES {
+                key.1 = plan.needed.start;
+                key.2 = span;
+                plan.length = length;
+            }
         }
         self.load_contiguous().await
     }
@@ -190,6 +200,7 @@ mod tests {
                 length,
             );
             let window = Planned {
+                needed: start..start + length,
                 store: store.clone(),
                 bytes: cached.then(|| (start, Arc::new(vec![0; 100_000]))),
                 length: usize::try_from(length)?,

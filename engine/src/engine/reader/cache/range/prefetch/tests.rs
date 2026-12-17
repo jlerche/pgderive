@@ -675,3 +675,29 @@ async fn sparse_prefetch_crosses_alignment_without_fetching_gaps() -> Result<()>
     assert_eq!(warm.bytes, 4);
     Ok(())
 }
+
+#[tokio::test]
+async fn scattered_probes_bound_read_ahead_and_coalesce_neighbors() -> Result<()> {
+    let store = Arc::new(Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let cell = 256 * 1024;
+    let pack = packed(&remote, cell * 6).await?;
+    let ranges = Arc::new(Ranges::new(cell * 16, 4));
+    let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
+    let width = u64::try_from(cell)?;
+    let probes = [4095, 128, 2048, 2 * width, 3 * width];
+    for offset in probes {
+        assert!(plan.reserve(&remote, &pack, offset..offset + 1, true)?);
+    }
+    // A failed reservation crossing the first cell cannot widen its demand.
+    assert!(!plan.reserve(&remote, &pack, 4096..pack.bytes, true)?);
+    let guard = ReadAhead::load(vec![plan]).await?;
+    drop(guard);
+    for offset in probes {
+        let data = ranges.read(&remote, &pack, offset..offset + 1).await?;
+        assert_eq!(data, [u8::try_from(offset % 251)?]);
+    }
+    assert_eq!(store.reads.load(Ordering::SeqCst), 2);
+    assert_eq!(store.range_bytes.load(Ordering::SeqCst), 4096 - 128 + 512 * 1024);
+    Ok(())
+}

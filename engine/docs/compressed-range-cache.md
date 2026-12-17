@@ -8,8 +8,11 @@ publication. Arithmetic remained incremental; physical access amplified requests
 
 An isolated point miss fetches just the selected compressed block, reusing
 any resident or pinned bytes. A cursor moving to the next block in a dense
-pack can read ahead. Batched prefetch, scans and coefficient validation also
-use aligned windows up to 256 KiB, clamped to the trusted pack size.
+pack can read ahead. Batched prefetch and scans use aligned windows up to
+256 KiB, clamped to the trusted pack size. Adjacent misses share one GET.
+For an isolated prefetch window, if the unused prefix and suffix together
+exceed 128 KiB, the reader fetches only the span from the first requested
+byte through the last. Reservations still cover the full planned window.
 Neighboring pages and subsequent validation reuse those bytes. A page larger than
 the compressed budget uses its original exact range. A disabled cache retains
 nothing and also uses exact range reads.

@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 mod coalesce;
 
+const MAX_UNUSED_EDGES: usize = 128 * 1024;
+
 pub struct ReadAhead {
     ranges: Arc<Ranges>,
     width: u64,
@@ -24,6 +26,7 @@ struct Planned {
     bytes: Option<CachedRange>,
     length: usize,
     retain: bool,
+    needed: Range<u64>,
 }
 impl ReadAhead {
     pub(in crate::engine::reader) fn new(ranges: Arc<Ranges>) -> Result<Option<Self>> {
@@ -61,6 +64,7 @@ impl ReadAhead {
             return Ok(false);
         }
         let mut pending = Vec::new();
+        let mut shared = Vec::new();
         let mut position = requested.start;
         let mut bytes = 0_usize;
         let mut charge = self.charge;
@@ -85,7 +89,12 @@ impl ReadAhead {
                 .context("prefetch window overflow")?;
             // Each step consumes the entire remainder of its window, so
             // this request cannot select a pending window twice.
-            if !self.windows.contains_key(&identity) {
+            if self.windows.contains_key(&identity) {
+                // Defer widening until the entire reservation succeeds.
+                if window.bytes.is_none() && window.length > MAX_UNUSED_EDGES {
+                    shared.push((identity, position..requested.end.min(end)));
+                }
+            } else {
                 // Budget one pin plus the transient GET response. A resident
                 // cover is already charged, but narrowing it can require a copy.
                 let response = if window.bytes.is_none() { window.length } else { 0 };
@@ -108,6 +117,11 @@ impl ReadAhead {
             && !pool.try_admit(self.pin.clone(), charge)?
         {
             return Ok(false);
+        }
+        for (key, span) in shared {
+            let window = self.windows.get_mut(&key).context("missing planned window")?;
+            window.needed.start = window.needed.start.min(span.start);
+            window.needed.end = window.needed.end.max(span.end);
         }
         self.charge = charge;
         self.bytes += bytes;
@@ -181,7 +195,11 @@ impl ReadAhead {
         let identity = state.gap(pack, position, width, bounds)?;
         drop(state);
         let length = usize::try_from(identity.2.min(pack.bytes - identity.1))?;
-        Ok(Some((identity, Planned { store: store.clone(), bytes: None, length, retain: dense })))
+        let needed = position..request.end.min(identity.1 + u64::try_from(length)?);
+        Ok(Some((
+            identity,
+            Planned { needed, store: store.clone(), bytes: None, length, retain: dense },
+        )))
     }
     fn cached_cover(
         &self,
@@ -210,7 +228,10 @@ impl ReadAhead {
             } else {
                 (identity, window.bytes.len())
             };
-        Ok((identity, Planned { store: store.clone(), bytes, length, retain: false }))
+        Ok((
+            identity,
+            Planned { needed: request, store: store.clone(), bytes, length, retain: false },
+        ))
     }
     pub(crate) fn ready(plans: &[Self]) -> bool {
         plans.iter().map(|plan| plan.missing).sum::<usize>()
