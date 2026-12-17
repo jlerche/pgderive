@@ -75,7 +75,11 @@ rows. Only a previously verified block can use direct point lookup. The writer t
 compressed blocks into `pgderive/pack/<sha256>` objects, targeting 4 MiB per
 pack. A root at `pgderive/batch/<sha256>` is a single Zstd frame containing
 JSON. Its digest covers the stored frame. Reads and garbage collection verify the
-digest before decoding. The root holds an inline leaf or points to a paged index
+digest before decoding. The required root field `codec` identifies the tuple schema.
+Rebuild state written with the old `schema` field before starting this version.
+Pack numbers exist only during writing. Each leaf records the resolved pack
+location, so renumbering a writer’s packs cannot change the stored digest.
+The root holds an inline leaf or points to a paged index
 with block ranges, hashes and tuple fences. Empty batches have neither. Point
 reads fetch and authenticate the selected compressed ranges. Packs can contain multiple blocks, and roots
 can reference multiple packs. PostgreSQL stores coarse root membership.

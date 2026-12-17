@@ -16,14 +16,18 @@ async fn replacement_root_authenticates_data_in_an_older_upload_namespace() -> R
     .await?;
     let original = ObjectBatch::<i64, i64>::open(store.clone(), source.clone(), schema).await?;
     let namespace = "pgderive/upload-v1/replacement-location";
+    // Renumbering a writer-local slot must not change immutable content.
+    let pack = original.leaf(0).await?.pack;
+    let blocks = original.test_blocks().await?.into_iter().map(|block| (1, block)).collect();
     let (mut replacement, _, _) = ObjectBatch::<i64, i64>::upload_index(
         &scoped_store(&store, Some(namespace)),
         schema,
-        (original.test_packs().await?, original.test_blocks().await?),
+        (vec![pack.clone(), pack], blocks),
         super::super::bounded::MAX_BYTES,
         &BlockCache::new(0, 0),
     )
     .await?;
+    assert_eq!(source.hash, replacement.hash);
     replacement.qualify(namespace)?;
     let original_dependencies = source.dependencies(&store).await?;
     let replacement_dependencies = replacement.dependencies(&store).await?;

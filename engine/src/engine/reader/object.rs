@@ -2,7 +2,7 @@ use super::cursor::Indexed;
 use super::{
     BatchData, BatchReader, BlockCache, Cursor, Entry,
     format::{Block, Pack, hash, hash_matches, valid_hash, validate},
-    index::{Address, Authenticated, Leaf, Node, Root},
+    index::{Address, Authenticated, Leaf, Node, Placed, Root},
 };
 use anyhow::{Context, Result, ensure};
 use object_store::{ObjectStore, path::Path};
@@ -121,7 +121,7 @@ impl ObjectRef {
 }
 
 type Head<K, V> = Option<Arc<Authenticated<(K, V)>>>;
-type IndexData<K, V> = (Vec<Pack>, Vec<Block<(K, V)>>);
+type IndexData<K, V> = (Vec<Pack>, Vec<Placed<(K, V)>>);
 type IndexUpload<K, V> = (ObjectRef, Root<(K, V)>, Head<K, V>);
 
 /// Open immutable JSON+Zstd batch with paged object-local indexes and lazy blocks.
@@ -764,12 +764,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         Ok(blocks)
     }
     pub(super) async fn test_packs(&self) -> Result<Vec<Pack>> {
-        let mut packs = std::collections::BTreeMap::new();
+        let mut packs = std::collections::BTreeSet::new();
         for ordinal in 0..self.block_count() {
-            let leaf = self.leaf(ordinal).await?;
-            packs.insert(leaf.block.pack, leaf.pack);
+            packs.insert(self.leaf(ordinal).await?.pack);
         }
-        Ok(packs.into_values().collect())
+        Ok(packs.into_iter().collect())
     }
     pub(super) fn test_block_mut(&mut self, ordinal: usize) -> Result<&mut Block<(K, V)>> {
         let head = self.head.as_mut().context("missing test index head")?;

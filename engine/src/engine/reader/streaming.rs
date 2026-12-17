@@ -65,7 +65,7 @@ struct Writer<K: BatchData, V: BatchData> {
     rows: Vec<Entry<K, V>>,
     row: Vec<u8>,
     decoded: Vec<u8>,
-    blocks: Vec<Block<(K, V)>>,
+    blocks: Vec<super::index::Placed<(K, V)>>,
     fence_bytes: usize,
     header_bytes: usize,
     payload: super::packing::Payload,
@@ -203,38 +203,27 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         let next =
             self.payload.len().checked_add(encoded.len()).context("packed object size overflow")?;
         let new_pack = !self.payload.is_empty() && next > TARGET_OBJECT_BYTES;
-        block.pack =
-            if new_pack { self.packs.len() } else { self.payload_pack.unwrap_or(self.packs.len()) };
-        block.offset = if new_pack { 0 } else { u64::try_from(self.payload.len())? };
-        let mut bytes = self.fence_charge(&block)?;
         let minimum = self
             .header_bytes
             .checked_add(self.pack_bytes)
             .and_then(|n| n.checked_add(first_fence))
             .context("streaming fence size overflow")?;
         if minimum > self.limits.index_bytes {
-            let mut single = block.clone();
-            single.pack = 0;
-            single.offset = 0;
-            let digest = "0".repeat(64);
-            let pack = Pack {
-                path: self.data_pack_path(&digest),
-                bytes: u64::try_from(bounded::MAX_BYTES)?,
-            };
-            let (root, packed) = super::index::build(
+            let (root, _) = super::index::build(
                 &self.schema,
                 self.limits.index_bytes,
-                &[pack],
-                &[single],
+                &[self.placeholder_pack()?],
+                &[(0, block.clone())],
                 self.cache.upload.clone(),
             )
             .await?;
             ensure!(
-                bounded::encoded_len(&root)? <= self.limits.index_bytes
-                    && packed.len() <= self.limits.index_bytes,
+                bounded::encoded_len(&root)? <= self.limits.index_bytes,
                 crate::engine::execution::CapacityExceeded("streaming fence exceeds index budget")
             );
         }
+        block.offset = if new_pack { 0 } else { u64::try_from(self.payload.len())? };
+        let mut bytes = if block.offset == 0 { first_fence } else { self.fence_charge(&block)? };
         if !self.blocks.is_empty()
             && (self.blocks.len() == self.limits.index_blocks
                 || self.index_size(
@@ -243,7 +232,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                 )? > self.limits.index_bytes)
         {
             self.flush_root().await?;
-            block.pack = 0;
             block.offset = 0;
             bytes = first_fence;
         } else if new_pack {
@@ -253,7 +241,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             self.payload_pack = Some(self.packs.len());
             self.packs.push(self.placeholder_pack()?);
         }
-        block.pack = self.payload_pack.context("missing pending data pack")?;
+        let slot = self.payload_pack.context("missing pending data pack")?;
         self.payload.merge(encoded)?;
         // The completed pack supplies the compressed cache. Keep only
         // the verified synopsis and the order boundary while streaming.
@@ -262,7 +250,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         self.rows.clear();
         self.fence_bytes =
             self.fence_bytes.checked_add(bytes).context("streaming fence bytes overflow")?;
-        self.blocks.push(block);
+        self.blocks.push((slot, block));
         self.decoded.clear();
         self.decoded.shrink_to(TARGET_BLOCK_BYTES);
         Ok(())
@@ -298,8 +286,8 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         let bytes = self.payload.take();
         let (mut pack, offset, uploaded) = super::packing::put(&self.store, bytes).await?;
         let index = self.payload_pack.take().context("missing pending data pack")?;
-        for block in &mut self.blocks {
-            if block.pack == index {
+        for (slot, block) in &mut self.blocks {
+            if *slot == index {
                 block.offset =
                     block.offset.checked_add(offset).context("shared pack offset overflow")?;
                 if let Some(cache) = &self.cache.encoded {
@@ -337,7 +325,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             "noncanonical reused block"
         );
         self.flush_block().await?;
-        let mut block = leaf.block;
+        let block = leaf.block;
         let pack_charge = bounded::encoded_len(&leaf.pack)?;
         let bytes = self
             .fence_charge(&block)?
@@ -356,7 +344,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         {
             self.flush_root().await?;
         }
-        block.pack =
+        let slot =
             if let Some(index) = self.packs.iter().position(|pack| pack.path == leaf.pack.path) {
                 index
             } else {
@@ -368,7 +356,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             self.fence_bytes.checked_add(bytes).context("reused fence bytes overflow")?;
         self.previous = Some(block.last.clone());
         self.reused.push(self.blocks.len());
-        self.blocks.push(block);
+        self.blocks.push((slot, block));
         Ok(())
     }
     // Only the completed root tells us which source packs remain dense.
@@ -386,11 +374,11 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         let limit = self.payload.len().saturating_mul(MAX_AMPLIFICATION).min(TARGET_OBJECT_BYTES);
         for ordinal in self.reused.drain(..) {
             super::work::spend(0).await;
-            let block = &mut self.blocks[ordinal];
-            let pack = &self.packs[block.pack];
+            let (slot, block) = &mut self.blocks[ordinal];
+            let pack = &self.packs[*slot];
             let range = block.range()?;
             if let Some(target) = self.payload_pack
-                && live[block.pack]
+                && live[*slot]
                     <= pack.bytes - pack.bytes.div_ceil(u64::try_from(MAX_AMPLIFICATION)?)
                 && usize::try_from(block.length)? <= limit.saturating_sub(self.payload.len())
                 && let Some(bytes) = self.payload.resident(&self.cache.ranges, pack, &range)?
@@ -402,7 +390,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                 }
                 let offset = u64::try_from(self.payload.len())?;
                 if self.payload.try_append(&bytes)? {
-                    block.pack = target;
+                    *slot = target;
                     block.offset = offset;
                     continue;
                 }
@@ -426,8 +414,6 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         super::work::spend(self.fence_bytes).await;
         let packs = std::mem::take(&mut self.packs);
         let blocks = std::mem::take(&mut self.blocks);
-        let rows = super::format::row_count(&blocks)?;
-        let max_weight = blocks.iter().map(|block| block.max_weight).max().unwrap_or(0);
         let (reference, index, head) = ObjectBatch::<K, V>::upload_index(
             &self.store,
             &self.schema,
@@ -439,8 +425,8 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         self.resident.push(ObjectBatch {
             store: self.store.clone(),
             reference: Arc::new(reference),
-            rows,
-            max_weight,
+            rows: index.node.as_ref().map_or(0, |node| node.rows),
+            max_weight: index.node.as_ref().map_or(0, |node| node.max_weight),
             canonical_pack: generated && index.pack.is_some(),
             index: Arc::new(index),
             head,

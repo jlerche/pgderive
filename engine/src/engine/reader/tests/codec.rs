@@ -43,7 +43,11 @@ async fn gc_rejects_trailing_bytes_after_an_authenticated_index_pack() -> Result
 #[tokio::test]
 async fn typed_and_gc_readers_reject_plain_and_oversized_roots() -> Result<()> {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-    let plain = br#"{"schema":"tuple","pack":null,"node":null,"inline":null}"#.to_vec();
+    let plain = br#"{"codec":"tuple","pack":null,"node":null,"inline":null}"#.to_vec();
+    let old = root(&store, br#"{"schema":"tuple","pack":null,"node":null,"inline":null}"#.to_vec())
+        .await?;
+    assert!(ObjectBatch::<i64, i64>::open(store.clone(), old.clone(), "tuple").await.is_err());
+    assert!(old.dependencies(&store).await.is_err());
     let valid = root(&store, plain.clone()).await?;
     ObjectBatch::<i64, i64>::open(store.clone(), valid.clone(), "tuple").await?;
     assert!(valid.dependencies(&store).await?.is_empty());
@@ -159,6 +163,7 @@ async fn malformed_packed_ranges_fail_open_and_gc_dependency_discovery() -> Resu
     let index = serde_json::to_value(reference.read_root::<serde_json::Value>(&store).await?)?;
     let mut invalid = Vec::new();
     for (field, value) in [
+        ("pack", 0),
         ("offset", u64::MAX),
         ("length", 0),
         ("rows", 65_537),

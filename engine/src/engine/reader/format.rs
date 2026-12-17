@@ -17,7 +17,6 @@ pub(super) struct Pack {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Block<T> {
-    pub(super) pack: usize,
     pub(super) offset: u64,
     pub(super) first: T,
     pub(super) last: T,
@@ -108,14 +107,8 @@ impl<T> Block<T> {
         Ok(())
     }
 }
-pub(super) fn row_count<T>(blocks: &[Block<T>]) -> Result<usize> {
-    blocks.iter().try_fold(0_usize, |total, block| {
-        total.checked_add(block.rows).context("object row count overflow")
-    })
-}
 pub(super) fn describe_block<T: Clone>(rows: &[(T, i64)], encoded: &[u8]) -> Result<Block<T>> {
     Ok(Block {
-        pack: 0,
         offset: 0,
         first: rows.first().context("empty immutable block")?.0.clone(),
         last: rows.last().context("empty immutable block")?.0.clone(),

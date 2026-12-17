@@ -369,8 +369,7 @@ async fn dirty_pages_share_one_pending_pack_across_reused_middle_page() -> Resul
     assert_eq!(first, last);
     assert_ne!(first, middle);
     assert_eq!(Some(middle), base.block_range(1).await?.map(|range| range.0));
-    let blocks = result.test_blocks().await?;
-    assert_eq!(blocks.iter().map(|block| block.pack).collect::<Vec<_>>(), vec![0, 1, 0]);
+    assert_eq!(result.test_packs().await?.len(), 2);
     cold_oracle(store, &output, &expected).await?;
     Ok(())
 }

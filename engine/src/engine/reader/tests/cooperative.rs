@@ -246,16 +246,18 @@ async fn index_only(unconstrained: bool) -> Result<(Vec<u8>, Polls)> {
     let pack = Pack { path: format!("pgderive/pack/{}", "0".repeat(64)), bytes: 4096 };
     let blocks = (0..4096_i64)
         .map(|key| {
-            Ok(Block {
-                pack: 0,
-                offset: u64::try_from(key)?,
-                first: (key, key),
-                last: (key, key),
-                length: 1,
-                rows: 1,
-                max_weight: 1,
-                hash: "0".repeat(64),
-            })
+            Ok((
+                0,
+                Block {
+                    offset: u64::try_from(key)?,
+                    first: (key, key),
+                    last: (key, key),
+                    length: 1,
+                    rows: 1,
+                    max_weight: 1,
+                    hash: "0".repeat(64),
+                },
+            ))
         })
         .collect::<Result<Vec<_>>>()?;
     let packs = [pack];

@@ -134,7 +134,6 @@ async fn tight_index_byte_budget_rebinds_each_page_to_a_fresh_pack() -> Result<(
     let mut fence_bytes = 0;
     for original in &object.test_blocks().await? {
         let mut block = original.clone();
-        block.pack = 0;
         block.offset = 0;
         fence_bytes = fence_bytes.max(bounded::encode(&block)?.len());
     }
@@ -148,7 +147,7 @@ async fn tight_index_byte_budget_rebinds_each_page_to_a_fresh_pack() -> Result<(
         let packed =
             ObjectBatch::<i32, (i32, String)>::open(store.clone(), root.clone(), "packing").await?;
         assert_eq!(packed.block_count(), 1);
-        assert_eq!(packed.leaf(0).await?.block.pack, 0);
+        assert_eq!(packed.test_packs().await?.len(), 1);
         assert_eq!(packed.leaf(0).await?.block.offset, 0);
         assert!(
             store.head(&object_store::path::Path::from(root.path())).await?.size

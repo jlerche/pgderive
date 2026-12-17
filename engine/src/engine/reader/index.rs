@@ -16,7 +16,6 @@ pub(super) use frames::Identity;
 // Keep cold navigation nodes small enough to admit under bounded metadata caches.
 pub const FANOUT: usize = 16;
 pub(super) const INLINE_BYTES: usize = 16 * 1024;
-pub(super) const PAGE_BYTES: usize = bounded::MAX_BYTES;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +50,8 @@ pub(super) enum Node<T> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Root<T> {
+    // Reject roots with writer-local pack ordinals before any lazy traversal.
+    #[serde(rename = "codec")]
     pub(super) schema: String,
     pub(super) pack: Option<Pack>,
     pub(super) node: Option<Address<T>>,
@@ -70,7 +71,7 @@ impl<T> Address<T> {
         );
         ensure!(
             self.length > 0
-                && self.length <= u64::try_from(PAGE_BYTES)?
+                && self.length <= u64::try_from(bounded::MAX_BYTES)?
                 && self.offset.checked_add(self.length).is_some_and(|end| end <= bytes)
                 && super::format::valid_hash(&self.hash),
             "invalid index node address"
@@ -229,38 +230,38 @@ impl<T: Ord + Clone> Node<T> {
 async fn append<T: Ord + Clone + Serialize + Send + Sync>(
     node: &Node<T>,
     bytes: &mut Payload,
+    limit: usize,
 ) -> Result<Address<T>> {
     super::work::spend(0).await;
     let decoded = bounded::encode(node)?;
     super::work::spend(decoded.len()).await;
     let encoded = bytes.compress(&decoded)?;
-    ensure!(
-        decoded.len() <= PAGE_BYTES,
-        crate::engine::execution::CapacityExceeded("index node exceeds page byte limit")
-    );
     node.validate_fences()?;
     let mut address = node.summary()?.into_owned();
     address.offset = u64::try_from(bytes.len())?;
     address.length = u64::try_from(encoded.len())?;
     address.hash = hash(&encoded);
     ensure!(
-        bytes.len().checked_add(encoded.len()).is_some_and(|n| n <= bounded::MAX_BYTES),
+        bytes.len().checked_add(encoded.len()).is_some_and(|n| n <= limit.min(bounded::MAX_BYTES)),
         crate::engine::execution::CapacityExceeded("index pack exceeds byte limit")
     );
     bytes.merge(encoded)?;
     Ok(address)
 }
 
+// Pack slots are local to the writer. Only the resolved location belongs in a leaf.
+pub(super) type Placed<T> = (usize, Block<T>);
+
 // Sparse shared packs use exact reads; mostly live packs retain scan coalescing.
-pub(super) fn live_bytes<T>(packs: &[Pack], blocks: &[Block<T>]) -> Result<Vec<u64>> {
+pub(super) fn live_bytes<T>(packs: &[Pack], blocks: &[Placed<T>]) -> Result<Vec<u64>> {
     let mut bytes = vec![0_u64; packs.len()];
-    for block in blocks {
-        let count = bytes.get_mut(block.pack).context("missing coverage pack")?;
+    for (slot, block) in blocks {
+        let count = bytes.get_mut(*slot).context("missing coverage pack")?;
         *count = count.checked_add(block.length).context("pack coverage overflow")?;
     }
     Ok(bytes)
 }
-fn dense_packs<T>(packs: &[Pack], blocks: &[Block<T>]) -> Result<Vec<bool>> {
+fn dense_packs<T>(packs: &[Pack], blocks: &[Placed<T>]) -> Result<Vec<bool>> {
     Ok(live_bytes(packs, blocks)?
         .iter()
         .zip(packs)
@@ -279,7 +280,7 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
     schema: &str,
     limit: usize,
     packs: &[Pack],
-    blocks: &[Block<(K, V)>],
+    blocks: &[Placed<(K, V)>],
     pool: Option<crate::engine::capacity::Admission>,
 ) -> Result<PackedIndex<K, V>> {
     let mut bytes = Payload::new(pool);
@@ -288,12 +289,12 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
     }
     let dense = dense_packs(packs, blocks)?;
     let mut layer = Vec::new();
-    let leaf = |block: &Block<(K, V)>| -> Result<_> {
+    let leaf = |(slot, block): &Placed<(K, V)>| -> Result<_> {
         Ok(Leaf {
-            dense_pack: *dense.get(block.pack).context("missing pack coverage")?,
+            dense_pack: *dense.get(*slot).context("missing pack coverage")?,
             block: block.clone(),
             fingerprint: std::sync::OnceLock::new(),
-            pack: packs.get(block.pack).context("missing index data pack")?.clone(),
+            pack: packs.get(*slot).context("missing index data pack")?.clone(),
         })
     };
     // Inline storage costs no traversal. Stop at the byte budget even for
@@ -325,10 +326,10 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
     for chunk in blocks.chunks(FANOUT) {
         super::work::spend(0).await;
         let node = Node::Leaf(chunk.iter().map(leaf).collect::<Result<_>>()?);
-        layer.push(append(&node, &mut bytes).await?);
+        layer.push(append(&node, &mut bytes, limit).await?);
     }
     while layer.len() > 1 {
-        layer = append_level(&layer, &mut bytes).await?;
+        layer = append_level(&layer, &mut bytes, limit).await?;
     }
     super::work::spend(bytes.len()).await;
     let digest = hash(&bytes);
@@ -663,6 +664,7 @@ pub(super) fn ordinal_child<'a, T>(
 async fn append_level<T: Ord + Clone + Serialize + Send + Sync>(
     layer: &[Address<T>],
     bytes: &mut Payload,
+    limit: usize,
 ) -> Result<Vec<Address<T>>> {
     let groups = layer.len().div_ceil(FANOUT);
     let width = layer.len() / groups;
@@ -672,7 +674,7 @@ async fn append_level<T: Ord + Clone + Serialize + Send + Sync>(
     for group in 0..groups {
         let end = offset + width + usize::from(group < remainder);
         super::work::spend(0).await;
-        next.push(append(&Node::Branch(layer[offset..end].to_vec()), bytes).await?);
+        next.push(append(&Node::Branch(layer[offset..end].to_vec()), bytes, limit).await?);
         offset = end;
     }
     Ok(next)
@@ -756,7 +758,9 @@ mod tests {
                 })
                 .collect::<Result<Vec<_>>>()?;
             let mut bytes = super::Payload::fixture(None, &vec![0; count], count)?;
-            let parents = append_level(&layer, &mut bytes).await?;
+            assert!(append_level(&layer, &mut bytes, count).await.is_err());
+            assert_eq!(bytes.len(), count);
+            let parents = append_level(&layer, &mut bytes, bounded::MAX_BYTES).await?;
             assert_eq!(parents.iter().map(|parent| parent.blocks).sum::<usize>(), count);
             assert!(parents.iter().all(|parent| (2..=FANOUT).contains(&parent.blocks)));
         }
