@@ -40,15 +40,16 @@ impl Frames {
     pub(super) fn insert(&self, digest: &str, length: u64, bytes: Arc<Vec<u8>>) -> Result<()> {
         verify(digest, length, &bytes)?;
         let identity = (digest.into(), length);
+        let charge = Self::charge(&identity, bytes.len()).max(self.minimum);
+        if charge > self.bytes || self.cache.get(&identity).is_some() {
+            return Ok(());
+        }
         if let Some(pool) = &self.capacity
-            && !pool
-                .retain(bytes.clone(), Self::charge(&identity, bytes.len()).max(self.minimum))?
+            && !pool.retain(bytes.clone(), charge)?
         {
             return Ok(());
         }
-        if Self::charge(&identity, bytes.len()).max(self.minimum) <= self.bytes {
-            drop(self.cache.insert(identity, bytes));
-        }
+        drop(self.cache.insert(identity, bytes));
         Ok(())
     }
     pub(super) fn reclaim(&self) {
@@ -61,6 +62,38 @@ impl Frames {
 mod tests {
     use super::*;
     use crate::engine::reader::format::hash;
+
+    #[test]
+    fn redundant_and_oversized_frames_do_not_reclaim_live_caches() -> Result<()> {
+        use crate::engine::{
+            capacity::{Pool, Reclaim},
+            reader::BlockCache,
+        };
+        let pool = Pool::new(4096, 4096)?;
+        let tenant = pool.tenant("reader");
+        let cache = Arc::new(
+            BlockCache::new(16384, 8)
+                .with_capacity(Some((tenant.clone(), pool.tenant("reader"))))?,
+        );
+        let owner: Arc<dyn Reclaim> = cache.clone();
+        tenant.register(&owner)?;
+        let frames = &cache.index.frames;
+        let digest = hash(&[1; 2048]);
+        frames.insert(&digest, 2048, Arc::new(vec![1; 2048]))?;
+        let peak = pool.stats()?.peak;
+        assert!(peak > 2048);
+        let original = frames.get(&digest, 2048).map(|frame| Arc::downgrade(&frame));
+        frames.insert(&digest, 2048, Arc::new(vec![1; 2048]))?;
+        assert!(original.as_ref().and_then(std::sync::Weak::upgrade).is_some());
+        assert!(frames.insert(&digest, 2048, Arc::new(vec![2; 2048])).is_err());
+        let large = vec![2; 3000];
+        let oversized = hash(&large);
+        frames.insert(&oversized, 3000, Arc::new(large))?;
+        assert!(frames.get(&oversized, 3000).is_none());
+        assert!(original.as_ref().and_then(std::sync::Weak::upgrade).is_some());
+        assert_eq!(pool.stats()?.peak, peak);
+        Ok(())
+    }
 
     #[test]
     fn only_authenticated_frames_are_retained_under_weight_and_entry_caps() -> Result<()> {
