@@ -184,10 +184,8 @@ pub async fn create(
 
 pub async fn monitor(database: std::sync::Arc<Client>, interval: Duration) {
     loop {
-        if let Ok(rows) = database
-            .query("SELECT id,credential,revision,organization_id AS credential_org,id AS credential_id FROM connections ORDER BY id", &[])
-            .await
-        {
+        let rows = database.query(crate::observations::MONITOR, &[]).await;
+        if let Ok(rows) = rows {
             for row in rows {
                 let id: i64 = row.get(0);
                 let Ok(dsn) = crate::credentials::source(&row) else {
@@ -195,7 +193,11 @@ pub async fn monitor(database: std::sync::Arc<Client>, interval: Duration) {
                     continue;
                 };
                 let revision: i64 = row.get(2);
-                let probe = connection_diagnostics::probe_saved(&dsn).await;
+                let queries: Vec<Value> = row.get("observations");
+                let (probe, ()) = tokio::join!(
+                    connection_diagnostics::probe_saved(&dsn),
+                    crate::observations::report(id, &queries, &dsn)
+                );
                 let status = if probe.reachable {
                     "ready"
                 } else {
@@ -211,6 +213,8 @@ pub async fn monitor(database: std::sync::Arc<Client>, interval: Duration) {
                     eprintln!("Could not update connection status: {error}");
                 }
             }
+        } else {
+            eprintln!(r#"{{"event":"pgderive_alert","alerts":["monitor_unavailable"]}}"#);
         }
         tokio::time::sleep(interval).await;
     }

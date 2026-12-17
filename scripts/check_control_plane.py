@@ -458,9 +458,47 @@ def check_queries(owner, outsider, path, other, owner_headers):
     print("Verified query provisioning, live results, source changes and organization isolation.")
 
 
-def kill_query(worker, saved):
+def check_placement(owner, outsider, path, other, _headers):
+    tenants = [(owner, path), (outsider, other.removesuffix("/connections"))]
+    definitions = [query_definition(connect_query_source(client, base)) for client, base in tenants]
+
+    def submit(index):
+        client, base = tenants[index % 2]
+        return request(client, base + "/queries", status=202,
+                       body={**definitions[index % 2], "name": f"Placement {index}"})
+
+    queries = [submit(i) for i in range(6)]
+    def active():
+        return int(control_sql("SELECT count(*) FROM maintained_queries WHERE state='running'"))
+    eventually(lambda: active() == 6, "six concurrent queries")
+    queries.append(submit(6))
+    # Observe multiple reconciliations before adding a second worker.
+    time.sleep(1)
+    assert active() == 6
+    assert control_sql(f"SELECT heartbeat IS NULL FROM maintained_queries WHERE id={queries[-1]['id']}") == "t"
+    compose = ["docker","compose","-p",os.environ["PGDERIVE_TEST_PROJECT"],
+               "-f","compose.yaml","-f",os.environ["PGDERIVE_TEST_OVERRIDE"]]
+    subprocess.run(compose + ["up","-d","--no-build","--no-deps","--scale","worker=2","worker"],check=True)
+    eventually(lambda: active() == 7, "peer takes queued query")
+    # Each supervisor session holds one negative key per child. The positive
+    # keys are the independent execution fences.
+    def claims():
+        return control_sql("""SELECT string_agg(n::text,',' ORDER BY n) FROM
+            (SELECT pid,count(*) n FROM pg_locks WHERE locktype='advisory'
+             AND classid=4294967295 AND objsubid=1 AND granted GROUP BY pid) s""")
+    eventually(lambda: claims() == "1,6", "exclusive split ownership")
+    source_sql("INSERT INTO public.orders VALUES (999,999,17)")
+    for query in queries:
+        table = query["destination_table"]
+        eventually(lambda: source_sql(f"SELECT total FROM {table} WHERE product_id=999").strip()=="17",
+                   f"CDC across supervisors for {table}")
+    assert claims() == "1,6"
+    print("Verified six-query admission, two tenants, seven active slots and independent supervisors.")
+
+
+def kill_process(worker, command):
     # Match the exact child inside this fixture's PID namespace, never a host PID.
-    command = f"/usr/local/bin/pgderive-api query {saved['id']} {saved['generation']}"
+    command = f"/usr/local/bin/pgderive-api {command}"
     subprocess.run([
         "docker", "run", "--rm", "--network", "none", "--pid", f"container:{worker}",
         "--user", "10001:10001", "--entrypoint", "sh", "curlimages/curl:8.12.1",
@@ -504,15 +542,21 @@ def check_query_restart(owner, outsider, path, other, owner_headers, *, lifecycl
         return
     worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
     slot = request(owner, detail)["operational"]["slot_name"]
-    kill_query(worker, saved)
+    kill_process(worker, f"query {saved['id']} {saved['generation']}")
     source_sql(f"UPDATE public.orders SET amount=235 WHERE id={product}")
     eventually(lambda: total(235), "CDC after query process loss")
     eventually(running, "replacement query is ready")
     assert request(owner, detail)["operational"]["slot_name"] == slot
-    kill_query(worker, saved)
+    kill_process(worker, f"query {saved['id']} {saved['generation']}")
     eventually(lambda: request(owner, detail)["state"] == "failed", "bounded automatic restart")
     request(owner, detail+"/actions", status=202, body={"action":"retry","generation":saved["generation"]})
     eventually(running, "manual retry after repeated process loss")
+    kill_process(worker, "worker")
+    source_sql(f"UPDATE public.orders SET amount=240 WHERE id={product}")
+    eventually(lambda: total(240), "automatic supervisor recovery")
+    eventually(running, "supervisor restored query")
+    assert request(owner, detail)["operational"]["slot_name"] == slot
+    assert int(subprocess.check_output(["docker","inspect","-f","{{.RestartCount}}",worker])) == 1
     committed = request(owner, results)["end_lsn"]
     eventually(
         lambda: (request(owner, detail)["operational"] or {}).get("end_lsn") == committed,
@@ -842,7 +886,7 @@ def check_workspace(lane, suffix):
         check_provisioning_recovery(owner, path)
     else:
         other = other_connections(outsider, suffix)
-        cases = {"queries": check_queries, "worker-restart": check_query_restart,
+        cases = {"placement": check_placement, "queries": check_queries, "worker-restart": check_query_restart,
                  "operations": check_query_operations, "rotation": check_credential_rotation}
         cases[lane](owner, outsider, path, other, owner_headers)
     request(owner, "/api/auth/sign-out", body={})

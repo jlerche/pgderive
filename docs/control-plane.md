@@ -73,14 +73,39 @@ so the engine can provision an owned destination schema in that same database.
 The `worker` Compose service uses the same Rust package in a separate process
 mode. A supervisor reconciles persisted query records and runs each engine in
 an isolated child process with exclusive control-plane and engine ownership.
+Multiple supervisors may share the control database. A session claims the
+negative query ID before starting a child. The child holds the positive ID
+and the engine checks source ownership independently. Closing the session
+releases its claims. Work already running stays on its owner.
+
+Each supervisor starts at most one child per poll and runs up to six queries
+by default (`PGDERIVE_WORKER_MAX_QUERIES`). A temporary seventh position
+allows deletion of a stopped query at capacity. Unclaimed requests wait for
+space or another supervisor. Size from measurements of the intended query mix,
+including simultaneous recovery and checkpoint costs. Six is an initial
+placement policy, not a guaranteed throughput or tenant isolation level.
+
 During its lifetime the supervisor replaces a running query killed by a signal
 once per generation, using its existing slot and durable progress. A second
 signal loss in that generation requires explicit retry. Startup failures and
 reported engine errors do not trigger this replacement. Restarting the supervisor
 resumes active queries from their durable registrations.
+Compose retries a failed supervisor container up to three times. A deliberate
+stop stays stopped. Check the slot, worker logs and durable progress before
+retrying after repeated failures.
+
 Compose limits the worker container to 4 GiB by default, with no extra swap.
 Set `PGDERIVE_WORKER_MEMORY` to size the supervisor and all query children
 together. This cgroup limit includes memory outside the engine pools.
+With a private cgroup v2 mount the worker subtracts inactive file pages from
+current usage. At 87.5% it suspends new starts and each engine attempts one
+sweep of disposable caches. At 75% it resumes admission and rearms eviction.
+The default leaves 512 MiB at entry, equivalent to one set of four engine
+budgets. This headroom is shared across children. Samples can miss bursts and
+eviction cannot release pinned data. Watch `worker_memory_pressure` in worker
+logs and [query and WAL alerts](../engine/docs/worker-health.md#compose-monitoring)
+in API logs.
+
 Leave headroom for checkpoints and recovery. Exceeding it can trigger an
 out-of-memory kill. The API, PostgreSQL and object storage run separately.
 

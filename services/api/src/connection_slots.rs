@@ -29,29 +29,27 @@ pub async fn get(
         .iter()
         .map(|row| row.get::<_, String>(2))
         .collect::<Vec<_>>();
-    if names.is_empty() {
-        return Ok(Json(json!({"available":true,"slots":[]})));
-    }
-    match tokio::time::timeout(Duration::from_secs(4), observe(&dsn, &names)).await {
-        Ok(Ok(mut slots)) => {
-            for slot in &mut slots {
-                if let Some(query) = assigned
-                    .iter()
-                    .find(|row| slot["name"].as_str() == Some(row.get::<_, &str>(2)))
-                {
-                    slot["query_id"] = json!(query.get::<_, i64>(0));
-                    slot["query_name"] = json!(query.get::<_, String>(1));
-                }
-            }
-            Ok(Json(json!({"available":true,"slots":slots})))
+    let Ok(mut slots) = observe(&dsn, &names).await else {
+        return Ok(Json(json!({"available":false,"slots":[]})));
+    };
+    for slot in &mut slots {
+        if let Some(query) = assigned
+            .iter()
+            .find(|row| slot["name"].as_str() == Some(row.get::<_, &str>(2)))
+        {
+            slot["query_id"] = json!(query.get::<_, i64>(0));
+            slot["query_name"] = json!(query.get::<_, String>(1));
         }
-        _ => Ok(Json(json!({"available":false,"slots":[]}))),
     }
+    Ok(Json(json!({"available":true,"slots":slots})))
 }
 
-async fn observe(dsn: &str, names: &[String]) -> anyhow::Result<Vec<Value>> {
-    let client = crate::execution::connect(dsn).await?;
-    let operation = async {
+pub async fn observe(dsn: &str, names: &[String]) -> anyhow::Result<Vec<Value>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let client = crate::execution::connect(dsn).await?;
         client
             .batch_execute(
                 "BEGIN READ ONLY; SET LOCAL statement_timeout='2s'; SET LOCAL lock_timeout='500ms'",
@@ -64,6 +62,5 @@ async fn observe(dsn: &str, names: &[String]) -> anyhow::Result<Vec<Value>> {
             .collect::<Result<Vec<Value>, _>>()?;
         client.batch_execute("COMMIT").await?;
         Ok::<_, anyhow::Error>(values)
-    };
-    operation.await
+    }).await?
 }

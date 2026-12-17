@@ -147,8 +147,11 @@ run_lane() (
     mkdir -p "$output/profiles"
     chmod 1777 "$output/profiles"
     write_compose_override "$output"
-    if [[ "$lane" == benchmark ]]; then
-        sed -i '/^  source-db:$/a\    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=64", "-c", "max_wal_senders=64", "-c", "max_connections=600"]' "$output/compose.yaml"
+    if [[ "$lane" == placement ]]; then
+        export PGDERIVE_WORKER_MAX_QUERIES=6
+    elif [[ "$lane" == benchmark ]]; then
+        export PGDERIVE_WORKER_MAX_QUERIES=50
+        sed -i '/^  source-db:$/a\    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=64", "-c", "max_wal_senders=64", "-c", "max_connections=600", "-c", "max_slot_wal_keep_size=${PGDERIVE_SOURCE_SLOT_WAL_LIMIT:-512MB}"]' "$output/compose.yaml"
         cat >> "$output/compose.yaml" <<YAML
   control-db:
     command: ["postgres", "-c", "max_connections=600"]
@@ -170,7 +173,7 @@ YAML
 
     local -a extra=()
     case "$lane" in
-        access|connections|benchmark|queries|lifecycle|worker-restart|operations|rotation) extra+=(worker) ;;
+        access|connections|benchmark|placement|queries|lifecycle|worker-restart|operations|rotation) extra+=(worker) ;;
         tls) extra+=(worker tls-source-db tls-untrusted-db) ;;
     esac
     local -a infrastructure=(envoy mailpit auth-db control-db source-db credential-key)
@@ -212,6 +215,8 @@ YAML
     export PGDERIVE_TEST_WORKER_CONTAINER="${containers[worker]:-}"
     export PGDERIVE_TEST_TLS_SOURCE_CONTAINER="${containers[tls-source-db]:-}"
 
+    export PGDERIVE_TEST_PROJECT="$project"
+    export PGDERIVE_TEST_OVERRIDE="$output/compose.yaml"
     local started=$SECONDS
     local status=0
     python3 -u scripts/check_control_plane.py "$lane" || status=$?
@@ -261,7 +266,7 @@ if [[ ${1:-} == --compare-refresh ]]; then
     exit 0
 fi
 execution_started=$SECONDS
-lanes=(lifecycle worker-restart queries operations tls rotation access connections recovery)
+lanes=(placement lifecycle worker-restart queries operations tls rotation access connections recovery)
 lane_pids=()
 for lane in "${lanes[@]}"; do
     mkdir -p "$evidence/$lane"

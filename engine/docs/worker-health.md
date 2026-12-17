@@ -106,6 +106,32 @@ query container, then explicit `query rebuild CONFIG` on the same source identit
 Check the identical native materialized view, then `query restart CONFIG` and
 verify progress advances. Never manually advance feedback or reset the journal.
 
+### Compose monitoring
+
+The Compose source fixture defaults to `max_slot_wal_keep_size=512MB`.
+Set `PGDERIVE_SOURCE_SLOT_WAL_LIMIT` before creating the fixture to change
+that allowance. The fixture uses tmpfs. Recreating it discards source data.
+External sources need their own PostgreSQL configuration.
+
+The API writes one JSON `pgderive_alert` event per affected query to stderr
+on each connection monitor pass. To inspect delivery locally, run
+`docker compose logs --no-log-prefix api 2>&1 | grep pgderive_alert`.
+Route these records to the on-call system and deduplicate by `connection_id`,
+`query_id` and individual code in `alerts`. The API waits 30 seconds between
+passes by default (`PGDERIVE_MONITOR_INTERVAL_MS`). Connection probes run
+sequentially, so this interval is not a delivery deadline.
+
+Running queries report engine alerts including `wal_backlog` and
+`wal_retention` at 64 MiB. The monitor also flags `wal_headroom_low` at
+64 MiB or less of reported safe WAL. A null estimate cannot establish
+headroom. When a running observation is over ten seconds old, the monitor
+reports `observation_stale`. For stale, paused or failed queries it checks
+known slot names directly with a read-only probe per connection. Treat
+`slot_observation_unavailable` or `monitor_unavailable` as a monitoring
+outage. The latter applies to the control database and has no query ID.
+Check API availability independently. The monitor cannot see unassigned
+slots and never advances or drops a slot.
+
 The sequential owned-fixture slot harness now uses a **positive 64 MiB cap** and
 **8 MiB warnings**. It records warning before invalidation, unchanged progress
 and feedback, successful catch-up, checkpoint-driven slot loss, rejected restart,

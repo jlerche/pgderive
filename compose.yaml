@@ -119,7 +119,7 @@ services:
     environment:
       POSTGRES_PASSWORD: local_source
       POSTGRES_DB: pgderive_fixture
-    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=32", "-c", "max_wal_senders=32"]
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=32", "-c", "max_wal_senders=32", "-c", "max_slot_wal_keep_size=${PGDERIVE_SOURCE_SLOT_WAL_LIMIT:-512MB}"]
     tmpfs:
       - /var/lib/postgresql/data
     volumes:
@@ -135,12 +135,14 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     command: ["worker"]
+    restart: "on-failure:3"
     mem_limit: ${PGDERIVE_WORKER_MEMORY:-4g}
     memswap_limit: ${PGDERIVE_WORKER_MEMORY:-4g}
     network_mode: service:objects
     environment:
       PGDERIVE_CREDENTIAL_KEY_FILE: /keys/connection.key
       PGDERIVE_DATABASE_URL: postgresql://pgderive_control:local_control@control-db:5432/pgderive_control
+      PGDERIVE_WORKER_MAX_QUERIES: ${PGDERIVE_WORKER_MAX_QUERIES:-6}
       PGDERIVE_OBJECT_ENDPOINT: http://127.0.0.1:8333
       PGDERIVE_OBJECT_BUCKET: pgderive-local
       PGDERIVE_OBJECT_CREDENTIALS: /run/pgderive/s3.json

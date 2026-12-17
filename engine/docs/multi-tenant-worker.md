@@ -103,8 +103,11 @@ identity and process capacity totals with only the emitting tenant's usage.
 
 A worker should host queries across PostgreSQL connections and tenants.
 The engine accepts a fixed set at startup. The [local supervisor](../../services/api/src/jobs.rs)
-still takes a global lock and starts one child process per query. It cannot
-move a busy query between workers today.
+claims individual queries and starts one child per query. Supervisors can
+share a control database. The [placement check](../../scripts/check_control_plane.py)
+fills six positions across two tenants, adds a second supervisor and verifies
+that a seventh query runs there while all seven process the same source commit.
+This tests admission and ownership. Moving a running query remains future work.
 
 Before pooled capacity, the [historical experiment](multi-query-memory.md)
 measured mean RSS of 75.21 MiB for two queries on one tenant and 193.87 MiB

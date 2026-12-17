@@ -64,11 +64,6 @@ pub async fn supervise(dsn: &str) -> Result<()> {
         std::io::copy(&mut std::fs::File::open(template)?, &mut target)?;
     }
     let database = execution::connect(dsn).await?;
-    let locked: bool = database
-        .query_one("SELECT pg_try_advisory_lock(-758274120::bigint)", &[])
-        .await?
-        .get(0);
-    anyhow::ensure!(locked, "Another query supervisor is already running");
     for attempt in 0..30 {
         let ready: bool = database
             .query_one(
@@ -99,59 +94,57 @@ async fn reconcile(
     interval: Duration,
     children: &mut BTreeMap<i64, Managed>,
 ) -> Result<()> {
+    let limit = match std::env::var("PGDERIVE_WORKER_MAX_QUERIES") {
+        Ok(value) => value
+            .parse::<std::num::NonZeroUsize>()
+            .context("invalid PGDERIVE_WORKER_MAX_QUERIES")?
+            .get(),
+        Err(std::env::VarError::NotPresent) => 6,
+        Err(error) => return Err(error.into()),
+    };
+    let mut memory = pgderive::worker::MemoryPressure::default();
     loop {
         sleep(interval).await;
-        let mut completed = Vec::new();
-        for (id, managed) in children.iter_mut() {
-            let Some(status) = managed.process.try_wait()? else {
-                continue;
-            };
-            // Only replace a signal-killed running query. Engine failures already
-            // have their own retry policy and persist a diagnostic before exit.
-            if status.code().is_none()
-                && !managed.replaced
-                && managed.process.stdin.is_some()
-                && database
-                    .execute(
-                        "UPDATE maintained_queries SET state='restarting'
-                         WHERE id=$1 AND generation=$2 AND operation='run'
-                           AND desired_state='running' AND state='running'",
-                        &[id, &managed.generation],
-                    )
-                    .await?
-                    == 1
-                && let Some(process) = spawn_query(*id, managed.generation)
-            {
-                eprintln!("Replacing query {id} after {status}");
-                managed.process = process;
-                managed.replaced = true;
-                continue;
-            }
-            completed.push((*id, managed.generation));
-        }
-        for (id, generation) in completed {
-            children.remove(&id);
-            mark_stopped(database, id, generation).await?;
-        }
+        let mut admit = memory.allows_start();
+        reap(database, children, &mut admit).await?;
         let rows=database.query("SELECT id,generation,desired_state,operation FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' OR (operation<>'run' AND state<>'failed') ORDER BY id",&[]).await?;
         for row in rows {
             let id: i64 = row.get("id");
             let generation: i64 = row.get("generation");
-            let desired: String = row.get("desired_state");
+            let paused = row.get::<_, &str>("desired_state") == "paused";
             if let Some(managed) = children.get_mut(&id) {
-                if desired == "paused" || generation != managed.generation {
+                if paused || generation != managed.generation {
                     drop(managed.process.stdin.take());
                 }
                 continue;
             }
-            if desired == "paused" && row.get::<_, String>("operation") == "run" {
+            let pause = paused && row.get::<_, &str>("operation") == "run";
+            // A stopped query may need its slot removed even when all running
+            // positions are occupied. Allow one temporary deletion process.
+            let deleting = row.get::<_, &str>("operation") == "delete";
+            if !pause && (!admit || children.len() >= limit.saturating_add(usize::from(deleting))) {
+                continue;
+            }
+            // Negative IDs claim supervision. The child independently fences
+            // execution with the positive ID until its control session ends.
+            if !database
+                .query_one("SELECT pg_try_advisory_lock($1)", &[&-id])
+                .await?
+                .get::<_, bool>(0)
+            {
+                continue;
+            }
+            if pause {
                 confirm_pause(database, dsn, id, generation).await?;
+                release(database, id).await?;
                 continue;
             }
             let Some(process) = spawn_query(id, generation) else {
                 mark_stopped(database, id, generation).await?;
+                release(database, id).await?;
                 continue;
             };
+            admit = false;
             children.insert(
                 id,
                 Managed {
@@ -162,6 +155,63 @@ async fn reconcile(
             );
         }
     }
+}
+
+async fn release(database: &tokio_postgres::Client, id: i64) -> Result<()> {
+    let unlocked: bool = database
+        .query_one("SELECT pg_advisory_unlock($1)", &[&-id])
+        .await?
+        .get(0);
+    anyhow::ensure!(unlocked, "missing supervision claim for query {id}");
+    Ok(())
+}
+
+async fn reap(
+    database: &tokio_postgres::Client,
+    children: &mut BTreeMap<i64, Managed>,
+    admit: &mut bool,
+) -> Result<()> {
+    let mut completed = Vec::new();
+    for (id, managed) in children.iter_mut() {
+        let Some(status) = managed.process.try_wait()? else {
+            continue;
+        };
+        // Only replace a signal-killed running query. Engine failures already
+        // have their own retry policy and persist a diagnostic before exit.
+        let replace =
+            status.code().is_none() && !managed.replaced && managed.process.stdin.is_some();
+        if replace && !*admit {
+            // try_wait retains the exit status. Keep the claim and retry budget.
+            continue;
+        }
+        if replace
+            && database
+                .execute(
+                    "UPDATE maintained_queries SET state='restarting'
+                         WHERE id=$1 AND generation=$2 AND operation='run'
+                           AND desired_state='running' AND state='running'",
+                    &[id, &managed.generation],
+                )
+                .await?
+                == 1
+            && let Some(process) = spawn_query(*id, managed.generation)
+        {
+            eprintln!("Replacing query {id} after {status}");
+            *admit = false;
+            managed.process = process;
+            managed.replaced = true;
+            continue;
+        }
+        completed.push((*id, managed.generation, status.success()));
+    }
+    for (id, generation, success) in completed {
+        children.remove(&id);
+        if !success {
+            mark_stopped(database, id, generation).await?;
+        }
+        release(database, id).await?;
+    }
+    Ok(())
 }
 
 async fn drain(mut children: BTreeMap<i64, Managed>) -> Result<()> {
@@ -188,15 +238,19 @@ async fn drain(mut children: BTreeMap<i64, Managed>) -> Result<()> {
 
 pub async fn run(dsn: &str, id: i64, generation: i64) -> Result<()> {
     let database = execution::connect(dsn).await?;
-    let locked: bool = database
-        .query_one("SELECT pg_try_advisory_lock($1)", &[&id])
-        .await?
-        .get(0);
-    if !locked {
+    // The previous child may have exited just before PostgreSQL processed
+    // its disconnect. Keep this replacement and its retry budget while waiting.
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        database.query_one("SELECT pg_advisory_lock($1)", &[&id]),
+    )
+    .await
+    .context("previous query owner did not release its execution lock")??;
+    let Some(row) = database.query_opt(execution::LOAD, &[&id]).await? else {
         return Ok(());
-    }
-    let row = database.query_one(execution::LOAD, &[&id]).await?;
-    if row.get::<_, i64>("generation") != generation
+    };
+    if row.get::<_, &str>("state") == "failed"
+        || row.get::<_, i64>("generation") != generation
         || (row.get::<_, String>("desired_state") != "running"
             && row.get::<_, String>("operation") == "run")
     {
@@ -318,7 +372,14 @@ async fn confirm_pause(
     id: i64,
     generation: i64,
 ) -> Result<()> {
-    let row = database.query_one(execution::LOAD, &[&id]).await?;
+    let Some(row) = database.query_opt(execution::LOAD, &[&id]).await? else {
+        return Ok(());
+    };
+    if row.get::<_, i64>("generation") != generation
+        || row.get::<_, &str>("desired_state") != "paused"
+    {
+        return Ok(());
+    }
     let config = execution::config(&row, dsn)?;
     let observed = tokio::time::timeout(Duration::from_secs(3), async {
         if pgderive::worker::is_active(&config).await? {
