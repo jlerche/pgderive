@@ -39,8 +39,7 @@ pub(in crate::engine::reader) fn sibling<T>(
     }
     let end = address.offset.checked_add(address.length)?;
     let next = children.get(children.partition_point(|child| child.offset < end))?;
-    (next.offset == end && next.length <= address.length.min(4096))
-        .then(|| (next.hash.clone(), next.length))
+    (next.offset == end && next.length <= 4096).then(|| (next.hash.clone(), next.length))
 }
 
 // Drive the callers and their reads in the same scope. A failed GET or
@@ -66,7 +65,11 @@ pub(in crate::engine) async fn index_batch<T>(work: impl Future<Output = Result<
                     (&a.pack, a.range.start).cmp(&(&b.pack, b.range.start))
                 });
                 let width = u64::try_from(WINDOW_BYTES)?;
-                let groups = requests.chunk_by_mut(|a, b| adjacent(a, b, width));
+                let mut credit = None;
+                let groups = requests.chunk_by_mut(|a, b| {
+                    credit = extend(a, b, width, credit);
+                    credit.is_some()
+                });
                 // A direct read may own the only store permit. Keep driving it
                 // and consuming completed replies while other GETs are pending.
                 tokio::select! {
@@ -84,20 +87,23 @@ pub(in crate::engine) async fn index_batch<T>(work: impl Future<Output = Result<
         .await
 }
 
-fn adjacent(a: &Request, b: &Request, width: u64) -> bool {
+// Keep each GET strictly smaller than twice its requested bytes. Only
+// unspent bytes from this same contiguous group can fund the next gap.
+fn extend(a: &Request, b: &Request, width: u64, credit: Option<u64>) -> Option<u64> {
     if !Arc::ptr_eq(&a.store, &b.store)
         || !Arc::ptr_eq(&a.cache, &b.cache)
         || a.pack != b.pack
         || a.range.start / width != (b.range.end - 1) / width
     {
-        return false;
+        return None;
     }
-    // Bridge at most one authenticated frame per pair, and never double
-    // the requested bytes or reread a cached neighbor.
-    a.range.end == b.range.start
-        || a.sibling.as_ref().is_some_and(|next| {
-            a.range.end.checked_add(next.1) == Some(b.range.start) && a.cache.frames.vacant(next)
-        })
+    let gap = b.range.start.checked_sub(a.range.end)?;
+    let available = credit.unwrap_or(a.range.end - a.range.start) + (b.range.end - b.range.start);
+    if gap == 0 {
+        return Some(available);
+    }
+    let next = a.sibling.as_ref()?;
+    (gap < available && gap == next.1 && a.cache.frames.vacant(next)).then(|| available - gap)
 }
 
 async fn load(requests: &mut [Request]) -> Result<()> {
@@ -178,6 +184,32 @@ mod tests {
     use crate::engine::tests::store::Store;
     use object_store::limit::LimitStore;
     use std::time::Duration;
+
+    #[tokio::test(start_paused = true)]
+    async fn gap_budget_is_spent_once_and_resets_on_each_get() -> Result<()> {
+        use crate::engine::reader::format::hash;
+        let store: Arc<dyn ObjectStore> = Arc::new(Store::unpaced());
+        let pack = Pack { path: "groups".into(), bytes: 17 };
+        let data = (0..17_u8).collect::<Vec<_>>();
+        store.put(&Path::from(pack.path.clone()), data.clone().into()).await?;
+        let cache = Arc::new(Cache::new(8192, 8, false));
+        // Two requested pairs can each cover a three-byte gap. Extending
+        // either to a third frame would fetch six gap bytes for six demanded.
+        let gaps = [hash(&data[2..5]), hash(&data[7..10]), hash(&data[12..15])];
+        let frames = index_batch(try_join_all((0_u8..4).map(|i| {
+            let start = i * 5;
+            let sibling = gaps.get(usize::from(i)).map(|digest| (digest.clone(), 3));
+            read(&store, &pack, &cache, u64::from(start)..u64::from(start + 2), sibling)
+        })))
+        .await?;
+        assert_eq!(frames.len(), 4);
+        let io = cache.metrics.total_io();
+        assert_eq!((io.gets, io.fetched_bytes), (2, 14));
+        for (i, digest) in gaps.iter().enumerate() {
+            assert_eq!(cache.frames.get(digest, 3).is_some(), i != 1);
+        }
+        Ok(())
+    }
 
     #[tokio::test(start_paused = true)]
     async fn demanded_frames_take_priority_over_gap_under_pressure() -> Result<()> {

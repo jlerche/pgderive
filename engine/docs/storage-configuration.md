@@ -80,10 +80,15 @@ with block ranges, hashes and tuple fences. Empty batches have neither. Point
 reads fetch and authenticate the selected compressed ranges. Packs can contain multiple blocks, and roots
 can reference multiple packs. PostgreSQL stores coarse root membership.
 
-When preparing statistics probes, the reader combines adjacent missing index
-frames in the same pack into a single GET within a 256 KiB window. It never
-fetches gaps between those frames. Each frame must pass its own checksum and
-index validation. Cancelling the group cancels its outstanding reads.
+When preparing statistics probes, the reader combines missing index frames
+from the same pack within a 256 KiB window. A GET may bridge one uncached
+sibling between each pair of requested frames if the parent identifies it.
+Each gap is at most 4 KiB, and total gap bytes must be less than requested
+bytes in that GET. Each probe group can hold up to 32 skipped frames (128 KiB)
+until the requested reads finish. The reader then caches verified siblings
+using spare capacity. A damaged sibling is discarded. Each requested frame
+must pass its own checksum and index validation. Cancelling the group
+cancels its outstanding reads.
 
 During compaction the writer estimates how much of each source pack the new
 root references. At or below three-quarters coverage, it can move a complete cached block
