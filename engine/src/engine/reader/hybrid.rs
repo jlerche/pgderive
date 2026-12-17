@@ -3,6 +3,10 @@ use anyhow::{Context, Result, ensure};
 use foyer::{
     BlockEngineConfig, DeviceBuilder as _, FsDeviceBuilder, HybridCache, PsyncIoEngineConfig,
 };
+use futures_util::{
+    FutureExt as _,
+    future::{BoxFuture, Shared},
+};
 use serde::Deserialize;
 use std::{fs::File, path::PathBuf, sync::Arc};
 
@@ -26,8 +30,14 @@ pub struct CacheConfig {
 pub struct EncodedCache {
     cache: HybridCache<String, Vec<u8>>,
     namespace: Option<String>,
+    staging: tokio::sync::Mutex<Staging>,
     // Retain ownership until the hybrid cache has been dropped/closed.
     _ownership: Arc<File>,
+}
+#[derive(Debug, Default)]
+struct Staging {
+    bytes: usize,
+    drain: Option<Shared<BoxFuture<'static, ()>>>,
 }
 struct DeviceOwnership {
     lock: Arc<File>,
@@ -70,6 +80,7 @@ impl CacheConfig {
             .build()?;
         let cache = HybridCache::<String, Vec<u8>>::builder()
             .with_name("pgderive-encoded-v1")
+            .with_policy(foyer::HybridCachePolicy::WriteOnInsertion)
             .memory(self.memory_bytes)
             // Foyer retains at least one entry per shard even when overweight.
             // One shard fits every admissible frame, including disk promotions.
@@ -85,7 +96,12 @@ impl CacheConfig {
             )
             .build()
             .await?;
-        Ok(EncodedCache { cache, namespace, _ownership: lock })
+        Ok(EncodedCache {
+            cache,
+            namespace,
+            staging: tokio::sync::Mutex::default(),
+            _ownership: lock,
+        })
     }
 }
 impl EncodedCache {
@@ -127,10 +143,42 @@ impl EncodedCache {
         }
         Some(bytes)
     }
+    fn admission(&self, digest: &str, value: &[u8]) -> Option<(String, usize)> {
+        let key = self.key(digest);
+        let bytes = key.len().saturating_add(value.len());
+        // Reserve the serialized header and round each entry to a disk page.
+        (bytes <= IO_BYTES - 4096).then(|| (key, (bytes + 64).next_multiple_of(4096)))
+    }
+
+    // Give the shared disk flusher a chance to drain before another upload
+    // burst fills it. Foreground read-through never waits for write staging.
+    pub(super) async fn seed(&self, digest: &str, value: &[u8]) {
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_millis(10), self.stage(digest, value))
+                .await;
+    }
+    async fn stage(&self, digest: &str, value: &[u8]) {
+        let Some((key, charge)) = self.admission(digest, value) else { return };
+        let mut staging = self.staging.lock().await;
+        // Cancellation can leave a drain marker in Foyer. Poll the same drain
+        // on subsequent uploads instead of queuing more work on a slow disk.
+        if let Some(drain) = &mut staging.drain {
+            if drain.now_or_never().is_none() {
+                return;
+            }
+            *staging = Staging::default();
+        }
+        if staging.bytes + charge > IO_BYTES {
+            let storage = self.cache.storage().clone();
+            staging.drain.insert(async move { storage.wait().await }.boxed().shared()).await;
+            *staging = Staging::default();
+        }
+        self.cache.insert(key, value.to_vec());
+        staging.bytes += charge;
+    }
+
     pub(super) fn insert(&self, key: &str, value: &[u8]) {
-        let key = self.key(key);
-        // Leave room for the serialized entry header and alignment.
-        if key.len().saturating_add(value.len()) <= IO_BYTES - 4096 {
+        if let Some((key, _)) = self.admission(key, value) {
             self.cache.insert(key, value.to_vec());
         }
     }

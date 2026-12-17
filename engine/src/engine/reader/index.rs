@@ -616,7 +616,7 @@ pub(super) async fn warm<K: BatchData, V: BatchData>(
         super::work::spend(bytes.len()).await;
         if let Some(encoded) = &blocks.encoded {
             frames::verify(&address.hash, address.length, bytes)?;
-            encoded.insert(&address.hash, bytes);
+            encoded.seed(&address.hash, bytes).await;
         } else {
             cache.frames.insert(
                 &address.hash,

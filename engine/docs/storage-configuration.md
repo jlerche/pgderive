@@ -127,7 +127,14 @@ concurrent recovery/writes, including asynchronous cache shutdown.
 
 After a successful data or index pack PUT or byte-for-byte collision check, each writer
 seeds the cache with encoded blocks and index frames, including blocks at
-nonzero offsets in shared uploads. Publication can still fail. Unreferenced entries expire by
+nonzero offsets in shared uploads. Foyer submits entries to disk on insertion.
+Writers sharing a cache count page-aligned submissions together. Before
+exceeding one 256 KiB staging buffer, a writer waits for the flusher and
+reclamation. Each seed attempt has a 10 ms deadline including lock wait.
+After a timeout, subsequent uploads skip seeding until the outstanding
+drain completes. Foreground fills do not wait for staging. Slow disks,
+concurrent fills and cache pressure can still drop submissions.
+Publication can still fail. Unreferenced entries expire by
 normal cache eviction. The reader checks hits against the expected SHA-256
 and fetches from object storage on corrupt or failed cache reads.
 

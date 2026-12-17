@@ -318,3 +318,57 @@ async fn packed_index_reuses_encoded_frames_and_repairs_corrupt_hits() -> Result
     encoded.cache.close().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn sibling_uploads_share_disk_staging_across_memory_eviction() -> Result<()> {
+    let (_directory, mut settings) = fixture()?;
+    settings.memory_bytes = super::IO_BYTES;
+    let cache = settings.open_with_capacity(None, None).await?;
+    cache.seed("oversized", &vec![0; super::IO_BYTES]).await;
+    assert_eq!(cache.staging.lock().await.bytes, 0);
+    let upload = async |start: u8| {
+        for byte in start..start + 8 {
+            let payload = vec![byte; 160 * 1024];
+            cache.stage(&hash(&payload), &payload).await;
+        }
+    };
+    tokio::join!(upload(0), upload(8));
+    cache.cache.close().await?;
+    drop(cache);
+    let reopened = reopen(&settings).await?;
+    for byte in 0..16 {
+        let payload = vec![byte; 160 * 1024];
+        assert!(reopened.scan(&hash(&payload)).await == Some(payload), "lost frame {byte}");
+    }
+    reopened.cache.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_drain_skips_seeding_until_the_same_marker_completes() -> Result<()> {
+    use futures_util::FutureExt as _;
+    let (_directory, settings) = fixture()?;
+    let cache = settings.open_with_capacity(None, None).await?;
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let payload = b"delayed";
+    let digest = hash(payload);
+    {
+        let mut staging = cache.staging.lock().await;
+        staging.bytes = super::IO_BYTES;
+        staging.drain = Some(
+            async move {
+                let _ = rx.await;
+            }
+            .boxed()
+            .shared(),
+        );
+    }
+    cache.seed(&digest, payload).await;
+    assert!(!cache.may_contain(&digest));
+    assert_eq!(cache.staging.lock().await.bytes, super::IO_BYTES);
+    assert!(tx.send(()).is_ok());
+    cache.seed(&digest, payload).await;
+    assert_eq!(cache.get(&digest).await.as_deref(), Some(payload.as_slice()));
+    cache.cache.close().await?;
+    Ok(())
+}
