@@ -341,16 +341,17 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
 pub(super) struct Cache {
     capacity: Option<crate::engine::capacity::Admission>,
     state: std::sync::Mutex<CacheState>,
+    flight_slots: tokio::sync::Semaphore,
     bytes: usize,
     entries: usize,
     frames: frames::Frames,
     scan: Option<super::cache::range::Ranges>,
     metrics: std::sync::Arc<super::cache::metrics::Metrics>,
-    flights: Box<[tokio::sync::Mutex<()>]>,
     parent: Option<std::sync::Arc<Self>>,
 }
 #[derive(Debug, Default)]
 struct CacheState {
+    flights: std::collections::BTreeMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>,
     entries: hashlink::LinkedHashMap<(String, u64, std::any::TypeId), Cached>,
     bytes: usize,
 }
@@ -373,14 +374,13 @@ impl Cache {
         let decoded = if hybrid { bytes } else { bytes / 4 };
         Self {
             capacity: None,
+            flight_slots: tokio::sync::Semaphore::new(256),
             bytes: decoded,
             entries,
             state: std::sync::Mutex::default(),
             frames: frames::Frames::new(bytes - decoded, ((bytes - decoded) / 1024).max(entries)),
             scan: None,
             metrics: std::sync::Arc::default(),
-            // Independent index reads in a probe batch can use the full hash byte.
-            flights: Box::new([const { tokio::sync::Mutex::const_new(()) }; 256]),
             parent: None,
         }
     }
@@ -388,6 +388,7 @@ impl Cache {
         let parent = parent.parent.clone().unwrap_or(parent);
         Self {
             capacity: parent.capacity.clone(),
+            flight_slots: tokio::sync::Semaphore::new(16),
             state: std::sync::Mutex::default(),
             frames: frames::Frames::new(0, 0),
             scan: Some(super::cache::range::Ranges::scan(
@@ -398,7 +399,6 @@ impl Cache {
             parent: Some(parent),
             bytes: 256 * 1024,
             entries: 17,
-            flights: Box::new([const { tokio::sync::Mutex::const_new(()) }; 16]),
         }
     }
     pub(super) fn stats(&self) -> Result<Stats> {
@@ -429,12 +429,24 @@ impl Cache {
     pub(super) fn clear_encoded(&self) {
         self.frames.reclaim();
     }
-    pub(super) async fn flight(&self, hash: &str) -> tokio::sync::MutexGuard<'_, ()> {
-        use std::hash::{Hash as _, Hasher as _};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        hash.hash(&mut hasher);
-        let stripe = hasher.finish().to_le_bytes()[0];
-        self.flights[usize::from(stripe) % self.flights.len()].lock().await
+    // Lock only identical frames. A collision between adjacent misses would
+    // split their batched GET. Each admitted reader holds a slot, including duplicates.
+    pub(super) async fn flight(
+        &self,
+        hash: &str,
+    ) -> Result<(tokio::sync::OwnedMutexGuard<()>, tokio::sync::SemaphorePermit<'_>)> {
+        let slot = self.flight_slots.acquire().await?;
+        let lock = {
+            let mut state =
+                self.state.lock().map_err(|_| anyhow::anyhow!("index cache lock poisoned"))?;
+            state.flights.get(hash).and_then(std::sync::Weak::upgrade).unwrap_or_else(|| {
+                state.flights.retain(|_, lock| lock.strong_count() > 0);
+                let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+                state.flights.insert(hash.to_owned(), std::sync::Arc::downgrade(&lock));
+                lock
+            })
+        };
+        Ok((lock.lock_owned().await, slot))
     }
     pub(super) fn get<T: Ord + Clone + Serialize + Send + Sync + 'static>(
         &self,
@@ -704,6 +716,27 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(start_paused = true)]
+    async fn distinct_index_flights_share_capacity_without_blocking_one_another() -> Result<()> {
+        use std::time::Duration;
+        use tokio::time::timeout;
+        let cache = Cache::scan(std::sync::Arc::new(Cache::new(16384, 1, false)));
+        let wait = Duration::from_millis(1);
+        let mut held = Vec::new();
+        for i in 0..16 {
+            held.push(timeout(wait, cache.flight(&hash(&[i]))).await??);
+        }
+        let next = hash(&[16]);
+        assert!(timeout(wait, cache.flight(&next)).await.is_err());
+        held.pop();
+        cache.reclaim();
+        assert!(timeout(wait, cache.flight(&hash(&[0]))).await.is_err());
+        let _next = timeout(wait, cache.flight(&next)).await??;
+        drop(held);
+        let _again = timeout(wait, cache.flight(&hash(&[0]))).await??;
+        Ok(())
+    }
+
     #[test]
     fn scan_retains_parent_navigation_after_foreground_eviction() -> Result<()> {
         let parent = std::sync::Arc::new(Cache::new(16384, 1, false));

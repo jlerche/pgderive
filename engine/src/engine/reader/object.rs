@@ -160,6 +160,12 @@ pub struct WeightPage<K: BatchData, V: BatchData> {
     pub(crate) range: std::ops::Range<usize>,
 }
 impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
+    fn take_inline(root: &mut Root<(K, V)>) -> Result<Head<K, V>> {
+        let Some(node) = root.inline.take() else { return Ok(None) };
+        let address = root.node.as_ref().context("missing inline address")?;
+        Ok(Some(Arc::new(Authenticated::from_validated(Arc::new(node), address)?)))
+    }
+
     pub(super) async fn upload_index(
         store: &Arc<dyn ObjectStore>,
         schema: &str,
@@ -177,14 +183,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let index = packed.compress(&decoded)?;
         drop(decoded);
         ensure!(index.len() <= limit, "compressed index exceeds byte budget");
-        let head = root
-            .inline
-            .take()
-            .map(|node| {
-                let address = root.node.as_ref().context("missing generated node address")?;
-                Authenticated::from_validated(Arc::new(node), address).map(Arc::new)
-            })
-            .transpose()?;
+        let head = Self::take_inline(&mut root)?;
         if let Some(pack) = &root.pack {
             let packed =
                 super::bounded::put(store, &pack.path, bytes::Bytes::from_owner(packed)).await?;
@@ -240,17 +239,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         }
         let rows = index.node.as_ref().map_or(0, |node| node.rows);
         let max_weight = index.node.as_ref().map_or(0, |node| node.max_weight);
-        let head = index
-            .inline
-            .take()
-            .map(|node| {
-                let address = index.node.as_ref().context("missing inline address")?;
-                Ok::<_, anyhow::Error>(Arc::new(Authenticated::from_validated(
-                    Arc::new(node),
-                    address,
-                )?))
-            })
-            .transpose()?;
+        let head = Self::take_inline(&mut index)?;
         let selection = reference.blocks.clone();
         let mut batch = Self {
             store,
@@ -368,7 +357,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         address: &Address<(K, V)>,
         siblings: Vec<super::index::Identity>,
     ) -> Result<SharedNode<K, V>> {
-        let _flight = self.cache.index.flight(&address.hash).await;
+        let _flight = self.cache.index.flight(&address.hash).await?;
         if let Some(hit) = self.cached_child(address)? {
             return Ok(hit);
         }
