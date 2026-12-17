@@ -4,11 +4,14 @@ use super::{
     algebra::{Algebra, Budget, retained_bytes},
 };
 use crate::engine::{
-    execution::{Consolidator, Limits, Sealed},
+    execution::{CapacityExceeded, Consolidator, Limits, Sealed, paired_record_size, record_size},
     reader::BatchData,
 };
 use anyhow::{Result, ensure};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    sync::Arc,
+};
 pub trait SnapshotFold<K: BatchData, V: BatchData, S: BatchData>: Send {
     fn observe(&mut self, key: &K, row: &V, weight: i64) -> Result<()>;
     fn finish(self: Box<Self>) -> Result<Sealed<K, S>>;
@@ -23,9 +26,37 @@ pub(super) struct Grouped<K: BatchData, V: BatchData, S: BatchData, A: Additive>
     limits: Limits,
     partial_bytes: usize,
 }
+#[derive(Default)]
 struct Resident<A> {
     values: Vec<A>,
     charge: usize,
+    key_bytes: usize,
+}
+impl<A: Additive> Resident<A> {
+    fn new(width: usize, key_bytes: usize) -> Self {
+        Self { values: vec![A::default(); width], charge: 0, key_bytes }
+    }
+    fn add(
+        &mut self,
+        key_bytes: usize,
+        measured: Vec<A>,
+        weight: i64,
+        limits: Limits,
+    ) -> Result<()> {
+        ensure!(measured.len() == self.values.len(), "statistics measure width mismatch");
+        for (total, value) in self.values.iter_mut().zip(measured) {
+            total.add_scaled(&value, weight)?;
+        }
+        // Equal keys can have different encodings. Guard both the incoming and retained key.
+        let serialized =
+            paired_record_size(self.key_bytes.max(key_bytes), &self.values, limits.record_bytes)?;
+        self.charge = retained_bytes(&self.values, serialized)?;
+        ensure!(
+            self.charge <= limits.resident_bytes,
+            CapacityExceeded("snapshot statistic exceeds resident budget")
+        );
+        Ok(())
+    }
 }
 impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> Grouped<K, V, S, A> {
     pub(super) fn new(algebra: Arc<Algebra<K, V, S, A>>, limits: Limits) -> Result<Self> {
@@ -33,9 +64,7 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> Grouped<K, V, S, A> 
         let partial_bytes = (limits.resident_bytes / 4).min(1024 * 1024).max(limits.record_bytes);
         ensure!(
             partial_bytes < limits.resident_bytes,
-            crate::engine::execution::CapacityExceeded(
-                "snapshot statistics workspace cannot hold a record and spill buffer"
-            )
+            CapacityExceeded("snapshot statistics workspace cannot hold a record and spill buffer")
         );
         let partials = Consolidator::new(Limits {
             resident_bytes: partial_bytes,
@@ -50,7 +79,7 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> Grouped<K, V, S, A> 
             contributions: 0,
             spilled: false,
             partials,
-            limits,
+            limits: Limits { resident_bytes: limits.resident_bytes - partial_bytes, ..limits },
             partial_bytes,
         })
     }
@@ -71,38 +100,32 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> SnapshotFold<K, V, S
             self.contributions
                 .checked_add(self.algebra.width)
                 .is_some_and(|n| n <= self.limits.contributions),
-            crate::engine::execution::CapacityExceeded(
-                "snapshot statistics contribution limit exceeded"
-            )
+            CapacityExceeded("snapshot statistics contribution limit exceeded")
         );
         self.contributions += self.algebra.width;
         let measured = (self.algebra.measure)(key, row)?;
-        ensure!(measured.len() == self.algebra.width, "statistics measure width mismatch");
-        let values = self.groups.entry(key.clone()).or_insert_with(|| Resident {
-            values: vec![A::default(); self.algebra.width],
-            charge: 0,
-        });
-        for (total, value) in values.values.iter_mut().zip(measured) {
-            total.add_scaled(&value, weight)?;
-        }
-        let serialized = crate::engine::execution::record_size(
-            &(key, &values.values),
-            self.limits.record_bytes,
-        )?;
-        let charge = retained_bytes(&values.values, serialized)?;
-        ensure!(
-            charge <= self.limits.resident_bytes - self.partial_bytes,
-            crate::engine::execution::CapacityExceeded(
-                "snapshot statistic exceeds resident budget"
-            )
-        );
-        self.bytes = self.bytes - values.charge + charge;
-        values.charge = charge;
-        if self.bytes >= self.limits.resident_bytes - self.partial_bytes
-            || self.groups.len() >= self.limits.resident_entries
+        let key_bytes = record_size(key, self.limits.record_bytes)?;
+        let full = self.groups.len() == self.limits.resident_entries;
+        let mut entry = self.groups.entry(key.clone());
+        // Keep the slot while the updated group is outside the retained budget.
+        let mut group = match &mut entry {
+            Entry::Occupied(slot) => std::mem::take(slot.get_mut()),
+            Entry::Vacant(_) => Resident::new(self.algebra.width, key_bytes),
+        };
+        self.bytes -= group.charge;
+        group.add(key_bytes, measured, weight, self.limits)?;
+        if self.bytes > self.limits.resident_bytes - group.charge
+            || (full && matches!(entry, Entry::Vacant(_)))
         {
+            let retained_key = match entry {
+                Entry::Occupied(slot) => slot.remove_entry().0,
+                Entry::Vacant(slot) => slot.into_key(),
+            };
             self.spill()?;
+            entry = self.groups.entry(retained_key);
         }
+        self.bytes += group.charge;
+        *entry.or_default() = group;
         Ok(())
     }
     fn finish(mut self: Box<Self>) -> Result<Sealed<K, S>> {
@@ -111,28 +134,25 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> SnapshotFold<K, V, S
         let mut budget = Budget::new(self.limits);
         if self.spilled {
             self.spill()?;
-            let mut current: Option<(K, Vec<A>)> = None;
+            let mut current: Option<(K, Resident<A>)> = None;
             self.partials.finish(|(key, encoded), weight| {
                 if current.as_ref().is_some_and(|(prior, _)| *prior != key)
-                    && let Some((prior, values)) = current.take()
+                    && let Some((prior, group)) = current.take()
                 {
-                    emit(&self.algebra, &mut budget, &mut output, prior, values)?;
+                    emit(&self.algebra, &mut budget, &mut output, prior, group.values)?;
                 }
-                let (_, values) = current
-                    .get_or_insert_with(|| (key.clone(), vec![A::default(); self.algebra.width]));
-                let partial: Vec<A> = serde_json::from_str(&encoded)?;
-                ensure!(
-                    partial.len() == values.len(),
-                    "snapshot partial statistics width mismatch"
-                );
-                let weight = i64::try_from(weight)?;
-                for (total, value) in values.iter_mut().zip(partial) {
-                    total.add_scaled(&value, weight)?;
-                }
-                Ok(())
+                let key_bytes = record_size(&key, self.limits.record_bytes)?;
+                let (_, group) = current
+                    .get_or_insert_with(|| (key, Resident::new(self.algebra.width, key_bytes)));
+                group.add(
+                    key_bytes,
+                    serde_json::from_str(&encoded)?,
+                    i64::try_from(weight)?,
+                    self.limits,
+                )
             })?;
-            if let Some((key, values)) = current {
-                emit(&self.algebra, &mut budget, &mut output, key, values)?;
+            if let Some((key, group)) = current {
+                emit(&self.algebra, &mut budget, &mut output, key, group.values)?;
             }
         } else {
             for (key, group) in self.groups {
@@ -170,6 +190,34 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    #[test]
+    fn merged_group_must_fit_the_same_budget_as_each_partial() -> Result<()> {
+        use crate::engine::execution::CapacityExceeded;
+        use anyhow::Context as _;
+        let operator = Statistics::new(
+            1,
+            |value: &i64| Ok(vec![BigInt::from(*value)]),
+            |value| Ok(vec![BigInt::from(*value)]),
+            |_: &i64, totals| Ok(Some(i64::try_from(&totals[0])?)),
+        );
+        // One digit fits exactly. Alternating keys forces the 9 and 1 into different partials.
+        let one = serde_json::to_vec(&(1, [BigInt::from(9)]))?.len() + size_of::<BigInt>();
+        let limits = Limits { record_bytes: 512, resident_bytes: 512 + one, ..Limits::default() };
+        let merge = |first| {
+            let mut fold = operator.snapshot_fold(limits)?;
+            fold.observe(&1, &first, 1)?;
+            fold.observe(&2, &1, 1)?;
+            fold.observe(&1, &1, 1)?;
+            fold.finish()
+        };
+        assert_eq!(merge(8)?.len(), 2);
+        let error = merge(9).err().context("oversized merged group accepted")?;
+        let failure =
+            error.downcast_ref::<CapacityExceeded>().context("expected capacity error")?;
+        assert_eq!(failure.0, "snapshot statistic exceeds resident budget");
+        Ok(())
+    }
+
     #[tokio::test]
     async fn raw_partial_spills_merge_before_any_finalization() -> Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));

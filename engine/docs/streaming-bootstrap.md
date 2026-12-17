@@ -43,6 +43,10 @@ The bootstrap workspace partitions resident and scratch allowances across
 buffers, folds and temporary operator evaluation. Nonlinear finalization uses
 these reduced limits too. Capacity failures abort the unpublished candidate.
 The workspace is poisoned after an ingestion failure and cannot be reused.
+A statistics fold makes room before retaining a new or enlarged group. Each
+update and each merge of spilled partials must fit the same per-group budget,
+including the serialized record, scalar vector and boxed decimal accumulators.
+A group too large to merge aborts bootstrap before publication.
 Raw expansion emissions are counted across chunks before consolidation, including
 duplicate fanout; splitting transport batches cannot reset the work limit.
 
