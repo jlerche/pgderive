@@ -42,7 +42,7 @@ async fn windows_coalesce_concurrent_reads_cross_boundaries_and_evict() -> Resul
     assert_eq!(store.reads.load(Ordering::SeqCst), 2);
     ranges.read(&remote, &pack, width * 2..width * 3 + 7).await?;
     assert!(
-        ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.bytes
+        ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.payload_bytes()
             <= super::WINDOW_BYTES * 2
     );
     let before = store.reads.load(Ordering::SeqCst);
@@ -359,8 +359,8 @@ async fn charged_windows_fit_small_cache_budgets() -> Result<()> {
     assert_eq!(store.reads.load(Ordering::SeqCst), 1);
     let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
     assert_eq!(state.windows.len(), 1);
-    assert_eq!(state.bytes, 32 * 1024);
-    assert!(state.policy.usage() <= budget);
+    assert_eq!(state.payload_bytes(), 32 * 1024);
+    assert!(state.charge <= budget);
     drop(state);
     Ok(())
 }
@@ -384,7 +384,7 @@ async fn changing_width_never_retains_duplicate_compressed_covers() -> Result<()
     {
         let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
         assert_eq!(state.windows.len(), 1);
-        assert_eq!(state.bytes, super::WINDOW_BYTES);
+        assert_eq!(state.payload_bytes(), super::WINDOW_BYTES);
         drop(state);
     }
     ranges.invalidate(&pack, &(0..pack.bytes))?;
@@ -398,7 +398,7 @@ async fn changing_width_never_retains_duplicate_compressed_covers() -> Result<()
     ranges.retain(key, Window::new(Arc::new(vec![0; super::WINDOW_BYTES])))?;
     let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
     assert_eq!(state.windows.len(), 1);
-    assert_eq!(state.bytes, super::WINDOW_BYTES);
+    assert_eq!(state.payload_bytes(), super::WINDOW_BYTES);
     drop(state);
     Ok(())
 }
@@ -422,9 +422,38 @@ async fn fractional_budget_keeps_prefetch_and_cached_cover_on_the_same_ladder() 
         for identity in state.windows.keys() {
             assert!(ranges.widths().contains(&usize::try_from(identity.2)?));
         }
-        assert!(state.policy.usage() <= budget);
+        assert!(state.charge <= budget);
         drop(state);
     }
+    Ok(())
+}
+
+#[test]
+fn range_eviction_tracks_hits_and_releases_all_displaced_charges() -> Result<()> {
+    let ranges = Ranges::new(8192, 3);
+    let pack = Pack { path: "lru".into(), bytes: 8192 };
+    let insert = |start, length| {
+        ranges.retain(
+            (pack.clone(), start, length),
+            super::Window::new(Arc::new(vec![0; usize::try_from(length)?])),
+        )
+    };
+    insert(0, 10)?;
+    insert(10, 10)?;
+    ranges.lookup(&pack, &(0..1), 0, true)?;
+    insert(20, 10)?;
+    {
+        let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+        assert!(state.resident(&pack, 0, 1)?.is_some());
+        assert!(state.resident(&pack, 10, 11)?.is_none());
+        assert_eq!(state.charge, 2 * 8192_usize.div_ceil(3));
+        drop(state);
+    }
+    insert(30, 7000)?;
+    assert_eq!(ranges.snapshot()?.1, 1);
+    ranges.invalidate(&pack, &(34..35))?;
+    let (charge, entries, _) = ranges.snapshot()?;
+    assert_eq!((charge, entries), (0, 0));
     Ok(())
 }
 

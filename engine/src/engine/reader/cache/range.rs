@@ -34,8 +34,8 @@ struct Window {
 }
 struct State {
     windows: BTreeMap<Identity, Window>,
-    bytes: usize,
-    policy: foyer::Cache<Identity, usize>,
+    charge: usize,
+    lru: hashlink::LinkedHashMap<Identity, usize>,
     width: usize,
     #[cfg(test)]
     probes: probes::Probes,
@@ -164,7 +164,7 @@ impl Ranges {
     }
     pub(in crate::engine::reader) fn snapshot(&self) -> Result<(usize, usize, super::ReadStats)> {
         let state = self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
-        let retained = (state.policy.usage(), state.windows.len());
+        let retained = (state.charge, state.windows.len());
         drop(state);
         Ok((retained.0, retained.1, self.metrics.snapshot().0))
     }
@@ -268,20 +268,7 @@ impl Ranges {
     ) -> Result<()> {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
-        let keys = state
-            .windows
-            .keys()
-            .filter(|key| {
-                key.0 == *pack && key.1 < range.end && key.1.saturating_add(key.2) > range.start
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in keys {
-            if let Some(window) = state.windows.remove(&key) {
-                state.bytes -= window.bytes.len();
-                drop(state.policy.remove(&key));
-            }
-        }
+        state.remove_overlapping(pack, range)?;
         for pin in state.pins.iter().filter_map(Weak::upgrade) {
             pin.windows.lock().map_err(|_| anyhow::anyhow!("pinned range lock poisoned"))?.retain(
                 |key, _| {
@@ -334,7 +321,7 @@ impl Ranges {
         let flight_groups = std::mem::take(&mut state.flight_groups);
         let flight_stripes = std::mem::take(&mut state.flight_stripes);
         let (width, resident_bytes, resident_windows, resident_charge) =
-            (state.width, state.bytes, state.windows.len(), state.policy.usage());
+            (state.width, state.payload_bytes(), state.windows.len(), state.charge);
         let mut active_batches = 0;
         let mut pinned_bytes = 0;
         let mut pinned_windows = 0;
@@ -414,9 +401,8 @@ impl Ranges {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         state.pins.retain(|pin| pin.strong_count() > 0);
-        if let Some((key, window)) = state.resident(pack, requested.start, requested.start + 1)? {
-            drop(state.policy.get(key));
-            return Ok(Read::Hit((key.1, window.bytes.clone())));
+        if let Some(hit) = state.hit(pack, requested.start, requested.start + 1)? {
+            return Ok(Read::Hit(hit));
         }
         // Prefetch has already attempted admission. A live guard owns its
         // windows independently, so consuming an evicted one should not evict
@@ -492,17 +478,17 @@ impl Ranges {
         Ok(())
     }
     fn retain(&self, identity: Identity, window: Window) -> Result<()> {
-        // Retaining an optional window must not evict the entire query
-        // when a live prefetch pin already holds the available credits.
+        let charge = Window::charge(&identity, window.bytes.len());
+        if self.entries == 0 || charge > self.bytes {
+            return Ok(());
+        }
+        // Optional windows must not evict queries holding live prefetch pins.
         if let Some(pool) = &self.capacity
-            && !pool
-                .try_admit(window.bytes.clone(), Window::charge(&identity, window.bytes.len()))?
+            && !pool.try_admit(window.bytes.clone(), charge)?
         {
             return Ok(());
         }
-        if self.entries == 0 || Window::charge(&identity, window.bytes.len()) > self.bytes {
-            return Ok(());
-        }
+        let weight = charge.max(self.bytes.div_ceil(self.entries));
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         let end = identity
@@ -512,20 +498,15 @@ impl Ranges {
         if state.resident(&identity.0, identity.1, end)?.is_some() {
             return Ok(());
         }
-        state.remove_contained(&identity, end);
-        drop(state.policy.insert(identity.clone(), window.bytes.len()));
-        state.bytes += window.bytes.len();
+        state.remove_contained(&identity, end)?;
+        while state.charge > self.bytes - weight {
+            let (key, removed) = state.lru.pop_front().context("empty range eviction")?;
+            state.windows.remove(&key).context("missing range payload")?;
+            state.charge -= removed;
+        }
+        state.lru.insert(identity.clone(), weight);
         state.windows.insert(identity, window);
-        let mut evicted = 0;
-        let policy = state.policy.clone();
-        state.windows.retain(|key, window| {
-            if policy.contains(key) {
-                return true;
-            }
-            evicted += window.bytes.len();
-            false
-        });
-        state.bytes -= evicted;
+        state.charge += weight;
         drop(state);
         Ok(())
     }
@@ -540,7 +521,7 @@ fn window_widths(bytes: usize) -> [usize; WIDTH_LEVELS] {
 }
 
 impl Window {
-    // Charge both identity copies (payload map and Foyer policy), the vector,
+    // Charge both identity copies (payload map and LRU), the vector,
     // and a conservative fixed node/record overhead. This is an estimate, not RSS.
     const fn charge(identity: &Identity, length: usize) -> usize {
         length
@@ -556,24 +537,16 @@ impl Window {
 }
 impl State {
     fn new(bytes: usize, entries: usize) -> Self {
-        let minimum = bytes.div_ceil(entries.max(1)).max(1);
         let target = (bytes / entries.clamp(1, TARGET_WINDOWS)).max(MIN_WINDOW_BYTES);
         let width = window_widths(bytes)
             .into_iter()
             .rev()
             .find(|width| *width <= target)
             .unwrap_or_else(|| bytes.min(MIN_WINDOW_BYTES));
-        let policy = foyer::Cache::builder(bytes.max(1))
-            .with_shards(1)
-            .with_eviction_config(foyer::LruConfig::default())
-            .with_weighter(move |key: &Identity, length: &usize| {
-                Window::charge(key, *length).max(minimum)
-            })
-            .build();
         Self {
             windows: BTreeMap::new(),
-            bytes: 0,
-            policy,
+            charge: 0,
+            lru: hashlink::LinkedHashMap::new(),
             width,
             #[cfg(test)]
             probes: probes::Probes::default(),
@@ -613,28 +586,56 @@ impl State {
     // offsets within each pack. Only the last start at or before the requested
     // byte can cover the range if any resident window does.
     fn resident(&self, pack: &Pack, start: u64, end: u64) -> Result<Option<(&Identity, &Window)>> {
-        let Some((key, window)) =
-            self.windows.range(..=(pack.clone(), start, u64::MAX)).next_back()
+        Self::cover(&self.windows, pack, start, end)
+    }
+    fn hit(&mut self, pack: &Pack, start: u64, end: u64) -> Result<Option<CachedRange>> {
+        let Some((key, window)) = Self::cover(&self.windows, pack, start, end)? else {
+            return Ok(None);
+        };
+        self.lru.to_back(key).context("missing range weight")?;
+        Ok(Some((key.1, window.bytes.clone())))
+    }
+    fn cover<'a>(
+        windows: &'a BTreeMap<Identity, Window>,
+        pack: &Pack,
+        start: u64,
+        end: u64,
+    ) -> Result<Option<(&'a Identity, &'a Window)>> {
+        let Some((key, window)) = windows.range(..=(pack.clone(), start, u64::MAX)).next_back()
         else {
             return Ok(None);
         };
         Ok((key.0 == *pack && end - key.1 <= u64::try_from(window.bytes.len())?)
             .then_some((key, window)))
     }
-    fn remove_contained(&mut self, identity: &Identity, end: u64) {
-        let keys = (identity.0.clone(), identity.1, 0)..(identity.0.clone(), end, 0);
-        for (key, window) in self.windows.extract_if(keys, |key, window| {
-            u64::try_from(window.bytes.len()).is_ok_and(|length| length <= end - key.1)
-        }) {
-            self.bytes -= window.bytes.len();
-            drop(self.policy.remove(&key));
-        }
+    fn remove_overlapping(&mut self, pack: &Pack, range: &Range<u64>) -> Result<()> {
+        let keys = (pack.clone(), 0, 0)..(pack.clone(), range.end, 0);
+        self.remove_matching(keys, |key, _| key.1.saturating_add(key.2) > range.start)
     }
-    fn get_or_cover(&self, identity: &Identity) -> Result<Option<Arc<Vec<u8>>>> {
+    fn remove_contained(&mut self, identity: &Identity, end: u64) -> Result<()> {
+        let keys = (identity.0.clone(), identity.1, 0)..(identity.0.clone(), end, 0);
+        self.remove_matching(keys, |key, window| {
+            u64::try_from(window.bytes.len()).is_ok_and(|length| length <= end - key.1)
+        })
+    }
+    fn remove_matching(
+        &mut self,
+        keys: Range<Identity>,
+        matches: impl FnMut(&Identity, &mut Window) -> bool,
+    ) -> Result<()> {
+        for (key, _) in self.windows.extract_if(keys, matches) {
+            self.charge -= self.lru.remove(&key).context("missing range weight")?;
+        }
+        Ok(())
+    }
+    #[cfg(test)]
+    fn payload_bytes(&self) -> usize {
+        self.windows.values().map(|window| window.bytes.len()).sum()
+    }
+    fn get_or_cover(&mut self, identity: &Identity) -> Result<Option<Arc<Vec<u8>>>> {
         let end = identity.1.saturating_add(identity.2).min(identity.0.bytes);
-        if let Some((key, entry)) = self.resident(&identity.0, identity.1, end)? {
-            drop(self.policy.get(key));
-            return Ok(Some(covered_bytes(key.1, identity.1..end, entry.bytes.clone())?));
+        if let Some((start, bytes)) = self.hit(&identity.0, identity.1, end)? {
+            return Ok(Some(covered_bytes(start, identity.1..end, bytes)?));
         }
         self.pinned_window(&identity.0, &(identity.1..end), None)?
             .map(|(key, window)| covered_bytes(key.1, identity.1..end, window.bytes))

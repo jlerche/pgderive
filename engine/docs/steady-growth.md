@@ -526,7 +526,8 @@ to the existing private data scan window. An 8,192-block regression measures the
 cursor's actual workspace, checks foreground non-pollution and catches
 branch/leaf ping-pong. All index GETs remain visible in shared counters.
 
-Foreground data windows use Foyer's weighted LRU policy, adapt between 4 and 256 KiB,
+Foreground data windows use a weighted LRU list alongside the ordered range index.
+Admission removes only covered windows and LRU victims. Windows adapt between 4 and 256 KiB
 and avoid retaining a wide cover and duplicate narrow slices. Scoped guards hold
 planned bytes through consumption independently of eviction. Their payload and
 entry caps are separate from resident cache charges; pin-map metadata adds bounded
