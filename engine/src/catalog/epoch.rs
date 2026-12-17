@@ -154,7 +154,6 @@ mod tests {
             stored: Stored {
                 epoch: 1,
                 checkpoint: Checkpoint {
-                    version: 1,
                     plan_identity: "epochs".into(),
                     time: 1,
                     arrangements: vec![],

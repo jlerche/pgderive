@@ -27,9 +27,6 @@ async fn manifest_reopen_preserves_repeated_run_multiplicity_and_physical_genera
     assert_eq!(reopened.time(), 2);
     assert_eq!(reopened.generation(), 3);
     assert_eq!(reopened.materialize().await?, compacted.materialize().await?);
-    let mut invalid = manifest.clone();
-    invalid.version = 1;
-    assert!(writer.reopen(invalid).await.is_err());
     let mut invalid = manifest;
     invalid.generation = 1;
     assert!(writer.reopen(invalid).await.is_err());
@@ -79,7 +76,6 @@ async fn memory_and_invalid_logical_membership_cannot_be_recovered() -> Result<(
     )
     .await?;
     let invalid = Manifest {
-        version: 2,
         cohorts: vec![2],
         time: 1,
         generation: 1,
@@ -145,7 +141,7 @@ async fn trusted_compaction_reuses_cold_pages_and_rejects_decoded_corruption() -
     let state = writer.stage(&writer.empty(), &TimedBatch { time: 1, batch }).await?;
     let before = store.reads.load(Ordering::SeqCst);
     let compacted =
-        writer.clone().with_namespace("pgderive/upload-v1/compaction-once").compact(&state).await?;
+        writer.clone().with_namespace("pgderive/upload/compaction-once").compact(&state).await?;
     assert_eq!(store.reads.load(Ordering::SeqCst) - before, 0);
     assert_eq!(compacted.materialize().await?, state.materialize().await?);
     let manifest = state.manifest()?;

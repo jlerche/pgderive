@@ -13,14 +13,14 @@ fn authoritative_linear_plan_omits_input_and_changes_physical_identity() -> Resu
     assert_eq!(strict.definition().arrangements.len(), 3);
     assert_eq!(committed.definition().arrangements.len(), 1);
     assert_eq!(committed.definition().arrangements[0].node, "statistics");
-    assert_ne!(strict.definition().revision, committed.definition().revision);
+    assert_ne!(strict.identity(), committed.identity());
     let joined = compile(
         "SELECT a.category,SUM(b.price) FROM source.auction a JOIN source.bid b ON a.id=b.auction GROUP BY a.category",
         &native,
     )?;
     let strict = relational::plan(&native, &joined)?;
     let committed = relational::committed_plan(&native, &joined)?;
-    assert_ne!(strict.definition().revision, committed.definition().revision);
+    assert_ne!(strict.identity(), committed.identity());
     assert_eq!(
         strict.definition().arrangements.len(),
         committed.definition().arrangements.len() + 2
@@ -52,14 +52,17 @@ async fn restored_output_can_span_more_groups_than_one_tick() -> Result<()> {
 }
 
 #[tokio::test]
-async fn derived_output_rejects_a_checkpoint_with_the_same_operator_revision() -> Result<()> {
+async fn derived_output_rejects_a_checkpoint_with_the_same_source_schema() -> Result<()> {
     let native = contract();
     let compiled =
         compile("SELECT b.auction,MIN(b.price) FROM source.bid b GROUP BY b.auction", &native)?;
     let options = settings();
     let strict = relational::build(&native, &compiled, &options)?;
     let mut committed = relational::build_committed(&native, &compiled, &options)?;
-    assert_eq!(strict.plan().definition().revision, committed.plan().definition().revision);
+    assert_eq!(
+        strict.plan().definition().sources[0].schema,
+        committed.plan().definition().sources[0].schema
+    );
     assert_ne!(strict.plan().identity(), committed.plan().identity());
     assert!(committed.plan().definition().arrangements.iter().all(|a| a.id != "output"));
     assert!(committed.restore_checkpoint(strict.checkpoint()?).await.is_err());
@@ -155,9 +158,8 @@ fn complete_composite_keys_survive_rebinding_but_partial_keys_do_not() -> Result
         ),
     ] {
         let compiled = compile(sql, &native)?;
-        let plan = relational::committed_plan(&native, &compiled)?;
         assert_eq!(
-            plan.definition().revision.starts_with("source-key-statistics-v10:"),
+            !relational::committed_layout(&native, &compiled)?.1.is_empty(),
             optimized,
             "{sql}"
         );
@@ -197,13 +199,7 @@ fn complete_composite_keys_survive_rebinding_but_partial_keys_do_not() -> Result
             .relational
             .nodes
             .insert(1, Node::Rebind { id: "key_boundary".into(), input: source, fields });
-        assert_eq!(
-            relational::committed_plan(&native, &compiled)?
-                .definition()
-                .revision
-                .starts_with("source-key-statistics-v10:"),
-            optimized
-        );
+        assert_eq!(!relational::committed_layout(&native, &compiled)?.1.is_empty(), optimized);
     }
 
     Ok(())
@@ -393,8 +389,8 @@ async fn certified_statistics_match_strict_when_rows_project_to_one_tuple() -> R
     ] {
         let compiled = compile(sql, &native)?;
         assert_ne!(
-            relational::plan(&native, &compiled)?.definition().revision,
-            relational::committed_plan(&native, &compiled)?.definition().revision,
+            relational::plan(&native, &compiled)?.identity(),
+            relational::committed_plan(&native, &compiled)?.identity(),
             "{sql}"
         );
         let options = settings();

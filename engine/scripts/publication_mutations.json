@@ -13,6 +13,6 @@
   "lsn": "UPDATE {s}.pgderive_progress SET end_lsn=end_lsn+1",
   "ownership": "DELETE FROM {s}.pgderive_source_slots",
   "missing": "DELETE FROM {s}.pgderive_progress",
-  "checkpoint_number": "UPDATE {s}.pgderive_queries SET checkpoint=jsonb_set(checkpoint,'{version}','1.0'::jsonb)",
+  "checkpoint_number": "UPDATE {s}.pgderive_queries SET checkpoint=jsonb_set(checkpoint,'{time}',to_jsonb((checkpoint->>'time')::numeric * 1.0))",
   "binding_number": "UPDATE {s}.pgderive_progress SET binding=jsonb_set(binding,'{source,identity,timeline}',to_jsonb((binding#>>'{source,identity,timeline}')::numeric*1.0))"
 }

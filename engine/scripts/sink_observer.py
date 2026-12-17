@@ -2,7 +2,7 @@
 
 def category(query):
     for operation in ('insert','delete'):
-        if query.startswith(f'/* pgderive:sink-{operation}-v1 */'.encode()):
+        if query.startswith(f'/* pgderive:sink-{operation} */'.encode()):
             return operation
 
     return None

@@ -33,7 +33,7 @@ async fn drop_owned(config: &Config) -> Result<Value> {
         .try_get(0)?;
     if !exists {
         return Ok(
-            json!({"version":1,"query_id":configured.query_id,"state":"dropped","collection_passes_complete":true}),
+            json!({"query_id":configured.query_id,"state":"dropped","collection_passes_complete":true}),
         );
     }
     drop(source);
@@ -124,7 +124,7 @@ pub(super) async fn collected(
         }
         let complete = passes >= if matches!(mode, CollectionMode::Drain) { 2 } else { 1 };
         return Ok(
-            json!({"version":1,"query_id":settings.query_id,"state":"dropped","collection":collection,"collection_passes_complete":complete}),
+            json!({"query_id":settings.query_id,"state":"dropped","collection":collection,"collection_passes_complete":complete}),
         );
     }
 }

@@ -79,7 +79,7 @@ pub(super) fn update_statement(table: &str, sink: &Sink) -> Result<String> {
         .collect::<Vec<_>>()
         .join(",");
     Ok(format!(
-        "/* pgderive:sink-update-v1 */ WITH replacements AS MATERIALIZED (SELECT previous.representation,replacement.* FROM pg_catalog.jsonb_array_elements($1::jsonb) AS entry(value) CROSS JOIN LATERAL (SELECT {old}) original CROSS JOIN LATERAL (SELECT {} AS representation FROM (SELECT original.*) decoded) previous CROSS JOIN LATERAL (SELECT {new}) replacement), {} UPDATE ONLY {table} d SET {assignments} FROM selected replacement WHERE {}",
+        "/* pgderive:sink-update */ WITH replacements AS MATERIALIZED (SELECT previous.representation,replacement.* FROM pg_catalog.jsonb_array_elements($1::jsonb) AS entry(value) CROSS JOIN LATERAL (SELECT {old}) original CROSS JOIN LATERAL (SELECT {} AS representation FROM (SELECT original.*) decoded) previous CROSS JOIN LATERAL (SELECT {new}) replacement), {} UPDATE ONLY {table} d SET {assignments} FROM selected replacement WHERE {}",
         layout.identity,
         selected(table, sink, ("replacements", "replacement"))?,
         selected_predicate(&layout, "replacement")
@@ -100,7 +100,7 @@ pub(super) fn delete_statement(
     layout: &layout::Layout,
 ) -> Result<String> {
     Ok(format!(
-        "/* pgderive:sink-delete-v1 */ WITH decoded AS MATERIALIZED (SELECT {} FROM pg_catalog.jsonb_array_elements($1::jsonb) AS entry(value)), requested AS MATERIALIZED (SELECT decoded.*,{} AS representation FROM decoded), {} DELETE FROM ONLY {table} d USING selected r WHERE {}",
+        "/* pgderive:sink-delete */ WITH decoded AS MATERIALIZED (SELECT {} FROM pg_catalog.jsonb_array_elements($1::jsonb) AS entry(value)), requested AS MATERIALIZED (SELECT decoded.*,{} AS representation FROM decoded), {} DELETE FROM ONLY {table} d USING selected r WHERE {}",
         layout.decoded,
         layout.identity,
         selected(table, sink, ("requested", "r"))?,
@@ -168,7 +168,7 @@ mod tests {
             assert!(changes(&key::positions(&sink())?, &invalid).is_err());
         }
         let sql = update_statement("owned.result", &sink())?;
-        assert!(sql.contains("pgderive:sink-update-v1"));
+        assert!(sql.contains("pgderive:sink-update"));
         assert!(sql.contains("int4send(d.\"value\")"));
         assert!(sql.contains("replacement.representation"));
         assert!(sql.contains("d.\"key\"=replacement.c0"));

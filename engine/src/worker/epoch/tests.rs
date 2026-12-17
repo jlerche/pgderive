@@ -127,7 +127,6 @@ fn durable() -> Result<crate::catalog::Durable> {
         stored: crate::catalog::Stored {
             epoch: 1,
             checkpoint: crate::engine::plan::Checkpoint {
-                version: 1,
                 plan_identity: "source-count".into(),
                 time: 1,
                 arrangements: vec![],

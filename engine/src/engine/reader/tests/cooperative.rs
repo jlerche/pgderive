@@ -80,7 +80,6 @@ async fn oracle(
     let trace = TraceSnapshot::reopen(
         store,
         Manifest {
-            version: 2,
             time: 1,
             generation: 1,
             cohorts: if roots.is_empty() { vec![] } else { vec![roots.len()] },
@@ -196,8 +195,7 @@ async fn partial_cancelled_upload_retries_without_publishing_membership() -> Res
     let store = Arc::new(Store::unpaced());
     let old = Batch::from_updates([((-1_i64, -1_i64), 1)])?;
     let root = ObjectBatch::write(store.clone(), &old, SCHEMA, 32).await?;
-    let manifest =
-        Manifest { version: 2, time: 1, generation: 1, cohorts: vec![1], objects: vec![root] };
+    let manifest = Manifest { time: 1, generation: 1, cohorts: vec![1], objects: vec![root] };
     let prior = TraceSnapshot::<i64, i64>::reopen(
         store.clone(),
         manifest.clone(),
@@ -214,7 +212,7 @@ async fn partial_cancelled_upload_retries_without_publishing_membership() -> Res
             store.clone(),
             &mut cursor,
             SCHEMA,
-            ("pgderive/upload-v1/cancelled", limits)
+            ("pgderive/upload/cancelled", limits)
         ));
         poll_fn(|cx| match write.as_mut().poll(cx) {
             Poll::Pending if store.puts.load(Ordering::SeqCst) > before => Poll::Ready(Ok(())),
@@ -232,10 +230,10 @@ async fn partial_cancelled_upload_retries_without_publishing_membership() -> Res
         store.clone(),
         &mut batch.cursor().await?,
         SCHEMA,
-        ("pgderive/upload-v1/retry", limits),
+        ("pgderive/upload/retry", limits),
     )
     .await?;
-    assert!(roots.iter().all(|root| root.path().starts_with("pgderive/upload-v1/retry/")));
+    assert!(roots.iter().all(|root| root.path().starts_with("pgderive/upload/retry/")));
     oracle(store, roots, &batch).await?;
     assert_eq!(prior.manifest()?, manifest);
     Ok(())

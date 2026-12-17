@@ -1,7 +1,7 @@
 use super::super::upload::Owner;
 use super::*;
 
-const LIVE: &str = "pgderive/upload-v1/sweep-b/pgderive/pack/b";
+const LIVE: &str = "pgderive/upload/sweep-b/pgderive/pack/b";
 
 pub(super) async fn pinned_relocation_does_not_starve_sweep(f: &Fixture) -> Result<()> {
     let fragmented = fragment(f).await?;
@@ -62,7 +62,7 @@ async fn verify_independent_sweep(f: &Fixture, pinned: &str, free: String) -> Re
 }
 
 async fn fragment(f: &Fixture) -> Result<String> {
-    let a = "pgderive/upload-v1/sweep-a/pgderive/pack/a";
+    let a = "pgderive/upload/sweep-a/pgderive/pack/a";
     let (left, right) = tokio::join!(f.put(0, a, vec![7; 65536]), f.put(1, LIVE, vec![9; 8192]));
     left?;
     right?;
@@ -73,7 +73,7 @@ async fn fragment(f: &Fixture) -> Result<String> {
 }
 
 async fn dead(f: &Fixture, label: &str) -> Result<String> {
-    let name = format!("pgderive/upload-v1/{label}/pgderive/pack/a");
+    let name = format!("pgderive/upload/{label}/pgderive/pack/a");
     f.put(0, &name, vec![3; 128]).await?;
     let chunk = f.manifest.lookup(&f.catalogs[0], &name).await?.context("dead fixture absent")?;
     f.store(0).delete(&Path::from(name)).await?;

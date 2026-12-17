@@ -123,7 +123,7 @@ mod tests {
             store.clone(),
             &batch,
             "probe",
-            (Some("pgderive/upload-v1/fresh"), 1),
+            (Some("pgderive/upload/fresh"), 1),
             cache.clone(),
         )
         .await?;
@@ -135,7 +135,7 @@ mod tests {
             store.clone(),
             &mut fresh.cursor().await?,
             "probe",
-            (Some("pgderive/upload-v1/compact"), WriteLimits::default()),
+            (Some("pgderive/upload/compact"), WriteLimits::default()),
             cache,
         )
         .await?;

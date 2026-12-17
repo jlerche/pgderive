@@ -85,13 +85,7 @@ async fn full_trace_compaction_consolidates_before_physical_splitting() -> Resul
     let b = ObjectBatch::write(store.clone(), &negative, schema, 1).await?;
     let prior = TraceSnapshot::<i64, i64>::reopen(
         store.clone(),
-        Manifest {
-            version: 2,
-            time: 1,
-            generation: 1,
-            cohorts: vec![3],
-            objects: vec![a.clone(), a, b],
-        },
+        Manifest { time: 1, generation: 1, cohorts: vec![3], objects: vec![a.clone(), a, b] },
         schema,
         Arc::new(crate::engine::reader::BlockCache::new(0, 0)),
     )
@@ -138,14 +132,14 @@ async fn closed_namespace_deletes_cannot_hit_recreated_equal_content() -> Result
         store.clone(),
         &batch,
         "i64-pair-v1",
-        ("pgderive/upload-v1/old-1", 1),
+        ("pgderive/upload/old-1", 1),
     )
     .await?;
     let new = ObjectBatch::write_namespaced(
         store.clone(),
         &batch,
         "i64-pair-v1",
-        ("pgderive/upload-v1/new-2", 1),
+        ("pgderive/upload/new-2", 1),
     )
     .await?;
     assert_ne!(old.path(), new.path());
@@ -166,7 +160,7 @@ async fn closed_namespace_deletes_cannot_hit_recreated_equal_content() -> Result
         store.clone(),
         &mut batch.cursor().await?,
         "i64-pair-v1",
-        ("pgderive/upload-v1/stream-3", WriteLimits::default()),
+        ("pgderive/upload/stream-3", WriteLimits::default()),
     )
     .await?;
     let streamed = ObjectBatch::<i64, i64>::open(store, roots[0].clone(), "i64-pair-v1").await?;
@@ -206,7 +200,7 @@ async fn borrowed_spans_share_decodes_preserve_restrictions_and_stream_objects()
     .await?;
     let restored = TraceSnapshot::<i64, i64>::reopen(
         store,
-        Manifest { version: 2, time: 0, generation: 0, cohorts: vec![roots.len()], objects: roots },
+        Manifest { time: 0, generation: 0, cohorts: vec![roots.len()], objects: roots },
         "span-v1",
         Arc::new(BlockCache::new(0, 0)),
     )
@@ -266,7 +260,7 @@ async fn merged_spans_stop_before_overlap_and_compaction_preserves_weights() -> 
     ];
     let prior = TraceSnapshot::<i64, i64>::reopen(
         store.clone(),
-        Manifest { version: 2, time: 0, generation: 0, cohorts: vec![roots.len()], objects: roots },
+        Manifest { time: 0, generation: 0, cohorts: vec![roots.len()], objects: roots },
         "merge-span-v1",
         Arc::new(BlockCache::new(4096, 8)),
     )
@@ -308,7 +302,7 @@ async fn failed_merged_span_load_keeps_consolidated_position_for_retry() -> Resu
     );
     let prior = TraceSnapshot::<i64, i64>::reopen(
         store.clone(),
-        Manifest { version: 2, time: 0, generation: 0, cohorts: vec![1], objects: vec![root] },
+        Manifest { time: 0, generation: 0, cohorts: vec![1], objects: vec![root] },
         "span-retry-v1",
         cache,
     )

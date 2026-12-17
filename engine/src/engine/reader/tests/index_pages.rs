@@ -376,7 +376,7 @@ async fn generated_index_frames_authenticate_qualified_locations_and_cold_reopen
         store.clone(),
         &input,
         "qualified-index-warm",
-        (Some("pgderive/upload-v1/index-warm"), 1),
+        (Some("pgderive/upload/index-warm"), 1),
         cache.clone(),
     )
     .await?;
@@ -388,7 +388,7 @@ async fn generated_index_frames_authenticate_qualified_locations_and_cold_reopen
         store.clone(),
         &input,
         "qualified-index-warm",
-        (Some("pgderive/upload-v1/index-other"), 1),
+        (Some("pgderive/upload/index-other"), 1),
         cache.clone(),
     )
     .await?;
@@ -631,7 +631,7 @@ async fn paged_collection_requires_complete_authenticated_frames_for_the_whole_r
         remote.clone(),
         &rows,
         "gc-frames",
-        (Some("pgderive/upload-v1/origin"), 1),
+        (Some("pgderive/upload/origin"), 1),
         Arc::new(BlockCache::new(1024 * 1024, 4096)),
     )
     .await?;

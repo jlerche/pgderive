@@ -11,7 +11,7 @@ use tokio::{
 };
 use tokio_postgres::error::SqlState;
 
-pub const IDLE_MARKER: &str = "pgderive.idle.v1";
+pub const IDLE_MARKER: &str = "pgderive.idle";
 const INTERVAL: Duration = Duration::from_secs(30);
 const MIN_BYTES: i64 = 1_048_576;
 

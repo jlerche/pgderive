@@ -22,10 +22,10 @@ pub fn checksum(bytes: &[u8]) -> String {
 }
 fn namespace(path: &str) -> Result<String> {
     let remainder = path
-        .strip_prefix("pgderive/upload-v1/")
+        .strip_prefix("pgderive/upload/")
         .context("logical objects require an owned upload namespace")?;
     let (id, tail) = remainder.split_once('/').context("logical object lacks path")?;
-    let namespace = format!("pgderive/upload-v1/{id}");
+    let namespace = format!("pgderive/upload/{id}");
     ensure!(
         crate::engine::reader::valid_namespace(&namespace) && !tail.is_empty(),
         "invalid logical upload namespace"

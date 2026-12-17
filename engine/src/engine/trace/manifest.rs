@@ -5,12 +5,10 @@ use object_store::ObjectStore;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Versioned coarse trace membership; no fine-grained key/value fences are stored.
+/// Coarse trace membership; no fine-grained key/value fences are stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    /// Manifest format version; currently two.
-    pub version: u32,
     /// Last committed DBSP tick, independent of source LSN.
     pub time: u64,
     /// Physical membership generation, including maintenance changes.
@@ -21,12 +19,11 @@ pub struct Manifest {
     pub cohorts: Vec<usize>,
 }
 impl Manifest {
-    /// Check coarse version, clock and exact codec identity before any object GET.
+    /// Check clock and exact codec identity before any object GET.
     ///
     /// # Errors
-    /// Rejects unsupported format, invalid generation or mismatched object schemas.
+    /// Rejects invalid cohorts, generation or mismatched object schemas.
     pub fn validate(&self, schema: &str) -> Result<()> {
-        ensure!(self.version == 2, "unsupported trace manifest version");
         ensure!(
             self.cohorts.iter().all(|count| *count > 0)
                 && self.cohorts.iter().try_fold(0_usize, |sum, count| sum.checked_add(*count))
@@ -57,7 +54,6 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
         let objects = self.objects().map(|object| object.reference().clone()).collect::<Vec<_>>();
         ensure!(objects.len() == self.run_count(), "memory run cannot be durably checkpointed");
         Ok(Manifest {
-            version: 2,
             time: self.time,
             generation: self.generation,
             objects,

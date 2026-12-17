@@ -29,7 +29,7 @@ fn operator() -> Statistics<i64, String> {
 }
 fn execution(store: Arc<dyn object_store::ObjectStore>) -> Result<Arc<Execution<i64, String>>> {
     let plan = Plan::new(crate::engine::tests::definition(
-        ("statistics-proof", "wide"),
+        "wide",
         &["source"],
         [
             ("source", Kind::Source, vec!["source"]),

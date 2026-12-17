@@ -146,7 +146,7 @@ pub(super) async fn observe(
             )
         });
     Ok(
-        json!({"version":1,"ready":ready,"worker":worker,"observation":observed,"alerts":alerts,"policy":policy}),
+        json!({"ready":ready,"worker":worker,"observation":observed,"alerts":alerts,"policy":policy}),
     )
 }
 

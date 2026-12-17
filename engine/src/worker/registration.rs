@@ -29,7 +29,7 @@ pub(super) async fn source(
         .validate()?;
     sql.batch_execute(&format!(
         "CREATE TABLE IF NOT EXISTS {}.pgderive_worker_registration(
-        query_id text PRIMARY KEY, format_version integer NOT NULL CHECK(format_version=1),
+        query_id text PRIMARY KEY,
         logical_slot text NOT NULL UNIQUE, slot_name text NOT NULL UNIQUE,
         source jsonb NOT NULL, sink jsonb NOT NULL, plan_identity text NOT NULL,
         object_prefix text NOT NULL)",
@@ -40,24 +40,23 @@ pub(super) async fn source(
         "SELECT EXISTS(SELECT 1 FROM {}.pgderive_worker_registration WHERE object_prefix<>$1)", settings.catalog_schema,
     ), &[&settings.object_prefix]).await?.try_get(0)?;
     ensure!(!incompatible, "catalog schema requires one object-store prefix for safe GC");
-    let row=sql.query_opt(&format!("SELECT format_version,logical_slot,slot_name,source,sink,plan_identity,object_prefix FROM {}.pgderive_worker_registration WHERE query_id=$1",settings.catalog_schema),&[&settings.query_id]).await?;
+    let row=sql.query_opt(&format!("SELECT logical_slot,slot_name,source,sink,plan_identity,object_prefix FROM {}.pgderive_worker_registration WHERE query_id=$1",settings.catalog_schema),&[&settings.query_id]).await?;
     if let Some(row) = row {
         ensure!(
-            row.try_get::<_, i32>(0)? == 1
-                && row.try_get::<_, String>(1)? == config.replication.slot
-                && row.try_get::<_, String>(6)? == settings.object_prefix,
+            row.try_get::<_, String>(0)? == config.replication.slot
+                && row.try_get::<_, String>(5)? == settings.object_prefix,
             "worker registration alias/object namespace changed"
         );
-        let source: Contract = serde_json::from_value(row.try_get(3)?)?;
+        let source: Contract = serde_json::from_value(row.try_get(2)?)?;
         ensure!(
-            source.slot == row.try_get::<_, String>(2)?
+            source.slot == row.try_get::<_, String>(1)?
                 && source.identity == identity
                 && source.publication == config.replication.publication,
             "worker registration source identity changed"
         );
         let compiled = settings.query.compile_bound(&**sql, &source).await?;
         ensure!(
-            row.try_get::<_, serde_json::Value>(4)?
+            row.try_get::<_, serde_json::Value>(3)?
                 == serde_json::to_value(compiled.sink(
                     &source,
                     &settings.sink_table,
@@ -68,7 +67,7 @@ pub(super) async fn source(
         );
         source.verify(&**sql).await?;
         ensure!(
-            program::plan(&source, &compiled)?.identity() == row.try_get::<_, String>(5)?,
+            program::plan(&source, &compiled)?.identity() == row.try_get::<_, String>(4)?,
             "worker registration query or physical plan changed; run query rebuild explicitly"
         );
         return Ok(source);
@@ -105,7 +104,7 @@ async fn create(
         "SELECT EXISTS(SELECT 1 FROM {}.pgderive_worker_registration WHERE object_prefix<>$1)", settings.catalog_schema,
     ), &[&settings.object_prefix]).await?.try_get(0)?;
     ensure!(!incompatible, "catalog schema requires one object-store prefix for safe GC");
-    tx.execute(&format!("INSERT INTO {}.pgderive_worker_registration(query_id,format_version,logical_slot,slot_name,source,sink,plan_identity,object_prefix) VALUES($1,1,$2,$3,$4,$5,$6,$7)",settings.catalog_schema),&[&settings.query_id,&config.replication.slot,&source.slot,&serde_json::to_value(&source)?,&serde_json::to_value(compiled.sink(&source, &settings.sink_table, settings.sink_output, &settings.sink_key)?)?,&plan.identity(),&settings.object_prefix]).await?;
+    tx.execute(&format!("INSERT INTO {}.pgderive_worker_registration(query_id,logical_slot,slot_name,source,sink,plan_identity,object_prefix) VALUES($1,$2,$3,$4,$5,$6,$7)",settings.catalog_schema),&[&settings.query_id,&config.replication.slot,&source.slot,&serde_json::to_value(&source)?,&serde_json::to_value(compiled.sink(&source, &settings.sink_table, settings.sink_output, &settings.sink_key)?)?,&plan.identity(),&settings.object_prefix]).await?;
     tx.commit().await.context("worker registration COMMIT requires authoritative reload")?;
     Ok(source)
 }

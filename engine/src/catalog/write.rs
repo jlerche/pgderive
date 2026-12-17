@@ -10,8 +10,8 @@ pub(super) async fn create(
     let tx = protected.transaction();
     let catalog = protected.catalog();
     super::storage::validate_additions(tx, catalog, checkpoint).await?;
-    let affected = tx.execute(&format!("INSERT INTO {}.pgderive_queries(query_id,format_version,plan_identity,definition,logical_time,epoch,checkpoint,checkpoint_digest)
-        VALUES($1,3,$2,$3,$4,1,$5,$6) ON CONFLICT(query_id) DO NOTHING", catalog.schema),
+    let affected = tx.execute(&format!("INSERT INTO {}.pgderive_queries(query_id,plan_identity,definition,logical_time,epoch,checkpoint,checkpoint_digest)
+        VALUES($1,$2,$3,$4,1,$5,$6) ON CONFLICT(query_id) DO NOTHING", catalog.schema),
         &[&catalog.query, &plan.identity(), &serde_json::to_value(plan.definition())?, &i64::try_from(checkpoint.time)?, &serde_json::to_value(checkpoint)?, &super::checkpoint_digest(checkpoint)?]).await?;
     ensure!(affected == 1, "stale or incompatible catalog checkpoint writer");
     Ok(())

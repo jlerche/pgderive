@@ -51,11 +51,11 @@ def statements(fixture):
         message=row.get('message','')
         handle=re.match(r'execute ([^:]+): ',message)
         if handle and f'{fixture.name}.groups' in message and '/* pgderive:sink-' in message:
-            marker=re.search(r'pgderive:sink-(\w+)-v1',message).group(1)
+            marker=re.search(r'pgderive:sink-(\w+)',message).group(1)
             names=executions.setdefault(marker,{})
             names[handle.group(1)]=names.get(handle.group(1),0)+1
         for mode in ['update','delete']:
-            marker='/* pgderive:sink-'+mode+'-v1 */'
+            marker='/* pgderive:sink-'+mode+' */'
             offset=message.find(marker)
             if offset>=0 and f'{fixture.name}.groups' in message[offset:]:
                 result[mode]=message[offset:]

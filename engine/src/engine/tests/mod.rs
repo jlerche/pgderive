@@ -5,15 +5,13 @@ use crate::engine::plan::{Arrangement, Definition, Kind, Node, Source};
 
 /// Uniform-schema positive fixtures keep their graph topology explicit.
 pub fn definition<'a>(
-    identity: (&str, &str),
+    schema: &str,
     sources: &[&str],
     nodes: impl IntoIterator<Item = (&'a str, Kind, Vec<&'a str>)>,
     arrangements: &[(&str, &str)],
     outputs: &[&str],
 ) -> Definition {
-    let (revision, schema) = identity;
     Definition {
-        revision: revision.into(),
         sources: sources
             .iter()
             .map(|id| Source { id: (*id).into(), schema: schema.into() })

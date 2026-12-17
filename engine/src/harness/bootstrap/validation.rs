@@ -121,13 +121,16 @@ async fn audit(sql: &Connection, schema: &str) -> Result<serde_json::Value> {
         (SELECT jsonb_agg(jsonb_build_array(slot_name,confirmed_flush_lsn::text) ORDER BY slot_name) FROM pg_replication_slots WHERE slot_name=(SELECT binding->'source'->>'slot' FROM validation_progress)))"), &[]).await?.try_get(0)?)
 }
 async fn restore(sql: &Connection, schema: &str) -> Result<()> {
-    sql.batch_execute(&format!("BEGIN; SET LOCAL synchronous_commit=on; UPDATE {schema}.pgderive_queries q SET
-        (format_version,plan_identity,definition,logical_time,epoch,checkpoint,checkpoint_digest)=
-        (v.format_version,v.plan_identity,v.definition,v.logical_time,v.epoch,v.checkpoint,v.checkpoint_digest)
+    sql.batch_execute(&format!(
+        "BEGIN; SET LOCAL synchronous_commit=on; UPDATE {schema}.pgderive_queries q SET
+        (plan_identity,definition,logical_time,epoch,checkpoint,checkpoint_digest)=
+        (v.plan_identity,v.definition,v.logical_time,v.epoch,v.checkpoint,v.checkpoint_digest)
         FROM validation_query v WHERE q.query_id=v.query_id;
         DELETE FROM {schema}.pgderive_progress WHERE query_id='snapshot_grouped';
         INSERT INTO {schema}.pgderive_progress SELECT * FROM validation_progress;
         DELETE FROM {schema}.pgderive_source_slots WHERE query_id='snapshot_grouped';
-        INSERT INTO {schema}.pgderive_source_slots SELECT * FROM validation_slot; COMMIT")).await?;
+        INSERT INTO {schema}.pgderive_source_slots SELECT * FROM validation_slot; COMMIT"
+    ))
+    .await?;
     Ok(())
 }

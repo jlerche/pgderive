@@ -102,7 +102,7 @@ async fn incompatible_catalog(
     plan: &crate::engine::plan::Plan,
 ) -> Result<()> {
     let mut definition = plan.definition().clone();
-    definition.revision.push_str("-incompatible");
+    definition.arrangements[0].id.push_str("-incompatible");
     let incompatible = crate::engine::plan::Plan::new(definition)?;
     ensure!(
         catalog.load_durable(sql, &incompatible).await.is_err(),

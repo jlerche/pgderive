@@ -280,7 +280,6 @@ mod tests {
         limits: Limits,
     ) -> Result<super::super::super::Relational<i64, i64>> {
         let plan = Plan::new(Definition {
-            revision: "snapshot-edges".into(),
             sources: vec![Source { id: "rows".into(), schema: "int".into() }],
             nodes: vec![
                 Node {

@@ -135,7 +135,7 @@ async fn insert(
     let identity = tx.query_one("SELECT s.system_identifier::text,c.timeline_id::bigint,(SELECT oid::bigint FROM pg_catalog.pg_database WHERE datname=current_database()),pg_catalog.gen_random_uuid()::text FROM pg_catalog.pg_control_system() s CROSS JOIN pg_catalog.pg_control_checkpoint() c",&[]).await?;
     let scope = format!("{:x}", Sha256::digest(catalog.schema.as_bytes()));
     let namespace = format!(
-        "pgderive/upload-v1/{}-{}-{}-{}-{id}-{}",
+        "pgderive/upload/{}-{}-{}-{}-{id}-{}",
         identity.try_get::<_, String>(0)?,
         identity.try_get::<_, i64>(1)?,
         identity.try_get::<_, i64>(2)?,

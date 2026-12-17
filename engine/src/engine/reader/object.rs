@@ -669,7 +669,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             return Ok(hit);
         }
         let bytes = self.encoded(leaf, mode).await?;
-        let decoded = super::compression::decode(&bytes)?;
+        let decoded = super::compression::decode_rows(&bytes, block.rows)?;
         let offsets = super::format::record_offsets(&decoded, block.rows)?;
         let proof = matches!(mode, Mode::Point | Mode::NextPoint)
             .then(|| super::cache::filter::identity(schema, leaf))
@@ -732,7 +732,7 @@ impl<K: BatchData, V: BatchData> BatchReader for ObjectBatch<K, V> {
 }
 
 pub fn valid_namespace(namespace: &str) -> bool {
-    namespace.strip_prefix("pgderive/upload-v1/").is_some_and(|suffix| {
+    namespace.strip_prefix("pgderive/upload/").is_some_and(|suffix| {
         !suffix.is_empty()
             && suffix.len() <= 160
             && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')

@@ -107,7 +107,7 @@ pub async fn validate(config: &Config) -> Result<Value> {
         .validate()?;
     let plan = program::plan(&source, &compiled).context(super::QueryValidation)?;
     tx.commit().await?;
-    Ok(json!({"version":1,"query_id":settings.query_id,"valid":true,
+    Ok(json!({"query_id":settings.query_id,"valid":true,
         "identity_scope":"configured-slot-alias","plan_identity":plan.identity(),
         "columns":columns,"source":source,"compiled":compiled}))
 }
@@ -244,7 +244,7 @@ pub async fn status(config: &Config) -> Result<Value> {
     let publication_history =
         super::health::publication_history(&tx, &native, history_observation).await?;
     tx.commit().await?;
-    Ok(json!({"version":1,"query_id":settings.query_id,"state":state,
+    Ok(json!({"query_id":settings.query_id,"state":state,
         "registration":registration,"progress":progress,"lifecycle":lifecycle,"health":health,"worker_attempt":attempt,"publication_history":publication_history}))
 }
 

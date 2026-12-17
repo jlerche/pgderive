@@ -29,7 +29,7 @@ def validator_exclusion(fixture, admin):
     environment = {**fixture.environment, 'PGAPPNAME': 'pgderive-maintenance-validator'}
     with (fixture.output/'validator.log').open('w') as log:
         validator = subprocess.Popen(fixture.pg + [
-            "SELECT pg_advisory_lock_shared(hashtextextended('pgderive-semantic-environment-v1',0)); SELECT pg_sleep(60)"],
+            "SELECT pg_advisory_lock_shared(hashtextextended('pgderive-semantic-environment',0)); SELECT pg_sleep(60)"],
             env=environment, stdout=log, stderr=log)
         try:
             for _ in range(100):

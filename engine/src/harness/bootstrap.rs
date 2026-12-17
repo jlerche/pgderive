@@ -163,7 +163,6 @@ async fn restore(
 pub(super) fn plan(contract: &Contract) -> Result<crate::engine::plan::Plan> {
     let mut definition = super::mvp::registered_plan()?.definition().clone();
     let identity = contract.digest()?;
-    definition.revision = format!("snapshot-count-sum-v1:{identity}");
     for source in &mut definition.sources {
         source.schema = format!("{}:{identity}", source.schema);
     }

@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, sync::Arc};
 type Rows = Batch<i64, Vec<i64>>;
 fn plan() -> Result<Plan> {
     Plan::new(crate::engine::tests::definition(
-        ("chain-production-v1", "vector-v1"),
+        "vector-v1",
         &["a", "b", "c"],
         [
             ("as", Kind::Source, vec!["a"]),

@@ -61,8 +61,6 @@ pub struct Arrangement {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
-    /// User-provided semantic revision (includes callback implementation changes).
-    pub revision: String,
     /// Registered source contracts.
     pub sources: Vec<Source>,
     /// Topologically ordered operators.
@@ -106,10 +104,7 @@ impl Plan {
     /// # Errors
     /// Rejects unknown/duplicate/empty registrations, cycles/order, or wrong arity.
     pub fn new(definition: Definition) -> Result<Self> {
-        ensure!(
-            !definition.revision.is_empty() && !definition.sources.is_empty(),
-            "empty plan revision/sources"
-        );
+        ensure!(!definition.sources.is_empty(), "empty plan sources");
         let mut sources = BTreeMap::new();
         for source in &definition.sources {
             ensure!(
@@ -161,7 +156,7 @@ impl Plan {
         let identity = format!("{digest:x}");
         Ok(Self { definition, identity })
     }
-    /// Stable identity, including graph structure, schema contracts and revision.
+    /// Stable identity, including graph structure and schema contracts.
     #[must_use]
     pub fn identity(&self) -> &str {
         &self.identity

@@ -79,7 +79,7 @@ impl CacheConfig {
             .with_capacity(self.disk_bytes)
             .build()?;
         let cache = HybridCache::<String, Vec<u8>>::builder()
-            .with_name("pgderive-encoded-v1")
+            .with_name("pgderive-encoded")
             .with_policy(foyer::HybridCachePolicy::WriteOnInsertion)
             .memory(self.memory_bytes)
             // Foyer retains at least one entry per shard even when overweight.

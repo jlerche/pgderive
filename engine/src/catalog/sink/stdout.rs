@@ -18,7 +18,7 @@ pub(super) fn emit(context: &Value, sql: &str, payload: &Value, occurrences: u64
 }
 fn event(context: &Value, sql: &str, payload: &Value, occurrences: u64) -> Value {
     json!({
-        "event":"sink_batch", "version":1, "status":"attempted",
+        "event":"sink_batch",  "status":"attempted",
         "context":context, "sql":sql, "parameters":[payload], "occurrences":occurrences
     })
 }

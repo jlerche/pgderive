@@ -33,7 +33,7 @@ def verify_packed_root(root, get):
     packs = {}
 
     def load(pack, global_path=False):
-        path = pack['file'] if global_path or not root['namespace'] else root['namespace']+'/'+pack['file']
+        path = pack['path'] if global_path or not root['namespace'] else root['namespace']+'/'+pack['path']
         if path in packs:
             return packs[path]
         data = get(path)
@@ -214,7 +214,7 @@ def namespace_race(output, command):
             f'SELECT now() FROM {fixture.name}.bid')+'\n[execution]'+execution)
         rejected(command, fixture, 'create', config)
         fixture.sql(f"""CREATE TABLE {fixture.name}.pgderive_worker_registration(
-            query_id text PRIMARY KEY,format_version integer NOT NULL CHECK(format_version=1),
+            query_id text PRIMARY KEY,
             logical_slot text NOT NULL UNIQUE,slot_name text NOT NULL UNIQUE,
             source jsonb NOT NULL,sink jsonb NOT NULL,plan_identity text NOT NULL,
             object_prefix text NOT NULL)""")

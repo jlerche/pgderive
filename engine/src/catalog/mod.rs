@@ -29,7 +29,7 @@ pub use sink::{Deltas, ResultColumn, Sink, SinkOutput};
 mod tests;
 
 use crate::engine::plan::Checkpoint;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use tokio_postgres::Client;
 
 /// Catalog bound to an owned `PostgreSQL` schema and a stable query name.
@@ -69,7 +69,7 @@ impl Catalog {
         sql.batch_execute(&format!(
             "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pgderive-catalog-install:{0}',0));
              CREATE TABLE IF NOT EXISTS {0}.pgderive_queries (
-                query_id text PRIMARY KEY, format_version integer NOT NULL CONSTRAINT pgderive_queries_memtable_format_check CHECK(format_version=3),
+                query_id text PRIMARY KEY,
                 plan_identity text NOT NULL, definition jsonb NOT NULL,
                 logical_time bigint NOT NULL CHECK(logical_time>=0),
                 epoch bigint NOT NULL CHECK(epoch>0),
@@ -116,11 +116,6 @@ impl Catalog {
                 PRIMARY KEY(query_id,logical_time));",
             self.schema
         )).await?;
-        sql.query(&format!(
-            "SELECT gc_candidate,gc_seen,idle_end,source_commit_at,publication_sample_at,output_key
-             FROM {0}.pgderive_protections CROSS JOIN {0}.pgderive_progress LIMIT 0",
-            self.schema
-        ), &[]).await.context("incompatible catalog layout; rebuild this development catalog before starting this version")?;
         Ok(())
     }
 }

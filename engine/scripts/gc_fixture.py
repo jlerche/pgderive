@@ -18,7 +18,7 @@ def object_url(fixture, suffix):
 
 def paged_garbage(fixture):
     object_url(fixture, '')
-    namespace = 'pgderive/upload-v1/admin-cleanup-'+fixture.name.replace('_','-')
+    namespace = 'pgderive/upload/admin-cleanup-'+fixture.name.replace('_','-')
     fixture.sql(f"INSERT INTO {fixture.name}.pgderive_protections(token,namespace,query_id,owner_fence,uploading,roots) SELECT 'gc-admin','{namespace}',query_id,fence,true,'[]'::jsonb FROM {fixture.name}.pgderive_progress LIMIT 1")
     assert fixture.sql(f"SELECT count(*) FROM {fixture.name}.pgderive_protections WHERE token='gc-admin' AND active AND uploading").strip() == '1', 'orphan fixture did not reserve an upload'
     payload = b'x'*1101
@@ -81,7 +81,7 @@ def manifest_sql(fixture, statement):
 
 def physical_prefix(fixture):
     control = authority(fixture)
-    identity = manifest_sql(fixture, f"SELECT identity::text FROM {control['schema']}.tenants WHERE tenant='{control['tenant']}'").strip()
+    identity = manifest_sql(fixture, f"SELECT identity::text FROM {control['schema']}.pgderive_tenants WHERE tenant='{control['tenant']}'").strip()
     return control['object_prefix']+'/'+identity
 
 

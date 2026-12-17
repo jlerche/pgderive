@@ -46,7 +46,10 @@ pub(in crate::worker) fn build_committed(
 pub(in crate::worker) fn committed_plan(contract: &Contract, compiled: &Compiled) -> Result<Plan> {
     Ok(committed_layout(contract, compiled)?.0)
 }
-fn committed_layout(contract: &Contract, compiled: &Compiled) -> Result<(Plan, BTreeSet<String>)> {
+pub(in crate::worker) fn committed_layout(
+    contract: &Contract,
+    compiled: &Compiled,
+) -> Result<(Plan, BTreeSet<String>)> {
     let ir = compiled.relational();
     let facts = crate::compiler::properties::Analysis::infer(contract, ir)?;
     let certified = facts.committed_statistics(ir)?;
@@ -303,13 +306,10 @@ fn declared_plan(
     contract.validate()?;
     let identity =
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(contract, compiled, certified))?));
-    // v10 reuses keyed group multiplicity for COUNT(*). Older registrations must rebuild.
-    let revision =
-        if certified.is_empty() { "relational-additive-v10" } else { "source-key-statistics-v10" };
     let Some(Node::Output { id: output, .. }) = ir.nodes.last() else {
         anyhow::bail!("relational program must end in an output node");
     };
-    let schema = |id: &str| format!("{revision}:{identity}:{id}");
+    let schema = |id: &str| format!("{identity}:{id}");
     let nodes: Vec<_> = ir.nodes.iter().map(|node| node.declaration(&schema)).collect();
     let sources = ir
         .nodes
@@ -345,13 +345,8 @@ fn declared_plan(
             node: node.clone(),
         })
         .collect();
-    let mut definition = plan::Definition {
-        revision: format!("{revision}:{identity}"),
-        sources,
-        nodes,
-        arrangements,
-        outputs: vec![output.clone()],
-    };
+    let mut definition =
+        plan::Definition { sources, nodes, arrangements, outputs: vec![output.clone()] };
     // A proven unit result cannot accumulate overflowing bag coefficients.
     // The sink still receives every projected delta, including retractions.
     if !unique_output || definition.output_path().is_none() {

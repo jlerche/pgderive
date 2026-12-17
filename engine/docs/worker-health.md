@@ -1,6 +1,6 @@
 # Worker health observations
 
-`pgderive query status` includes a versioned `health` object. The controlled
+`pgderive query status` includes a `health` object. The controlled
 release qualification exercises this interface through the owned-fixture checks
 below. Its observations do not acknowledge source WAL or advance authoritative
 progress.

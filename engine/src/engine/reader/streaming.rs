@@ -194,6 +194,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
         }
         super::work::spend(0).await;
         self.decoded.push(b'\n');
+        super::compression::predict(&mut self.decoded, self.rows.len())?;
         let decoded = &self.decoded;
         ensure!(decoded.len() <= self.limits.block_bytes, "streaming block exceeds budget");
         super::work::spend(decoded.len()).await;

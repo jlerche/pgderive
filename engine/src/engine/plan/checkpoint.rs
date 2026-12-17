@@ -19,9 +19,7 @@ pub struct Membership {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checkpoint {
-    /// Checkpoint codec version; currently one.
-    pub version: u32,
-    /// Identity covering the full registered graph and callback semantic revision.
+    /// Identity covering the full registered graph.
     pub plan_identity: String,
     /// Complete transaction-ordered query boundary.
     pub time: u64,
@@ -34,8 +32,7 @@ pub trait DurableState: super::State {
 }
 impl Checkpoint {
     pub(crate) fn new(plan: &Plan, time: u64, arrangements: Vec<Membership>) -> Result<Self> {
-        let checkpoint =
-            Self { version: 1, plan_identity: plan.identity().into(), time, arrangements };
+        let checkpoint = Self { plan_identity: plan.identity().into(), time, arrangements };
         checkpoint.validate(plan)?;
         Ok(checkpoint)
     }
@@ -45,10 +42,7 @@ impl Checkpoint {
     /// # Errors
     /// Rejects incompatible, duplicate, incomplete, or inconsistent checkpoints.
     pub fn validate(&self, plan: &Plan) -> Result<()> {
-        ensure!(
-            self.version == 1 && self.plan_identity == plan.identity(),
-            "checkpoint plan/format mismatch"
-        );
+        ensure!(self.plan_identity == plan.identity(), "checkpoint plan mismatch");
         ensure!(
             self.arrangements.len() == plan.definition().arrangements.len(),
             "checkpoint membership count mismatch"

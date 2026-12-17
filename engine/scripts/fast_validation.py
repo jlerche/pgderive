@@ -440,11 +440,12 @@ def main():
             validate_tests(output/'weight-bounds.log', {
                 'engine::trace::weight_bound_tests::signed_certificate_skips_cold_pages_but_never_proves_bag_validity',
                 'engine::trace::weight_bound_tests::uncertain_bounds_preserve_duplicates_cancellation_minimum_and_overflow'})
-            report['steps'].append(execute([binary,'engine::reader::object::tests::','--nocapture'],output,'object-format'))
+            report['steps'].append(execute([binary,'engine::reader::object::tests::','engine::reader::compression::tests::','--nocapture'],output,'object-format'))
             validate_tests(output/'object-format.log', {
+                'engine::reader::compression::tests::row_prediction_round_trips_and_rejects_malformed_frames',
                 'engine::reader::object::tests::gc_rejects_trailing_bytes_after_an_authenticated_index_pack',
                 'engine::reader::object::tests::typed_and_gc_readers_reject_plain_and_oversized_roots',
-                'engine::reader::object::tests::sole_format_rejects_old_layouts_and_plain_json',
+                'engine::reader::object::tests::malformed_packed_ranges_fail_open_and_gc_dependency_discovery',
                 'engine::reader::object::tests::declared_weight_bound_is_rechecked_for_cold_and_cached_rows'})
             report['steps'].append(execute([binary,'engine::reader::index_page_tests::','--nocapture'],output,'index-paging'))
             validate_tests(output/'index-paging.log', {

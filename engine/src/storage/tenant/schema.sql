@@ -1,17 +1,11 @@
 -- Physical locations are mutable; a logical object's identity and bytes are immutable.
-CREATE TABLE IF NOT EXISTS {schema}.version (
-    singleton boolean PRIMARY KEY CHECK(singleton),
-    version integer NOT NULL CHECK(version=1),
-    identity uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid()
-);
-INSERT INTO {schema}.version(singleton,version) VALUES(true,1) ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS {schema}.tenants (
+CREATE TABLE IF NOT EXISTS {schema}.pgderive_tenants (
     tenant text PRIMARY KEY CHECK(length(tenant) BETWEEN 1 AND 128 AND tenant ~ '^[A-Za-z0-9_.-]+$'),
     identity uuid NOT NULL UNIQUE DEFAULT pg_catalog.gen_random_uuid(),
     storage jsonb NOT NULL
 );
 CREATE TABLE IF NOT EXISTS {schema}.catalogs (
-    tenant text NOT NULL REFERENCES {schema}.tenants(tenant),
+    tenant text NOT NULL REFERENCES {schema}.pgderive_tenants(tenant),
     catalog uuid NOT NULL,
     source jsonb NOT NULL,
     prefix text NOT NULL,
@@ -22,13 +16,13 @@ CREATE TABLE IF NOT EXISTS {schema}.catalogs (
 -- even if a canceled provider PUT completes after physical deletion.
 CREATE TABLE IF NOT EXISTS {schema}.owners (
     id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
-    tenant text NOT NULL REFERENCES {schema}.tenants(tenant),
+    tenant text NOT NULL REFERENCES {schema}.pgderive_tenants(tenant),
     active boolean NOT NULL DEFAULT true,
     UNIQUE(tenant,id)
 );
 CREATE TABLE IF NOT EXISTS {schema}.packs (
     id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
-    tenant text NOT NULL REFERENCES {schema}.tenants(tenant),
+    tenant text NOT NULL REFERENCES {schema}.pgderive_tenants(tenant),
     owner uuid NOT NULL REFERENCES {schema}.owners(id),
     path text NOT NULL UNIQUE,
     length bigint NOT NULL CHECK(length>0),

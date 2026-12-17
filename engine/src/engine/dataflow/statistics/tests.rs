@@ -180,9 +180,9 @@ async fn ordered_statistics_coalesce_past_the_first_pin_budget() -> Result<()> {
     };
     use std::sync::atomic::Ordering;
     let store = Arc::new(Store::unpaced());
-    let initial = Batch::from_updates((0..4096_i64).map(|k| ((Some(k), vec![1, 1, k * k]), 1)))?;
+    let initial = Batch::from_updates((0..8192_i64).map(|k| ((Some(k), vec![1, 1, k * k]), 1)))?;
     let root = ObjectBatch::write(store.clone(), &initial, "waves", 128).await?;
-    let keys = (0..4096_i64).step_by(128);
+    let keys = (0..8192_i64).step_by(128);
     let input = TimedBatch {
         time: 2,
         batch: Batch::from_updates(keys.clone().map(|k| ((Some(k), (k, Some(1))), 1)))?,

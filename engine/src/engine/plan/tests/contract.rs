@@ -53,7 +53,6 @@ fn definition() -> Definition {
         },
     ];
     Definition {
-        revision: "chain-v1".into(),
         sources: ["as", "bs", "cs"]
             .into_iter()
             .map(|id| Source { id: id.into(), schema: "i64-v1".into() })
@@ -82,7 +81,7 @@ fn registrations_are_checked_and_semantic_changes_change_identity() -> Result<()
     let plan = Plan::new(valid.clone())?;
     assert_eq!(plan.identity(), Plan::new(valid.clone())?.identity());
     let mut changed = valid.clone();
-    changed.revision = "chain-v2".into();
+    changed.arrangements[0].id.push_str("-different");
     assert_ne!(plan.identity(), Plan::new(changed)?.identity());
     let mut invalid = valid.clone();
     invalid.nodes[3].inputs[0] = "abc".into();

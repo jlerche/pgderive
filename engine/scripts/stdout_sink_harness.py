@@ -36,7 +36,7 @@ def batches(output, label):
 
 def replay(fixture, events):
     for event in events:
-        assert event['version'] == 1 and event['status'] == 'attempted'
+        assert event['status'] == 'attempted'
         context = event['context']
         assert context['schema'] == fixture.name and context['table'] == 'groups'
         assert [column['name'] for column in context['columns']] == ['key', 'number']
@@ -63,8 +63,8 @@ def qualify(output, command):
         worker.event('published', minimum_time=ready['time']+1)
         worker.finish(graceful=True)
         changed = batches(output, 'initial')[len(initial):]
-        assert any('sink-delete-v1' in event['sql'] for event in changed)
-        assert any('sink-insert-v1' in event['sql'] for event in changed)
+        assert any('sink-delete' in event['sql'] for event in changed)
+        assert any('sink-insert' in event['sql'] for event in changed)
         replay(fixture, changed)
         fixture.verify()
         prior = fixture.sql(f'SELECT to_jsonb(p) FROM {fixture.name}.pgderive_progress p')

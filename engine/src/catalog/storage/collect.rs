@@ -282,8 +282,8 @@ async fn candidates(
     Ok(Sweep { candidates, next: page.page_token, scanned, surviving })
 }
 fn listed_namespace(path: &str) -> Option<String> {
-    let id = path.strip_prefix("pgderive/upload-v1/")?.split('/').next()?;
-    Some(format!("pgderive/upload-v1/{id}"))
+    let id = path.strip_prefix("pgderive/upload/")?.split('/').next()?;
+    Some(format!("pgderive/upload/{id}"))
 }
 async fn finish(
     tx: &Transaction<'_>,

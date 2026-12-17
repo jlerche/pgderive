@@ -23,7 +23,7 @@ fn settings(resident_entries: usize, contributions: usize) -> Settings {
 fn unary(operator: Operator<i64, i64>, options: &Settings) -> Result<Relational<i64, i64>> {
     let kind = operator.kind();
     let plan = Plan::new(crate::engine::tests::definition(
-        ("work-scope-v1", "i64"),
+        "i64",
         &["s"],
         [("s", Kind::Source, vec!["s"]), ("p", Kind::Project, vec!["s"]), ("q", kind, vec!["p"])],
         &[("p", "p"), ("q", "q")],
@@ -116,7 +116,7 @@ async fn unchanged_ordered_outputs_still_charge_complete_epoch_contributions() -
 
 fn joined(options: &Settings) -> Result<Relational<i64, i64>> {
     let plan = Plan::new(crate::engine::tests::definition(
-        ("join-work-scope-v1", "i64"),
+        "i64",
         &["l", "r"],
         [
             ("l", Kind::Source, vec!["l"]),

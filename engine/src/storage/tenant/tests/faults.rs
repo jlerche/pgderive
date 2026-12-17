@@ -2,7 +2,7 @@ use super::super::upload::{Chunk, Owner};
 use super::*;
 
 pub(super) async fn terminal_delete(f: &Fixture) -> Result<()> {
-    let path = "pgderive/upload-v1/deleted/pgderive/pack/a";
+    let path = "pgderive/upload/deleted/pgderive/pack/a";
     f.put(0, path, vec![1; 100]).await?;
     f.store(0).delete(&Path::from(path)).await?;
     ensure!(f.put(0, path, vec![1; 100]).await.is_err(), "deleted logical object resurrected");
@@ -10,7 +10,7 @@ pub(super) async fn terminal_delete(f: &Fixture) -> Result<()> {
         f.store(0).head(&Path::from(path)).await.is_err(),
         "deleted logical object remained visible"
     );
-    let unknown = "pgderive/upload-v1/never-created/pgderive/pack/x";
+    let unknown = "pgderive/upload/never-created/pgderive/pack/x";
     f.store(0).delete(&Path::from(unknown)).await?;
     ensure!(
         f.put(0, unknown, vec![2; 100]).await.is_err(),
@@ -34,7 +34,7 @@ pub(super) async fn late_put(f: &Fixture) -> Result<()> {
         .await?;
     let chunk = Chunk {
         catalog: f.catalogs[0].clone(),
-        name: "pgderive/upload-v1/late/pgderive/pack/x".into(),
+        name: "pgderive/upload/late/pgderive/pack/x".into(),
         bytes: Bytes::from_static(bytes),
         checksum: super::super::checksum(bytes),
     };
@@ -66,7 +66,7 @@ pub(super) async fn ambiguous_mapping_commit(f: &Fixture) -> Result<()> {
             PutOptions::from(PutMode::Create),
         )
         .await?;
-    let name = "pgderive/upload-v1/uncertain/pgderive/batch/root";
+    let name = "pgderive/upload/uncertain/pgderive/batch/root";
     let chunk = Chunk {
         catalog: f.catalogs[1].clone(),
         name: name.into(),
@@ -86,7 +86,7 @@ pub(super) async fn ambiguous_mapping_commit(f: &Fixture) -> Result<()> {
 }
 pub(super) async fn tenant_isolation(f: &Fixture) -> Result<()> {
     let foreign = Catalog { tenant: "bob".into(), catalog: f.catalogs[0].catalog.clone() };
-    let name = "pgderive/upload-v1/healthy/pgderive/pack/b";
+    let name = "pgderive/upload/healthy/pgderive/pack/b";
     ensure!(
         f.group
             .put(foreign.clone(), name.into(), Bytes::from_static(b"wrong tenant").into())

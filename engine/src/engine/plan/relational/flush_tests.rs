@@ -5,7 +5,7 @@ use object_store::memory::InMemory;
 
 pub(super) type Query = Relational<i64, Vec<i64>>;
 async fn freeze(query: &mut Query) -> Result<FrozenFlush<i64, Vec<i64>>> {
-    query.capture_flush("pgderive/upload-v1/frozen-test".into()).await
+    query.capture_flush("pgderive/upload/frozen-test".into()).await
 }
 
 pub(super) fn settings() -> Settings {
@@ -184,7 +184,7 @@ async fn sibling_uploads_share_fuel_and_rebase_after_foreground_progress() -> Re
         captured.trace("abc")?.materialize().await?
     );
     let mut upload =
-        Box::pin(query.capture_flush("pgderive/upload-v1/retry-siblings".into()).await?.upload());
+        Box::pin(query.capture_flush("pgderive/upload/retry-siblings".into()).await?.upload());
     poll_fn(|cx| match upload.as_mut().poll(cx) {
         Poll::Pending => Poll::Ready(Ok(())),
         Poll::Ready(_) => {

@@ -51,14 +51,11 @@ async fn two_query_workers_pack_independent_arrangements_and_recover() -> Result
         tick(&mut query, 1, 2).await?;
         // Reproduce the old arrangement-local production flush, using precisely
         // the same traces, codec and writers rather than an arithmetic baseline.
-        flush_individually(&query, &format!("pgderive/upload-v1/{worker}-baseline")).await?;
+        flush_individually(&query, &format!("pgderive/upload/{worker}-baseline")).await?;
         let baseline = store.puts.load(Ordering::SeqCst);
         baseline_puts += baseline;
-        let uploaded = query
-            .capture_flush(format!("pgderive/upload-v1/{worker}-packed"))
-            .await?
-            .upload()
-            .await?;
+        let uploaded =
+            query.capture_flush(format!("pgderive/upload/{worker}-packed")).await?.upload().await?;
         let packed = store.puts.load(Ordering::SeqCst) - baseline;
         packed_puts += packed;
         assert!(packed < baseline, "packing must reduce real PUT attempts: {packed} >= {baseline}");

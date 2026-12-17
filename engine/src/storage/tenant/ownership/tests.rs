@@ -4,7 +4,6 @@ use anyhow::Context as _;
 
 fn owner(tenant: &str) -> Owner {
     Owner::Catalog {
-        version: 1,
         tenant_id: tenant.into(),
         cluster: "cluster".into(),
         database: 1,
@@ -36,7 +35,7 @@ async fn parent_and_descendant_claims_have_exactly_one_winner() -> Result<()> {
     let store = Store::unpaced();
     let path = Path::from(".pgderive-ownership/test.json");
     let catalog = owner("alice");
-    let branch = Owner::Branch { version: 1, prefix: "shared/root".into() };
+    let branch = Owner::Branch { prefix: "shared/root".into() };
     let (left, right) = tokio::join!(
         claim_marker(&store, &path, &catalog, None),
         claim_marker(&store, &path, &branch, None)

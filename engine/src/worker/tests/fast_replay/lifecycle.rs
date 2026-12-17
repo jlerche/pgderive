@@ -128,7 +128,7 @@ impl Lifecycle {
     }
     async fn capture(&mut self, query: &mut program::relational::Query) -> Result<()> {
         ensure!(self.pending.is_none(), "replay upload already pending");
-        let namespace = format!("pgderive/upload-v1/replay-{}", query.time());
+        let namespace = format!("pgderive/upload/replay-{}", query.time());
         self.pending = Some(Pending {
             task: tokio::spawn(query.capture_flush(namespace).await?.upload()),
             source_rows: self.report.source_rows,

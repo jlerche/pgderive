@@ -52,8 +52,6 @@ pub(super) enum Node<T> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Root<T> {
-    // Reject roots with writer-local pack ordinals before any lazy traversal.
-    #[serde(rename = "codec")]
     pub(super) schema: String,
     pub(super) pack: Option<Pack>,
     pub(super) node: Option<Address<T>>,

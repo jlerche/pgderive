@@ -30,7 +30,6 @@ struct Base {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
-    version: u32,
     base: Base,
     active: Option<Generation>,
     pending: Option<Generation>,
@@ -54,7 +53,6 @@ pub(super) struct Resolved {
 impl State {
     fn original(config: &Config, settings: &Settings) -> Self {
         Self {
-            version: 1,
             base: Base::new(config, settings),
             active: Some(Generation::original(config, settings)),
             pending: None,
@@ -145,10 +143,7 @@ async fn read(sql: &(impl GenericClient + Sync), settings: &Settings) -> Result<
     };
     ensure!(row.try_get::<_, i32>(1)? <= 196_608, "lifecycle metadata limit exceeded");
     let state: State = serde_json::from_value(row.try_get(0)?)?;
-    ensure!(
-        state.version == 1 && state.retired.len() <= 128,
-        "unsupported lifecycle version or generation count"
-    );
+    ensure!(state.retired.len() <= 128, "too many retired generations");
     if let Some(removal) = &state.removal {
         removal.validate()?;
     }

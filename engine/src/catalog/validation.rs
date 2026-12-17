@@ -78,8 +78,7 @@ pub(super) fn statement(schema: &str, marker: &str) -> String {
             ), p AS MATERIALIZED (
                 SELECT p.* FROM {schema}.pgderive_progress p CROSS JOIN q
                 WHERE p.query_id=q.query_id FOR UPDATE OF p
-            ) SELECT q.format_version=3
-                AND pg_catalog.jsonb_send(jsonb_build_array(q.plan_identity,q.definition,q.logical_time,q.epoch,q.checkpoint,q.checkpoint_digest))=pg_catalog.jsonb_send($2)
+            ) SELECT pg_catalog.jsonb_send(jsonb_build_array(q.plan_identity,q.definition,q.logical_time,q.epoch,q.checkpoint,q.checkpoint_digest))=pg_catalog.jsonb_send($2)
                 AND pg_catalog.jsonb_send(p.binding)=pg_catalog.jsonb_send($3)
                 AND jsonb_build_array(p.sink_table,p.fence,p.commit_lsn::text,p.end_lsn::text,p.xid,p.checkpoint_lsn::text,p.published_time,p.idle_end::text)=$4
                 AND EXISTS(SELECT 1 FROM {schema}.pgderive_source_slots s

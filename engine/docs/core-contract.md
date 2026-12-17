@@ -65,7 +65,7 @@ All three slices are implemented as semantic baselines, including a fixed
 trace-backed join/filter/grouped-count graph with atomic local root publication.
 Object-backed replay, signed bag oracles, SQL comparisons, failure/retry checks
 and physical-compaction races cover that graph. Readers use a
-versioned JSON codec with explicit schema/ordering requirements; local trace
+JSON codec with explicit schema/ordering requirements; local trace
 visibility is not durable catalog publication. Object writes alone do
 not commit logical state. The composed grouped-join engine now publishes object PUTs followed by one
 PostgreSQL transaction containing membership, result changes and source progress.

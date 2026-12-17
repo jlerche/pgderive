@@ -49,7 +49,7 @@ impl Manifest {
             let owned: bool = tx
                 .query_one(
                     "SELECT to_regclass($1) IS NOT NULL",
-                    &[&format!("{}.version", config.schema)],
+                    &[&format!("{}.pgderive_tenants", config.schema)],
                 )
                 .await?
                 .try_get(0)?;
@@ -62,14 +62,6 @@ impl Manifest {
             tx.batch_execute(&format!("CREATE SCHEMA {}", config.schema)).await?;
         }
         tx.batch_execute(&format!(include_str!("schema.sql"), schema = config.schema)).await?;
-        let version: i32 = tx
-            .query_one(
-                &format!("SELECT version FROM {}.version WHERE singleton", config.schema),
-                &[],
-            )
-            .await?
-            .try_get(0)?;
-        ensure!(version == 1, "unsupported tenant storage manifest version");
         tx.commit().await.context("manifest installation COMMIT uncertain")?;
         drop(sql);
         Ok(Arc::new(Self { config, pool }))
@@ -79,7 +71,7 @@ impl Manifest {
         let tx = sql.connection()?.transaction().await?;
         tx.execute(
             &format!(
-                "INSERT INTO {}.tenants(tenant,storage) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                "INSERT INTO {}.pgderive_tenants(tenant,storage) VALUES($1,$2) ON CONFLICT DO NOTHING",
                 self.config.schema
             ),
             &[&tenant, storage],
@@ -88,7 +80,7 @@ impl Manifest {
         let row = tx
             .query_one(
                 &format!(
-                    "SELECT identity::text,storage FROM {}.tenants WHERE tenant=$1",
+                    "SELECT identity::text,storage FROM {}.pgderive_tenants WHERE tenant=$1",
                     self.config.schema
                 ),
                 &[&tenant],

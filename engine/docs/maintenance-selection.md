@@ -43,12 +43,6 @@ existing maintenance service ledger.
 Extent metadata is immutable and shared through `Arc`; mutation for preparing
 fences uses copy-on-write. Resident accounting includes the allocated span.
 
-The required authenticated field is a **hard physical format cutover**. Both
-worker plan revision families are now v4. Existing registrations require an
-explicit view rebuild before deployment; there is no old-format reader or
-migration adapter. Catalog table format is unchanged. New code and old code must
-not be alternated against the same state.
-
 ## Durability and evidence
 
 Selection only chooses physical work. Source transaction assembly, complete

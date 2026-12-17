@@ -10,7 +10,6 @@ use anyhow::Result;
 
 pub(in crate::catalog) fn fixture() -> Result<(Plan, Writer)> {
     let plan = Plan::new(Definition {
-        revision: "registered".into(),
         sources: vec![Source { id: "rows".into(), schema: "row".into() }],
         nodes: vec![Node {
             id: "source".into(),
@@ -26,19 +25,12 @@ pub(in crate::catalog) fn fixture() -> Result<(Plan, Writer)> {
         outputs: vec!["source".into()],
     })?;
     let checkpoint = Checkpoint {
-        version: 1,
         plan_identity: plan.identity().into(),
         time: 1,
         arrangements: vec![Membership {
             id: "rows".into(),
             schema: "row".into(),
-            trace: Manifest {
-                version: 2,
-                time: 1,
-                generation: 1,
-                objects: vec![],
-                cohorts: vec![],
-            },
+            trace: Manifest { time: 1, generation: 1, objects: vec![], cohorts: vec![] },
         }],
     };
     let boundary = Durable {

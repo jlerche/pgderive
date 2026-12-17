@@ -179,7 +179,6 @@ mod tests {
             stored: Stored {
                 epoch: 1,
                 checkpoint: Checkpoint {
-                    version: 1,
                     plan_identity: "replay-test".into(),
                     time: 1,
                     arrangements: vec![],

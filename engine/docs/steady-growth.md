@@ -14,7 +14,7 @@ accumulated. A fixed number of tiny checkpoints therefore caused a rewrite
 proportional to retained state. Root count also confused a multipack upload with
 several independently accumulated deltas.
 
-Trace manifest v2 stores coarse logical-run grouping as consecutive root counts.
+The trace manifest stores coarse logical-run grouping as consecutive root counts.
 Eight similarly sized logical runs can be merged without reading larger runs.
 Resident row counts select tiers without storage requests. Restarts and rebasing
 preserve grouping, full-tuple signed weights and duplicate root occurrences.

@@ -62,5 +62,5 @@ pub(super) async fn cache_scope(
         )
         .await?
         .try_get(0)?;
-    Ok(serde_json::to_string(&("tenant-catalog-v1", &settings.tenant_id, catalog))?)
+    Ok(serde_json::to_string(&(&settings.tenant_id, catalog))?)
 }

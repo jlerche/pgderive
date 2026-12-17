@@ -11,11 +11,11 @@ async fn replacement_root_authenticates_data_in_an_older_upload_namespace() -> R
         store.clone(),
         &batch,
         schema,
-        ("pgderive/upload-v1/source-location", 2),
+        ("pgderive/upload/source-location", 2),
     )
     .await?;
     let original = ObjectBatch::<i64, i64>::open(store.clone(), source.clone(), schema).await?;
-    let namespace = "pgderive/upload-v1/replacement-location";
+    let namespace = "pgderive/upload/replacement-location";
     // Renumbering a writer-local slot must not change immutable content.
     let pack = original.leaf(0).await?.pack;
     let blocks = original.test_blocks().await?.into_iter().map(|block| (1, block)).collect();
@@ -35,7 +35,7 @@ async fn replacement_root_authenticates_data_in_an_older_upload_namespace() -> R
     assert!(
         replacement_dependencies
             .iter()
-            .all(|path| path.starts_with("pgderive/upload-v1/source-location/"))
+            .all(|path| path.starts_with("pgderive/upload/source-location/"))
     );
     store.delete(&Path::from(source.path())).await?;
     let reopened =

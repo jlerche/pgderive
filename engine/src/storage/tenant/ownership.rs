@@ -11,11 +11,9 @@ const MARKERS: &str = ".pgderive-ownership";
 #[serde(tag = "kind", deny_unknown_fields)]
 enum Owner {
     Branch {
-        version: u8,
         prefix: String,
     },
     Catalog {
-        version: u8,
         tenant_id: String,
         cluster: String,
         database: u32,
@@ -37,7 +35,6 @@ pub(super) async fn claim(
     let row=session.connection()?.query_one("SELECT s.system_identifier::text,(SELECT oid FROM pg_database WHERE datname=current_database()) FROM pg_control_system() s",&[]).await?;
     drop(session);
     let owner = Owner::Catalog {
-        version: 1,
         tenant_id: tenant.into(),
         cluster: row.try_get(0)?,
         database: row.try_get(1)?,
@@ -58,7 +55,7 @@ pub(super) async fn claim(
         let expected = if index + 1 == parts.len() {
             &owner
         } else {
-            &Owner::Branch { version: 1, prefix: prefix.clone() }
+            &Owner::Branch { prefix: prefix.clone() }
         };
         let existing = read(base.as_ref(), &marker).await?;
         if matches!(expected, Owner::Catalog { .. }) && existing.is_none() {

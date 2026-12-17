@@ -30,7 +30,7 @@ async fn selective_compaction_preserves_single_roots_and_only_writes_multirun_st
     let one = Entry { schema: "selective-compaction-v1".into(), trace: singleton };
     let many = Entry { schema: "selective-compaction-v1".into(), trace: multiple };
     let before = store.list(None).try_collect::<Vec<_>>().await?;
-    let scoped = writer.clone().with_namespace("pgderive/upload-v1/selective-compaction-test");
+    let scoped = writer.clone().with_namespace("pgderive/upload/selective-compaction-test");
     let unchanged = compact_entry(&one, &scoped).await?;
     let compacted = compact_entry(&many, &scoped).await?;
     assert_eq!(unchanged.trace.manifest()?, one.trace.manifest()?);

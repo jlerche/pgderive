@@ -14,7 +14,7 @@ use std::sync::{
 type Projection = Project<i64, i64, i64, i64>;
 fn plan() -> Result<Plan> {
     Plan::new(crate::engine::tests::definition(
-        ("retained-partition-test-v1", "i64-v1"),
+        "i64-v1",
         &["source"],
         [
             ("source", Kind::Source, vec!["source"]),

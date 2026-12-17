@@ -315,7 +315,6 @@ pub(super) fn registered_plan() -> Result<crate::engine::plan::Plan> {
         ("output", Kind::Project, vec!["sums"]),
     ];
     Plan::new(Definition {
-        revision: "mvp-relational-count-sum-v1".into(),
         sources: vec![
             Source { id: "auctions".into(), schema: "auction".into() },
             Source { id: "bids".into(), schema: "bid".into() },

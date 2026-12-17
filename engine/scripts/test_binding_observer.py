@@ -34,13 +34,13 @@ class BindingObserverTests(unittest.TestCase):
     def test_sink_observer_counts_executions_without_classifying_user_values(self):
         from sink_observer import category
         observer = BindingObserver(category)
-        marker = b'/* pgderive:sink-delete-v1 */ WITH decoded AS MATERIALIZED (...) DELETE FROM owned.results'
+        marker = b'/* pgderive:sink-delete */ WITH decoded AS MATERIALIZED (...) DELETE FROM owned.results'
         self.assertIsNone(observer.observe(b'P', b's\0'+marker+b'\0\0\0'))
         self.assertIsNone(observer.observe(b'B', b'p\0s\0private payload'))
         self.assertEqual(observer.observe(b'E', b'p\0'+struct.pack('!I',0)), 'delete')
         self.assertEqual(observer.observe(b'E', b'p\0'+struct.pack('!I',0)), 'delete')
-        self.assertIsNone(category(b'SELECT 1 /* pgderive:sink-delete-v1 */'))
-        self.assertEqual(category(b'/* pgderive:sink-insert-v1 */ INSERT INTO owned.results'), 'insert')
+        self.assertIsNone(category(b'SELECT 1 /* pgderive:sink-delete */'))
+        self.assertEqual(category(b'/* pgderive:sink-insert */ INSERT INTO owned.results'), 'insert')
 
     def test_removed_per_row_sink_sql_is_not_classified(self):
         from sink_observer import category

@@ -1,8 +1,8 @@
 use super::*;
 
 pub(super) async fn packed_relocation(f: &Fixture) -> Result<()> {
-    let a = "pgderive/upload-v1/packed-a/pgderive/pack/a";
-    let b = "pgderive/upload-v1/packed-b/pgderive/batch/b";
+    let a = "pgderive/upload/packed-a/pgderive/pack/a";
+    let b = "pgderive/upload/packed-b/pgderive/batch/b";
     let puts = f.physical.puts.load(Ordering::SeqCst);
     let (left, right) = tokio::join!(f.put(0, a, vec![7; 65536]), f.put(1, b, vec![9; 8192]));
     left?;
@@ -32,7 +32,7 @@ pub(super) async fn packed_relocation(f: &Fixture) -> Result<()> {
     ensure!(!collecting.is_finished(), "collector ignored a pinned physical location");
     tokio::time::timeout(
         Duration::from_secs(1),
-        f.put(0, "pgderive/upload-v1/unblocked/pgderive/pack/healthy", vec![13; 128]),
+        f.put(0, "pgderive/upload/unblocked/pgderive/pack/healthy", vec![13; 128]),
     )
     .await
     .context("pinned collection blocked healthy uploads")??;
@@ -89,7 +89,7 @@ async fn wait_for_relocation(f: &Fixture, puts: usize) -> Result<()> {
 
 pub(super) async fn range_and_integrity(f: &Fixture) -> Result<()> {
     use crate::storage::PageStore as _;
-    let name = "pgderive/upload-v1/integrity/pgderive/pack/x";
+    let name = "pgderive/upload/integrity/pgderive/pack/x";
     f.put(0, name, (0_u8..100).collect()).await?;
     let store = f.store(0);
     let path = Path::from(name);
@@ -111,7 +111,7 @@ pub(super) async fn range_and_integrity(f: &Fixture) -> Result<()> {
         matches!(result, Err(object_store::Error::Precondition { .. })),
         "conditional GET ignored immutable identity"
     );
-    let page = store.page("pgderive/upload-v1/integrity/", None, 1).await?;
+    let page = store.page("pgderive/upload/integrity/", None, 1).await?;
     ensure!(page.result.objects == vec![head], "catalog listing metadata mismatch");
     let location =
         f.manifest.lookup(&f.catalogs[0], name).await?.context("integrity mapping absent")?;
@@ -130,7 +130,7 @@ pub(super) async fn range_and_integrity(f: &Fixture) -> Result<()> {
 pub(super) async fn cancelled_shutdown(f: &Fixture) -> Result<()> {
     let group = f.group.clone();
     let catalog = f.catalogs[0].clone();
-    let name = "pgderive/upload-v1/shutdown/pgderive/pack/x";
+    let name = "pgderive/upload/shutdown/pgderive/pack/x";
     let putting = tokio::spawn(async move {
         group
             .put(catalog, name.into(), Bytes::from_static(b"drain after cancellation").into())
@@ -155,7 +155,7 @@ pub(super) async fn cancelled_shutdown(f: &Fixture) -> Result<()> {
     Ok(())
 }
 pub(super) async fn cancelled_contributor(f: &Fixture) -> Result<()> {
-    let name = "pgderive/upload-v1/cancelled/pgderive/pack/a";
+    let name = "pgderive/upload/cancelled/pgderive/pack/a";
     let group = f.group.clone();
     let catalog = f.catalogs[0].clone();
     let cancelled = tokio::spawn(async move {
@@ -166,7 +166,7 @@ pub(super) async fn cancelled_contributor(f: &Fixture) -> Result<()> {
         ensure!(tokio::time::Instant::now() < deadline, "contributor was not admitted");
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    let healthy = f.put(1, "pgderive/upload-v1/healthy/pgderive/pack/b", vec![42; 128]);
+    let healthy = f.put(1, "pgderive/upload/healthy/pgderive/pack/b", vec![42; 128]);
     cancelled.abort();
     healthy.await?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

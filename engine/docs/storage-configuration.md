@@ -64,19 +64,23 @@ The pinned S3 adapter implements even a singleton `delete()` as a bulk-delete
 POST. An actual-adapter local HTTP fixture measures 513 singleton POSTs versus
 three batches of 256, 256 and one path. Its partial-error retry deletes all keys,
 including 255 keys already removed by the first attempt. This measures request
-amplification, not cloud latency or capacity. The durable object format is unchanged.
+amplification, not cloud latency or capacity.
 
 Immutable blocks store canonical full-tuple weighted rows, compressed independently
 with Zstd level 6 per block. Each compact JSON row starts with an ASCII record
 separator (0x1e). One line feed ends the block. The encoder escapes control
 characters inside strings. Framing costs one byte per row plus one per block.
-The reader checks boundaries and the declared row count before deserializing
+Before compression, the writer replaces the first separator with a mode byte.
+Mode 0 leaves the remaining bytes intact. Mode 1 applies to equal-width rows
+when more than half the bytes match the previous row at the same position.
+Each row after the first stores byte differences modulo 256, including its
+separator. The final line feed stays unchanged. The reader restores separators
+and accumulates differences in place after decompression. It checks boundaries and the declared row count before deserializing
 rows. Only a previously verified block can use direct point lookup. The writer targets 16 KiB decoded JSON per block and packs
 compressed blocks into `pgderive/pack/<sha256>` objects, targeting 4 MiB per
 pack. A root at `pgderive/batch/<sha256>` is a single Zstd frame containing
 JSON. Its digest covers the stored frame. Reads and garbage collection verify the
-digest before decoding. The required root field `codec` identifies the tuple schema.
-Rebuild state written with the old `schema` field before starting this version.
+digest before decoding. The required root field `schema` identifies the tuple schema.
 Pack numbers exist only during writing. Each leaf records the resolved pack
 location, so renumbering a writer’s packs cannot change the stored digest.
 The root holds an inline leaf or points to a paged index
@@ -107,21 +111,16 @@ Copies are limited to three times the new payload in the pending pack.
 No additional data GET or PUT is scheduled for the copy. The new index records
 the actual location, and collection still follows published root membership.
 
-Worker plans use revision v10. Keyed groups store unfiltered `COUNT(*)` in
-the group multiplicity. SQL keys store nullable strings directly.
-Older registrations must rebuild. There is
-no reader for the previous JSON row array format. Pack descriptors contain the canonical path and
+Pack descriptors contain the canonical path and
 size. The final path component is the SHA-256 digest. A separate digest field
 is rejected. Inline leaves fit within 16 KiB of decoded metadata and the
 configured root limit. External leaves describe up to 64 blocks so nearby
 probes can share a single read. Branches retain up to 16 children.
-Readers capped at 16 or 32 blocks reject wider leaves. Rebuild
-affected state before rolling back to those readers. A bounded root GET
+A bounded root GET
 verifies both the full object size and the returned range before verifying
 the checksum.
 
-Bootstrap into a fresh owned prefix and retire old objects separately.
-The collector cannot traverse v5 pack descriptors or uncompressed roots.
+Use fresh catalog and manifest schemas and a fresh top-level object prefix for development fixtures. Ownership checks include every ancestor of the configured prefix.
 
 Decoded JSON is capped at 8 MiB per block or root,
 stored packs at 8 MiB + 64 KiB, and Zstd frames/windows are checked before rows

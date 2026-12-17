@@ -115,12 +115,12 @@ pub(super) fn statement(table: &str, layout: &Layout, positive: bool) -> String 
     );
     if positive {
         return format!(
-            "/* pgderive:sink-insert-v1 */ {decoded} INSERT INTO {table}({}) SELECT {} FROM decoded CROSS JOIN LATERAL pg_catalog.generate_series(1::bigint,decoded.n)",
+            "/* pgderive:sink-insert */ {decoded} INSERT INTO {table}({}) SELECT {} FROM decoded CROSS JOIN LATERAL pg_catalog.generate_series(1::bigint,decoded.n)",
             layout.names, layout.values
         );
     }
     format!(
-        "/* pgderive:sink-delete-v1 */ {decoded}, keyed AS MATERIALIZED (SELECT {} AS representation,{} AS bucket,n FROM decoded), requested AS MATERIALIZED (SELECT representation,pg_catalog.min(bucket) AS bucket,pg_catalog.sum(n)::bigint AS n FROM keyed GROUP BY representation), selected AS MATERIALIZED (SELECT hit.ctid FROM requested r CROSS JOIN LATERAL (SELECT d.ctid FROM {table} d WHERE {}=r.bucket AND {}=r.representation LIMIT r.n FOR UPDATE) hit) DELETE FROM {table} d USING selected WHERE d.ctid=selected.ctid",
+        "/* pgderive:sink-delete */ {decoded}, keyed AS MATERIALIZED (SELECT {} AS representation,{} AS bucket,n FROM decoded), requested AS MATERIALIZED (SELECT representation,pg_catalog.min(bucket) AS bucket,pg_catalog.sum(n)::bigint AS n FROM keyed GROUP BY representation), selected AS MATERIALIZED (SELECT hit.ctid FROM requested r CROSS JOIN LATERAL (SELECT d.ctid FROM {table} d WHERE {}=r.bucket AND {}=r.representation LIMIT r.n FOR UPDATE) hit) DELETE FROM {table} d USING selected WHERE d.ctid=selected.ctid",
         layout.identity, layout.bucket, layout.target_bucket, layout.target_identity
     )
 }

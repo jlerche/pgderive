@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(query[2], 2);
         assert_eq!(query[3], writer.boundary.stored.epoch);
         let mut definition = plan.definition().clone();
-        definition.revision.push_str("-different");
+        definition.arrangements[0].id.push_str("-different");
         assert!(writer.metadata.refresh(&Plan::new(definition)?, &writer.boundary).is_err());
         Ok(())
     }

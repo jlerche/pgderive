@@ -2,7 +2,7 @@
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use tokio_postgres::{Client, GenericClient};
-const LOCK: &str = "pgderive-semantic-environment-v1";
+const LOCK: &str = "pgderive-semantic-environment";
 const TABLE: &str = "pgderive_environment.revision";
 
 /// Hold a shared session lease before taking any initialization snapshots.
@@ -76,7 +76,7 @@ pub async fn change(sql: &mut Client, begin: bool) -> Result<Value> {
     let row = tx
         .query_one("SELECT epoch,pending FROM pgderive_environment.revision WHERE singleton", &[])
         .await?;
-    let result = json!({"version":1,"revision":row.try_get::<_,i64>(0)?,"pending":row.try_get::<_,bool>(1)?,"scope":"database","requires":"explicit rebuild of pre-maintenance registrations"});
+    let result = json!({"revision":row.try_get::<_,i64>(0)?,"pending":row.try_get::<_,bool>(1)?,"scope":"database","requires":"explicit rebuild of pre-maintenance registrations"});
     tx.commit().await?;
     Ok(result)
 }

@@ -41,7 +41,7 @@ pub(super) async fn verify_recovery_retention(
         group
             .put(
                 catalog,
-                "pgderive/upload-v1/reap-failure/pgderive/pack/a".into(),
+                "pgderive/upload/reap-failure/pgderive/pack/a".into(),
                 bytes::Bytes::from_static(b"failed uploader").into()
             )
             .await

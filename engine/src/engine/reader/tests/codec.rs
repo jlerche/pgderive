@@ -43,11 +43,7 @@ async fn gc_rejects_trailing_bytes_after_an_authenticated_index_pack() -> Result
 #[tokio::test]
 async fn typed_and_gc_readers_reject_plain_and_oversized_roots() -> Result<()> {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-    let plain = br#"{"codec":"tuple","pack":null,"node":null,"inline":null}"#.to_vec();
-    let old = root(&store, br#"{"schema":"tuple","pack":null,"node":null,"inline":null}"#.to_vec())
-        .await?;
-    assert!(ObjectBatch::<i64, i64>::open(store.clone(), old.clone(), "tuple").await.is_err());
-    assert!(old.dependencies(&store).await.is_err());
+    let plain = br#"{"schema":"tuple","pack":null,"node":null,"inline":null}"#.to_vec();
     let valid = root(&store, plain.clone()).await?;
     ObjectBatch::<i64, i64>::open(store.clone(), valid.clone(), "tuple").await?;
     assert!(valid.dependencies(&store).await?.is_empty());
@@ -82,7 +78,7 @@ fn root_identity_requires_exact_digest_and_namespace_boundary() -> Result<()> {
         blocks: None,
     };
     reference.validate_identity()?;
-    let namespace = "pgderive/upload-v1/exact";
+    let namespace = "pgderive/upload/exact";
     reference.qualify(namespace)?;
     reference.validate_identity()?;
     for invalid in [
@@ -96,61 +92,6 @@ fn root_identity_requires_exact_digest_and_namespace_boundary() -> Result<()> {
         reference.path = invalid;
         assert!(reference.validate_identity().is_err());
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn sole_format_rejects_old_layouts_and_plain_json() -> Result<()> {
-    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-    let data = serde_json::to_vec(&vec![((1_i64, 2_i64), -3_i64)])?;
-    let digest = hash(&data);
-    let child = format!("pgderive/pack/{digest}");
-    let index = serde_json::json!({"schema": "tuple", "packs":[{"path":child,"bytes":data.len(),"hash":digest}], "blocks": [{
-        "pack":0, "offset": 0, "first": [1, 2], "last": [1, 2],
-        "length": data.len(), "rows": 1, "max_weight": 3, "hash": digest
-    }]});
-    store.put(&Path::from(child), data.into()).await?;
-    let reference = root(&store, serde_json::to_vec(&index)?).await?;
-    assert!(
-        ObjectBatch::<i64, i64>::open(store.clone(), reference.clone(), "tuple").await.is_err()
-    );
-    assert!(reference.dependencies(&store).await.is_err());
-    for version in [1, 2, 3] {
-        let mut old = index.clone();
-        old["version"] = version.into();
-        let invalid = root(&store, serde_json::to_vec(&old)?).await?;
-        assert!(
-            ObjectBatch::<i64, i64>::open(store.clone(), invalid.clone(), "tuple").await.is_err()
-        );
-        assert!(invalid.dependencies(&store).await.is_err());
-        let mut old_path = reference.clone();
-        old_path.path = format!("pgderive/batch-v{version}/{}", old_path.hash);
-        assert!(
-            ObjectBatch::<i64, i64>::open(store.clone(), old_path.clone(), "tuple").await.is_err()
-        );
-        assert!(old_path.dependencies(&store).await.is_err());
-    }
-    let mut missing = index.clone();
-    missing["blocks"][0]
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("invalid block fixture"))?
-        .remove("max_weight");
-    let invalid = root(&store, serde_json::to_vec(&missing)?).await?;
-    assert!(ObjectBatch::<i64, i64>::open(store.clone(), invalid.clone(), "tuple").await.is_err());
-    assert!(invalid.dependencies(&store).await.is_err());
-    let mut obsolete = index.clone();
-    obsolete.as_object_mut().ok_or_else(|| anyhow::anyhow!("invalid fixture"))?.remove("packs");
-    obsolete["blocks"][0]["path"] = "pgderive/block/old".into();
-    let invalid = root(&store, serde_json::to_vec(&obsolete)?).await?;
-    assert!(ObjectBatch::<i64, i64>::open(store.clone(), invalid, "tuple").await.is_err());
-    let empty_old = root(&store, br#"{"schema":"tuple","blocks":[]}"#.to_vec()).await?;
-    assert!(
-        ObjectBatch::<i64, i64>::open(store.clone(), empty_old.clone(), "tuple").await.is_err()
-    );
-    assert!(empty_old.dependencies(&store).await.is_err());
-    let mut obsolete = serde_json::to_value(reference)?;
-    obsolete["index_offset"] = 0.into();
-    assert!(serde_json::from_value::<ObjectRef>(obsolete).is_err());
     Ok(())
 }
 
@@ -174,7 +115,7 @@ async fn malformed_packed_ranges_fail_open_and_gc_dependency_discovery() -> Resu
         bad["inline"]["Leaf"][0]["block"][field] = value.into();
         invalid.push(bad);
     }
-    for (field, value) in [("file", "../unmanaged"), ("hash", "invalid")] {
+    for (field, value) in [("path", "../unmanaged"), ("hash", "invalid")] {
         let mut bad = index.clone();
         bad["inline"]["Leaf"][0]["pack"][field] = value.into();
         invalid.push(bad);

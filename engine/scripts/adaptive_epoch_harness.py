@@ -77,7 +77,6 @@ def qualify(output, command):
         assert sum(epoch['transactions'] for epoch in journal) == 41
         assert any(epoch['transactions'] > 1 for epoch in journal)
         assert len(journal) < 41
-        assert fixture.sql(f'SELECT format_version FROM {fixture.name}.pgderive_queries').strip() == '3'
         # Restore the captured sink layout before startup validates its binding.
         # The delay is needed only while learning/coalescing, not during replay.
         fixture.sql(f'''DROP TRIGGER delay_publication ON {fixture.name}.groups;

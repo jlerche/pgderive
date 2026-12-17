@@ -22,7 +22,7 @@ fn stream(
 }
 fn plan() -> Result<Plan> {
     Plan::new(crate::engine::tests::definition(
-        ("budget-test-v2", "values"),
+        "values",
         &["as", "bs"],
         [
             ("a", Kind::Source, vec!["as"]),
@@ -270,9 +270,6 @@ async fn incompatible_checkpoint_memberships_fail_before_reopening() -> Result<(
         encoded_cache: None,
     };
     let mut incompatible = checkpoint.clone();
-    incompatible.version = 9;
-    assert!(reopen(&settings, incompatible).await.is_err());
-    let mut incompatible = checkpoint.clone();
     incompatible.plan_identity.push('x');
     assert!(reopen(&settings, incompatible).await.is_err());
     let mut incompatible = checkpoint.clone();
@@ -284,11 +281,8 @@ async fn incompatible_checkpoint_memberships_fail_before_reopening() -> Result<(
     let mut incompatible = checkpoint.clone();
     incompatible.arrangements[0].trace.time = 1;
     assert!(reopen(&settings, incompatible).await.is_err());
-    let mut incompatible = checkpoint.clone();
-    incompatible.arrangements[0].schema.push('x');
-    assert!(reopen(&settings, incompatible).await.is_err());
     let mut incompatible = checkpoint;
-    incompatible.arrangements[0].trace.version = 1;
+    incompatible.arrangements[0].schema.push('x');
     assert!(reopen(&settings, incompatible).await.is_err());
     Ok(())
 }

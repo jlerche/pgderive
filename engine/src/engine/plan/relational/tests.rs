@@ -13,7 +13,7 @@ type Projection = Project<i64, Vec<i64>, i64, Vec<i64>>;
 type Join = super::JoinProject<i64, Vec<i64>>;
 pub(super) fn plan() -> Result<Plan> {
     Plan::new(crate::engine::tests::definition(
-        ("three-source-vector-v1", "i64-vector-v1"),
+        "i64-vector-v1",
         &["a", "b", "c"],
         [
             ("as", Kind::Source, vec!["a"]),
@@ -177,7 +177,7 @@ async fn wrong_source_arity_rejects_before_any_staged_objects() -> Result<()> {
 async fn fanout_self_join_keeps_prior_isolation_and_retries_downstream_failure() -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let definition = crate::engine::tests::definition(
-        ("fanout-v1", "vector-v1"),
+        "vector-v1",
         &["rows"],
         [
             ("source", Kind::Source, vec!["rows"]),

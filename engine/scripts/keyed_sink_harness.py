@@ -126,7 +126,7 @@ def concurrent_destination(output,command):
                 change=(f'UPDATE {fixture.name}.bid SET price=coalesce(price,0)+11 WHERE auction IN(1,2)'
                         if mode=='update' else f'DELETE FROM {fixture.name}.bid WHERE auction IN(1,2)')
                 fixture.sql(change)
-                wait_sql(fixture,"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '/* pgderive:sink-"+mode+"-v1%' AND strpos(query,'"+fixture.name+".groups')>0")
+                wait_sql(fixture,"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '/* pgderive:sink-"+mode+"%' AND strpos(query,'"+fixture.name+".groups')>0")
                 wait_sql(fixture,f"SELECT count(*) FROM pg_replication_slots s JOIN {fixture.name}.pgderive_worker_registration r ON r.slot_name=s.slot_name JOIN {fixture.name}.pgderive_progress p USING(query_id) WHERE s.confirmed_flush_lsn=p.checkpoint_lsn")
                 ack_query=f"SELECT confirmed_flush_lsn::text FROM pg_replication_slots s JOIN {fixture.name}.pgderive_worker_registration r ON r.slot_name=s.slot_name"
                 ack=fixture.sql(ack_query)
