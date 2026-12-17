@@ -12,38 +12,57 @@ DELETEs at most 256 paths per application batch. The default worker admits eight
 workspace phases and sixteen object-store API operations. These bound specific
 resources rather than whole-process retained bytes.
 
-## Readiness score
+## Release decision
 
-**95/100 at revision `7e5241e`.** This is a
-weighted engineering checklist for the supported PostgreSQL deployment. It
-does not estimate uptime or the probability of a successful deployment.
-A row earns credit only with passing evidence for the candidate. A relevant
-code or configuration change reopens that row. An earlier full pass cannot
-qualify a newer reader. Failures, skipped checks and missing evidence get zero.
+**100% means all 11 gates below pass on the same release candidate.**
+Any other outcome blocks release. Report each gate as **pass**, **fail** or
+**unverified**. Do not convert partial results into a readiness percentage.
+A measured violation is a failure. Missing, incomplete, skipped or different
+candidate evidence is unverified. Preserve failures and link their resolution.
+A passing rerun alone cannot dismiss a failure on the same candidate.
 
-| Qualification | Points | Earned | Required evidence |
-| --- | ---: | ---: | --- |
-| Common gate | 20 | 20 | Root `./scripts/check.sh`, including control plane, live PostgreSQL, independent histories and coverage |
-| Full release | 10 | 10 | `./scripts/check.sh --full` on the candidate, including fault, health and restart scenarios |
-| Garbage collection | 10 | 10 | Paged, cohort and collection live scenarios plus partial DELETE retry and mark integrity |
-| Component correctness and storage growth | 10 | 10 | Both optimized profiles, including sparse decode, cold reopen and weighted oracle |
-| Natural maintenance | 10 | 10 | Three isolated passing `maintenance-v1` runs, including cost, comparable merges and final drain |
-| Growing-state probes | 10 | 10 | Optimized `steady` passes both controls and all fixed-work growth limits |
-| Live growth | 10 | 10 | Default `growth` qualification including rate, two large merges, request cost, freshness, WAL and native equality |
-| Live churn | 5 | 5 | Default `churn` qualification at constant cardinality |
-| Live recovery | 5 | 5 | Default `recovery` qualification including both witnessed crashes, continued input, same slot and final drain |
-| Memory | 5 | 5 | Explicit process and transient budgets covering retained objects, pinned reads and uploads, with measured compliance and an RSS plateau under growth and churn |
-| Extended operation | 5 | 0 | Repeat the qualified load through a 24-hour growing-state run with GC, resource, native and durability checks |
+Record the source commit, binary digest, effective configuration and evidence
+paths for each release attempt. Use the same code and deployment settings
+throughout, allowing test instrumentation required by each gate. Never combine
+passes across candidates. Keep historical evidence attached to its original
+candidate. This supersedes weighted scoring, including the 95 points previously
+reported for `7e5241e`.
 
-The 95-point milestone requires every row through memory. Extended operation
-cannot substitute for any of them. At 100 points, readiness applies only to
-the measured workload, supported SQL and declared resource envelope. Keep
-operator monitoring and recovery plans in place. The [performance contract](performance-benchmarks.md)
-defines the live rate, latency, state, WAL and cost limits.
+The target is one PostgreSQL 17 aggregate query on Linux, glibc 2.43,
+`MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_=131072`, default worker
+threads, default cache settings, proxy scale 1, 12,000 initial rows and
+1,000 groups. Offer 1,000 changes/s with the varied transaction mix.
+Use the [performance contract](performance-benchmarks.md#growing-state-and-recovery-qualification) and the
+thresholds and workloads at `7ee7300` as the fixed baseline. A change to the
+release criteria requires explicit agreement before use. Report new findings
+separately, without retroactively rescoring earlier work.
+
+| Gate | Required passing evidence |
+| --- | --- |
+| 1. Core | Repository `./scripts/check.sh` succeeds, including native-oracle histories, PostgreSQL, control plane, lint and at least 80% production line coverage. |
+| 2. Full release | `./scripts/check.sh --full` succeeds, including fault, health and restart scenarios. |
+| 3. Garbage collection | Live paged, cohort and collection scenarios pass, including partial DELETE retry and mark integrity. Evidence from the full gate counts. |
+| 4. Component correctness | Optimized `correctness` and `storage-growth` both pass, including sparse decode, cold reopen and the independent weighted oracle. |
+| 5. Maintenance | Three consecutive isolated optimized `maintenance` passes, including request cost, comparable merges and final drain. |
+| 6. Fixed work | Optimized `steady` passes both controls and all limits for retained and reclaimed caches. For 8,192 changes, each of GETs, bytes fetched, decoded bytes and simulated I/O time at 524,288 rows must be at most 1.25 times its value at 262,144 rows. |
+| 7. Live growth | Both 600 and 5,400 seconds of uninterrupted `growth` pass every absolute and relative check, including doubled source rows and large merges at two distinct checkpoints. |
+| 8. Live churn | Both 600 and 5,400 seconds of uninterrupted `churn` pass every check with unchanged source cardinality. |
+| 9. Live recovery | 600 seconds of `recovery` passes with both witnessed crashes, continued input, same-slot recovery and final drain. |
+| 10. Memory | Across all live runs, each process and tenant stays within each 128 MiB budget for cache, memtables, read pins and uploads. Sampled RSS stays within 4 GiB. Growth and churn meet the late peak RSS limit of 1.10 times early peak plus 16 MiB. |
+| 11. Extended operation | An uninterrupted 86,400-second `growth` run passes the same checks, with observed GC progress, native comparisons, safe acknowledgement and final drain. |
+
+For gates 4–6 run `python3 scripts/fast_validation.py --release --mode MODE
+--output DIR` from `engine`. Use a fresh evidence directory per run.
+For gates 7–11 run `python3 scripts/performance/soak.py --qualification MODE
+--duration SECONDS --binary PATH --output DIR` with the settings above.
+Require every applicable harness assertion, including native equality, WAL,
+storage cost, rate, backlog, latency and durability. Use logical time during
+development. Reserve all paced runs and full release qualification for final
+validation. A simulation cannot qualify a live gate.
 
 ## Qualification at `7e5241e` (2026-12-16)
 
-**The score applies to the single-query workload on Linux with glibc 2.43.**
+**This historical evidence applies to the single-query workload on Linux with glibc 2.43.**
 For all five live runs, launch with `MALLOC_ARENA_MAX=2` and
 `MALLOC_MMAP_THRESHOLD_=131072`, default worker threads, 1,000 changes/s
 and proxy scale 1. These allocator settings are external to the manifests
@@ -84,8 +103,7 @@ use the final 30 pre-drain RSS samples in consecutive groups of ten at
 | Churn | 5,399,711 | 12,001 | 38.898 / 38.951 / 39.004 | 40,898,560 |
 
 Growth went from 1,512,972 to 1,802,869 rows during those samples. Both
-runs passed their relative RSS limits. The observed plateau earns the memory
-points for this interval only. Earlier growth showed a roughly 2 MiB step,
+runs passed their relative RSS limits. This plateau covers the measured interval only. Earlier growth showed a roughly 2 MiB step,
 and longer runs could expose further increases.
 
 ### Deployment blockers
@@ -96,7 +114,7 @@ from 15 to 142 ms against 23.5 ms. Both medians, CPU, preparation, Class B
 requests, attempts and response bytes per change also failed growth limits.
 The last ten intervals including drain fetched 17.97 times the requested
 foreground bytes. Resolve amplification and processing cost before the
-24-hour qualification. No extended-operation credit is awarded.
+24-hour qualification.
 
 For fast iteration, the same 5,400,055 logical changes took 141 seconds
 with input reuse (`fast-validation/virtual-sparse-slots`). Foreground GETs
