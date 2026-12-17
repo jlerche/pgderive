@@ -113,9 +113,9 @@ Older registrations must rebuild. There is
 no reader for the previous JSON row array format. Pack descriptors contain the canonical path and
 size. The final path component is the SHA-256 digest. A separate digest field
 is rejected. Inline leaves fit within 16 KiB of decoded metadata and the
-configured root limit. External leaves describe up to 32 blocks so nearby
+configured root limit. External leaves describe up to 64 blocks so nearby
 probes can share a single read. Branches retain up to 16 children.
-Older readers reject external leaves with more than 16 blocks. Rebuild
+Readers capped at 16 or 32 blocks reject wider leaves. Rebuild
 affected state before rolling back to those readers. A bounded root GET
 verifies both the full object size and the returned range before verifying
 the checksum.

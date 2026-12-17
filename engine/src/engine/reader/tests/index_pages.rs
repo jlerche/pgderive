@@ -13,7 +13,7 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     let store = Arc::new(Store::unpaced());
     let boundary = i64::try_from(3 * LEAF_BLOCKS)?;
     let batch = Batch::from_updates(
-        (0..256_i64).map(|n| (((n / boundary) * 2, n), if n % 2 == 0 { 2 } else { -1 })),
+        (0..3 * boundary).map(|n| (((n / boundary) * 2, n), if n % 2 == 0 { 2 } else { -1 })),
     )?;
     let reference = ObjectBatch::write(store.clone(), &batch, "single-descent", 1).await?;
     // A positive one-byte budget also disables index-frame retention.
@@ -43,11 +43,13 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     assert_eq!(weight.range, 2..3);
     assert_eq!(object.read_page(&weight.selected).await?[0], ((2, boundary), 2));
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
-    let extent = object.slice(117..150).await?;
+    let start = boundary + i64::try_from(LEAF_BLOCKS)? - 11;
+    let offset = usize::try_from(start)?;
+    let extent = object.slice(offset..offset + 33).await?;
     let before = cache.stats()?.index_reads;
     let first = extent.key_page(&2).await?.context("missing extent key")?;
     assert_eq!(first.ordinal, 0);
-    assert_eq!(first.leaf.block.first, (2, 117));
+    assert_eq!(first.leaf.block.first, (2, start));
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
     let mut cursor = Cursor::object_key_page(Arc::new(object.clone()), &2, &page, None)
         .await?
@@ -199,7 +201,11 @@ async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Re
     use futures_util::future::try_join_all;
 
     let store = Arc::new(Store::unpaced());
-    let batch = Batch::from_updates((0..256_i64).map(|key| ((key, key), 1)))?;
+    // Use branch frames so two skipped siblings fit the 4 KiB gap budget.
+    // Probe a gap between leaves in each branch to isolate its GET.
+    let width = i64::try_from(LEAF_BLOCKS)?;
+    let rows = width * (3 * i64::try_from(crate::engine::reader::index::FANOUT)? + 1);
+    let batch = Batch::from_updates((0..rows).map(|key| ((2 * key, key), 1)))?;
     let reference = ObjectBatch::write(store.clone(), &batch, "siblings", 1).await?;
     let open = || ObjectBatch::<i64, i64>::open(store.clone(), reference.clone(), "siblings");
     let object = open().await?;
@@ -209,10 +215,8 @@ async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Re
         .windows(4)
         .find(|p| p[1].length + p[2].length < p[0].length + p[3].length)
         .context("missing neighbors")?;
-    let left = usize::try_from(pages[0].first.0)?;
-    let middle = usize::try_from(pages[1].first.0)?;
-    let intact = usize::try_from(pages[2].first.0)?;
-    let right = usize::try_from(pages[3].first.0)?;
+    let gap = |i: usize| pages[i].first.0 + 2 * width - 1;
+    let keys = [gap(0), gap(3)];
     let path = Path::from(object.index.pack.as_ref().context("missing index pack")?.path.clone());
     let original = store.get(&path).await?.bytes().await?;
     let mut damaged = original.to_vec();
@@ -221,16 +225,21 @@ async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Re
     for corrupt in [true, false] {
         let cold = open().await?;
         let before = cold.cache.stats()?;
-        index_batch(try_join_all([left, right].map(|ordinal| cold.leaf(ordinal)))).await?;
+        assert!(
+            index_batch(try_join_all(keys.iter().map(|key| cold.key_page(key))))
+                .await?
+                .iter()
+                .all(Option::is_none)
+        );
         let after = cold.cache.stats()?;
         assert_eq!(after.index_reads - before.index_reads, 1);
         assert_eq!(
             after.index_read_bytes - before.index_read_bytes,
             pages.iter().map(|p| p.length).sum::<u64>()
         );
-        cold.leaf(intact).await?;
+        assert!(cold.key_page(&gap(2)).await?.is_none());
         assert_eq!(cold.cache.stats()?.index_reads, after.index_reads);
-        assert_eq!(cold.leaf(middle).await.is_err(), corrupt);
+        assert_eq!(cold.key_page(&gap(1)).await.is_err(), corrupt);
         assert_eq!(cold.cache.stats()?.index_reads - after.index_reads, u64::from(corrupt));
         store.put(&path, original.clone().into()).await?;
     }
@@ -558,14 +567,22 @@ async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()>
     use crate::engine::reader::index::FANOUT;
     let fanout = i64::try_from(FANOUT)?;
     let leaf = i64::try_from(LEAF_BLOCKS)?;
-    for rows in
-        [fanout, fanout + 1, leaf, leaf + 1, fanout * fanout + 1, fanout * leaf, fanout * leaf + 1]
-    {
+    for rows in [
+        fanout,
+        fanout + 1,
+        32,
+        33,
+        leaf,
+        leaf + 1,
+        fanout * fanout + 1,
+        fanout * leaf,
+        fanout * leaf + 1,
+    ] {
         let store = Arc::new(Store::unpaced());
         let batch =
             Batch::from_updates((0..rows).map(|n| ((n / 3, n), if n % 2 == 0 { -2 } else { 3 })))?;
         let root = ObjectBatch::write(store.clone(), &batch, "fanout-boundary", 1).await?;
-        let inline = rows <= leaf + 1;
+        let inline = rows <= 33;
         assert_eq!(
             store.puts.load(std::sync::atomic::Ordering::SeqCst),
             if inline { 2 } else { 3 }
@@ -582,7 +599,7 @@ async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()>
         .await?;
         assert_eq!(object.index.pack.is_none(), inline);
         let depth = object.index.node.as_ref().context("missing index root")?.depth;
-        assert_eq!(depth, usize::from(!inline) + usize::from(rows > fanout * leaf));
+        assert_eq!(depth, usize::from(rows > leaf) + usize::from(rows > fanout * leaf));
         if inline {
             assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst) - reads, 1);
         }

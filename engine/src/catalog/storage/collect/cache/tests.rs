@@ -162,11 +162,12 @@ async fn snapshot_limits_are_checked_before_object_io() -> Result<()> {
 #[tokio::test]
 async fn extents_share_verified_physical_dependencies_without_losing_packs() -> Result<()> {
     let store = Arc::new(Store::unpaced());
-    let reference = root(store.clone(), 0, 128).await?;
+    // Leave interior leaves cold when opening the two outer extents.
+    let reference = root(store.clone(), 0, 256).await?;
     let full =
         ObjectBatch::<i64, String>::open(store.clone(), reference.clone(), "gc-cache").await?;
     let left = full.slice(0..32).await?.reference().clone();
-    let right = full.slice(96..128).await?.reference().clone();
+    let right = full.slice(224..256).await?.reference().clone();
     let remote: Arc<dyn ObjectStore> = store.clone();
     let mut cache = GcCache::default();
     cache.seed(&remote, GcLimits::default(), std::iter::once(&full)).await?;

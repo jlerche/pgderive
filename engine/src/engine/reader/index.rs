@@ -16,7 +16,7 @@ pub(super) use frames::Identity;
 
 // Keep cold navigation nodes small enough to admit under bounded metadata caches.
 pub const FANOUT: usize = 16;
-pub(super) const LEAF_BLOCKS: usize = 32;
+pub(super) const LEAF_BLOCKS: usize = 64;
 pub(super) const INLINE_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
