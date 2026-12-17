@@ -73,7 +73,11 @@ so the engine can provision an owned destination schema in that same database.
 The `worker` Compose service uses the same Rust package in a separate process
 mode. A supervisor reconciles persisted query records and runs each engine in
 an isolated child process with exclusive control-plane and engine ownership.
-Restarting the worker resumes existing queries from their durable registrations.
+During its lifetime the supervisor replaces a running query killed by a signal
+once per generation, using its existing slot and durable progress. A second
+signal loss in that generation requires explicit retry. Startup failures and
+reported engine errors do not trigger this replacement. Restarting the supervisor
+resumes active queries from their durable registrations.
 Shutdown closes the control pipe and drains engines through the library's
 `run_many_until` entry point. Source catalog/progress/results, control metadata,
 and SeaweedFS objects must all survive for recovery; the local stack deliberately

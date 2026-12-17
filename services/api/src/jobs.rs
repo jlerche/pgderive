@@ -16,6 +16,39 @@ fn worker_poll_interval() -> Result<Duration> {
 struct Managed {
     process: Child,
     generation: i64,
+    replaced: bool,
+}
+
+fn spawn_query(id: i64, generation: i64) -> Option<Child> {
+    std::env::current_exe()
+        .and_then(|exe| {
+            Command::new(exe)
+                .arg("query")
+                .arg(id.to_string())
+                .arg(generation.to_string())
+                .stdin(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+        })
+        .inspect_err(|error| eprintln!("Failed to start query {id}: {error}"))
+        .ok()
+}
+
+async fn mark_stopped(database: &tokio_postgres::Client, id: i64, generation: i64) -> Result<()> {
+    database
+        .execute(
+            "UPDATE maintained_queries SET state='failed',
+            error=COALESCE(error,'The query worker stopped. Retry after checking source access.'),
+            error_diagnostic=COALESCE(error_diagnostic,$3)
+         WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')",
+            &[
+                &id,
+                &generation,
+                &serde_json::to_value(crate::query_errors::stopped())?,
+            ],
+        )
+        .await?;
+    Ok(())
 }
 
 pub async fn supervise(dsn: &str) -> Result<()> {
@@ -70,13 +103,35 @@ async fn reconcile(
         sleep(interval).await;
         let mut completed = Vec::new();
         for (id, managed) in children.iter_mut() {
-            if managed.process.try_wait()?.is_some() {
-                completed.push((*id, managed.generation));
+            let Some(status) = managed.process.try_wait()? else {
+                continue;
+            };
+            // Only replace a signal-killed running query. Engine failures already
+            // have their own retry policy and persist a diagnostic before exit.
+            if status.code().is_none()
+                && !managed.replaced
+                && managed.process.stdin.is_some()
+                && database
+                    .execute(
+                        "UPDATE maintained_queries SET state='restarting'
+                         WHERE id=$1 AND generation=$2 AND operation='run'
+                           AND desired_state='running' AND state='running'",
+                        &[id, &managed.generation],
+                    )
+                    .await?
+                    == 1
+                && let Some(process) = spawn_query(*id, managed.generation)
+            {
+                eprintln!("Replacing query {id} after {status}");
+                managed.process = process;
+                managed.replaced = true;
+                continue;
             }
+            completed.push((*id, managed.generation));
         }
         for (id, generation) in completed {
             children.remove(&id);
-            database.execute("UPDATE maintained_queries SET state='failed',error=COALESCE(error,'The query worker stopped. Retry after checking source access.'),error_diagnostic=COALESCE(error_diagnostic,$3) WHERE id=$1 AND generation=$2 AND (desired_state='running' OR operation<>'run')", &[&id,&generation,&serde_json::to_value(crate::query_errors::stopped())?]).await?;
+            mark_stopped(database, id, generation).await?;
         }
         let rows=database.query("SELECT id,generation,desired_state,operation FROM maintained_queries WHERE (desired_state='running' AND state<>'failed') OR state='pausing' OR (operation<>'run' AND state<>'failed') ORDER BY id",&[]).await?;
         for row in rows {
@@ -93,18 +148,16 @@ async fn reconcile(
                 confirm_pause(database, dsn, id, generation).await?;
                 continue;
             }
-            let process = Command::new(std::env::current_exe()?)
-                .arg("query")
-                .arg(id.to_string())
-                .arg(generation.to_string())
-                .stdin(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()?;
+            let Some(process) = spawn_query(id, generation) else {
+                mark_stopped(database, id, generation).await?;
+                continue;
+            };
             children.insert(
                 id,
                 Managed {
                     process,
                     generation,
+                    replaced: false,
                 },
             );
         }

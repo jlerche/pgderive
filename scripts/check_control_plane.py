@@ -458,6 +458,22 @@ def check_queries(owner, outsider, path, other, owner_headers):
     print("Verified query provisioning, live results, source changes and organization isolation.")
 
 
+def kill_query(worker, saved):
+    # Match the exact child inside this fixture's PID namespace, never a host PID.
+    command = f"/usr/local/bin/pgderive-api query {saved['id']} {saved['generation']}"
+    subprocess.run([
+        "docker", "run", "--rm", "--network", "none", "--pid", f"container:{worker}",
+        "--user", "10001:10001", "--entrypoint", "sh", "curlimages/curl:8.12.1",
+        "-ec", r'''for process in /proc/[0-9]*; do
+            if [ "$(tr '\000' ' ' < "$process/cmdline")" = "$1 " ]; then
+                kill -KILL "${process##*/}"
+                exit 0
+            fi
+        done
+        exit 1''', "kill-query", command,
+    ], check=True)
+
+
 def check_query_restart(owner, outsider, path, other, owner_headers, *, lifecycle=False):
     own = path + "/queries"
     foreign = other.removesuffix("/connections") + "/queries"
@@ -486,13 +502,23 @@ def check_query_restart(owner, outsider, path, other, owner_headers, *, lifecycl
         eventually(lambda: all(r["product_id"] != str(product) for r in request(owner, results)["rows"]), "incremental delete")
         print("Verified pause, resume and durable restart.")
         return
+    worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
+    slot = request(owner, detail)["operational"]["slot_name"]
+    kill_query(worker, saved)
+    source_sql(f"UPDATE public.orders SET amount=235 WHERE id={product}")
+    eventually(lambda: total(235), "CDC after query process loss")
+    eventually(running, "replacement query is ready")
+    assert request(owner, detail)["operational"]["slot_name"] == slot
+    kill_query(worker, saved)
+    eventually(lambda: request(owner, detail)["state"] == "failed", "bounded automatic restart")
+    request(owner, detail+"/actions", status=202, body={"action":"retry","generation":saved["generation"]})
+    eventually(running, "manual retry after repeated process loss")
     committed = request(owner, results)["end_lsn"]
     eventually(
         lambda: (request(owner, detail)["operational"] or {}).get("end_lsn") == committed,
         "worker restart fixture observes committed progress",
     )
     # Persisted desired state resumes through a real worker-container restart.
-    worker = os.environ["PGDERIVE_TEST_WORKER_CONTAINER"]
     subprocess.check_call(["docker", "stop", worker], stdout=subprocess.DEVNULL)
 
     def stale_observation():
