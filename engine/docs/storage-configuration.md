@@ -111,10 +111,13 @@ the group multiplicity. SQL keys store nullable strings directly.
 Older registrations must rebuild. There is
 no reader for the previous JSON row array format. Pack descriptors contain the canonical path and
 size. The final path component is the SHA-256 digest. A separate digest field
-is rejected. Inline leaves can hold more than 16 blocks within 16 KiB of
-decoded metadata and the configured root limit. External pages retain a
-fanout of 16. A bounded root GET verifies both the full object size and the
-returned range before verifying the checksum.
+is rejected. Inline leaves fit within 16 KiB of decoded metadata and the
+configured root limit. External leaves describe up to 32 blocks so nearby
+probes can share a single read. Branches retain up to 16 children.
+Older readers reject external leaves with more than 16 blocks. Rebuild
+affected state before rolling back to those readers. A bounded root GET
+verifies both the full object size and the returned range before verifying
+the checksum.
 
 Bootstrap into a fresh owned prefix and retire old objects separately.
 The collector cannot traverse v5 pack descriptors or uncompressed roots.

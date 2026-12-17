@@ -1,6 +1,6 @@
 use crate::engine::{
     Batch,
-    reader::{BatchReader as _, BlockCache, ObjectBatch},
+    reader::{BatchReader as _, BlockCache, ObjectBatch, index::LEAF_BLOCKS},
     tests::store::Store,
 };
 use anyhow::{Context as _, Result};
@@ -11,8 +11,9 @@ use std::sync::Arc;
 async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Result<()> {
     use crate::engine::reader::Cursor;
     let store = Arc::new(Store::unpaced());
+    let boundary = i64::try_from(3 * LEAF_BLOCKS)?;
     let batch = Batch::from_updates(
-        (0..256_i64).map(|n| (((n / 80) * 2, n), if n % 2 == 0 { 2 } else { -1 })),
+        (0..256_i64).map(|n| (((n / boundary) * 2, n), if n % 2 == 0 { 2 } else { -1 })),
     )?;
     let reference = ObjectBatch::write(store.clone(), &batch, "single-descent", 1).await?;
     // A positive one-byte budget also disables index-frame retention.
@@ -28,7 +29,7 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     // absence for a point, an inclusive range and a full-tuple validation.
     assert!(object.key_page(&1).await?.is_none());
     assert!(Cursor::object_range(object.clone(), &1, &1).await?.is_none());
-    assert!(object.next_weight_page(&[&(1, 70), &(1, 79)], &mut 0).await?.is_none());
+    assert!(object.next_weight_page(&[&(1, 70), &(1, boundary - 1)], &mut 0).await?.is_none());
     assert_eq!(cache.stats()?.index_reads - before, 3);
     let before = cache.stats()?.index_reads;
     let page = object.key_page(&2).await?.context("missing spanning key")?;
@@ -36,11 +37,11 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     let before = cache.stats()?.index_reads;
     let mut position = 0;
     let weight = object
-        .next_weight_page(&[&(1, 70), &(1, 79), &(2, 80)], &mut position)
+        .next_weight_page(&[&(1, 70), &(1, boundary - 1), &(2, boundary)], &mut position)
         .await?
         .context("missing weight page")?;
     assert_eq!(weight.range, 2..3);
-    assert_eq!(object.read_page(&weight.selected).await?[0], ((2, 80), 2));
+    assert_eq!(object.read_page(&weight.selected).await?[0], ((2, boundary), 2));
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
     let extent = object.slice(117..150).await?;
     let before = cache.stats()?.index_reads;
@@ -58,7 +59,9 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     }
     assert_eq!(
         Batch::from_updates(rows)?,
-        Batch::from_updates((80..160_i64).map(|n| ((2, n), if n % 2 == 0 { 2 } else { -1 })),)?
+        Batch::from_updates(
+            (boundary..2 * boundary).map(|n| ((2, n), if n % 2 == 0 { 2 } else { -1 })),
+        )?
     );
     for absent in [-1, 1, 3, 5, 7] {
         assert!(object.key_page(&absent).await?.is_none());
@@ -236,7 +239,7 @@ async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Re
 
 #[tokio::test]
 async fn failed_index_page_load_preserves_cursor_position() -> Result<()> {
-    use crate::engine::reader::index::{FANOUT, Node};
+    use crate::engine::reader::index::Node;
     let store = Arc::new(Store::unpaced());
     let batch = Batch::from_updates((0..256_i64).map(|key| ((key, key), 1)))?;
     let reference = ObjectBatch::write(store.clone(), &batch, "index-cursor", 1).await?;
@@ -254,7 +257,7 @@ async fn failed_index_page_load_preserves_cursor_position() -> Result<()> {
     let path = Path::from(object.index.pack.as_ref().context("missing index pack")?.path.clone());
     let original = store.get(&path).await?.bytes().await?;
     let mut cursor = object.cursor().await?;
-    let last = i64::try_from(FANOUT - 1)?;
+    let last = i64::try_from(LEAF_BLOCKS - 1)?;
     let next = last + 1;
     for _ in 0..last {
         cursor.advance().await?;
@@ -554,12 +557,15 @@ async fn prepared_extents_keep_bounded_fences_across_cache_rebinding() -> Result
 async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()> {
     use crate::engine::reader::index::FANOUT;
     let fanout = i64::try_from(FANOUT)?;
-    for rows in [fanout, fanout + 1, fanout * fanout + 1] {
+    let leaf = i64::try_from(LEAF_BLOCKS)?;
+    for rows in
+        [fanout, fanout + 1, leaf, leaf + 1, fanout * fanout + 1, fanout * leaf, fanout * leaf + 1]
+    {
         let store = Arc::new(Store::unpaced());
         let batch =
             Batch::from_updates((0..rows).map(|n| ((n / 3, n), if n % 2 == 0 { -2 } else { 3 })))?;
         let root = ObjectBatch::write(store.clone(), &batch, "fanout-boundary", 1).await?;
-        let inline = rows <= fanout + 1;
+        let inline = rows <= leaf + 1;
         assert_eq!(
             store.puts.load(std::sync::atomic::Ordering::SeqCst),
             if inline { 2 } else { 3 }
@@ -575,6 +581,8 @@ async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()>
         )
         .await?;
         assert_eq!(object.index.pack.is_none(), inline);
+        let depth = object.index.node.as_ref().context("missing index root")?.depth;
+        assert_eq!(depth, usize::from(!inline) + usize::from(rows > fanout * leaf));
         if inline {
             assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst) - reads, 1);
         }
@@ -637,7 +645,7 @@ async fn paged_collection_requires_complete_authenticated_frames_for_the_whole_r
         object.cache.clone(),
     )
     .await?;
-    for key in (16..128).step_by(16) {
+    for key in (i64::try_from(LEAF_BLOCKS)?..128).step_by(LEAF_BLOCKS) {
         reopened.key_page(&key).await?.context("missing key")?;
     }
     let before = store.reads.load(Ordering::SeqCst);

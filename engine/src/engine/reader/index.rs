@@ -16,6 +16,7 @@ pub(super) use frames::Identity;
 
 // Keep cold navigation nodes small enough to admit under bounded metadata caches.
 pub const FANOUT: usize = 16;
+pub(super) const LEAF_BLOCKS: usize = 32;
 pub(super) const INLINE_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,7 +175,7 @@ impl<T> Node<T> {
     ) -> Result<Address<&T>> {
         address.validate(pack_bytes)?;
         if let Self::Leaf(leaves) = self {
-            ensure!(leaves.len() <= FANOUT, "index leaf fanout exceeded");
+            ensure!(leaves.len() <= LEAF_BLOCKS, "index leaf fanout exceeded");
         }
         if let Self::Branch(children) = self {
             let mut end = 0;
@@ -324,7 +325,7 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
             }
         }
     }
-    for chunk in blocks.chunks(FANOUT) {
+    for chunk in blocks.chunks(LEAF_BLOCKS) {
         super::work::spend(0).await;
         let node = Node::Leaf(chunk.iter().map(leaf).collect::<Result<_>>()?);
         layer.push(append(&node, &mut bytes, limit).await?);
