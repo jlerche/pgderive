@@ -17,9 +17,10 @@ nothing and also uses exact range reads.
 After a successful immutable data PUT or byte-for-byte collision check, the
 leading writer admits compressed windows for the qualified pack. It balances
 the bytes across the minimum number of windows at the configured width, so
-the last window holds a similar share of the payload. Prefetch retains
-the actual interval even after eviction. The same
-byte, entry and shared pool limits apply as for foreground reads. Packs
+the last window holds a similar share of the payload. Prefetch can reuse
+windows held by another active reader after resident eviction. The new plan reserves its own credits and keeps
+the selected bytes even if the other reader finishes before I/O begins.
+The same byte, entry and shared pool limits apply as for foreground reads. Packs
 whose windows cannot fit together skip admission. Window reuse never
 publishes membership. An index or publication failure can leave disposable
 windows for an unreferenced pack until eviction.

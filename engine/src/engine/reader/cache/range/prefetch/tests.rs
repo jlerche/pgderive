@@ -391,7 +391,18 @@ async fn overlapping_plans_respect_tenant_and_process_credits() -> Result<()> {
     assert_eq!(pins.stats()?.used, page.len());
     drop(page);
     assert_eq!(pins.stats()?.used, 0);
+    let mut second = ReadAhead::new(alice.clone())?.context("missing second plan")?;
+    assert!(second.reserve(&remote, &pack, 1..3, false)?);
+    assert_eq!(second.bytes, 2);
+    let charge = second.charge;
+    assert!(charge >= second.bytes);
+    assert_eq!(pool.stats()?.used, reserved + charge);
     drop(guard);
+    let next = ReadAhead::load(vec![second]).await?;
+    assert_eq!(pool.stats()?.used, baseline + charge);
+    assert_eq!(alice.read(&remote, &pack, 1..3).await?, vec![1, 2]);
+    assert_eq!(store.reads.load(Ordering::SeqCst), before + 1);
+    drop(next);
     assert_eq!(pool.stats()?.used, baseline);
     assert!(other.reserve(&remote, &pack, 0..1, true)?);
     drop(other);
@@ -500,7 +511,13 @@ async fn prefetch_and_direct_reads_only_download_the_gap_between_warm_neighbors(
     let ranges = Arc::new(Ranges::new(MIN_WINDOW_BYTES * 5, 16));
     let data = (0..size).map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?;
     let middle = pack.bytes / 2;
-    for (prefetch, evict) in [(false, false), (false, true), (true, false), (true, true)] {
+    for (prefetch, evict, transfer) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
         ranges.warm(&pack, &data).await?;
         ranges.invalidate(&pack, &(middle..middle + 1))?;
         let mut plan = ReadAhead::new(ranges.clone())?.context("missing read ahead")?;
@@ -509,6 +526,13 @@ async fn prefetch_and_direct_reads_only_download_the_gap_between_warm_neighbors(
             assert!(plan.reserve(&remote, &pack, pack.bytes - 1..pack.bytes, true)?);
             ranges.reclaim();
         }
+        let prior = if transfer {
+            let guard = ReadAhead::load(vec![plan]).await?;
+            plan = ReadAhead::new(ranges.clone())?.context("missing second plan")?;
+            Some(guard)
+        } else {
+            None
+        };
         let before = store.range_bytes.load(Ordering::SeqCst);
         let reads = store.reads.load(Ordering::SeqCst);
         if prefetch {
@@ -517,6 +541,7 @@ async fn prefetch_and_direct_reads_only_download_the_gap_between_warm_neighbors(
             assert!(plan.bytes <= ranges.bytes);
             ranges.reclaim();
         }
+        drop(prior);
         let _guard = ReadAhead::load(vec![plan]).await?;
         if evict || prefetch {
             ranges.reclaim();

@@ -165,16 +165,20 @@ impl ReadAhead {
         if let Some(hit) = state.resident(pack, position, position + 1)? {
             return self.cached_cover(store, request, hit, dense).map(Some);
         }
+        let mut bounds = lower..upper;
+        if let Some((key, window)) = state.pinned_window(pack, &request, Some(&mut bounds))? {
+            return self.cached_cover(store, request, (&key, &window), dense).map(Some);
+        }
         let Some(width) = self.ranges.fitting_width(pack, position, self.width)? else {
             return Ok(None);
         };
-        let upper = self
+        bounds.end = self
             .windows
             .range((pack.clone(), position, 0)..)
             .next()
             .filter(|(key, _)| key.0 == *pack)
-            .map_or(upper, |(key, _)| key.1.min(upper));
-        let identity = state.gap(pack, position, width, lower..upper)?;
+            .map_or(bounds.end, |(key, _)| key.1.min(bounds.end));
+        let identity = state.gap(pack, position, width, bounds)?;
         drop(state);
         let length = usize::try_from(identity.2.min(pack.bytes - identity.1))?;
         Ok(Some((identity, Planned { store: store.clone(), bytes: None, length, retain: dense })))
