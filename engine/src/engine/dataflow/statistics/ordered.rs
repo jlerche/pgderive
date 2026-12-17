@@ -4,11 +4,11 @@ use crate::engine::{
     Batch,
     dataflow::TimedBatch,
     execution::{Consolidator, Limits},
-    reader::{BatchData, READ_CONCURRENCY},
+    reader::{BatchData, READ_CONCURRENCY, index_batch},
     trace::TraceSnapshot,
 };
 use anyhow::Result;
-use futures_util::{StreamExt as _, stream::FuturesOrdered};
+use futures_util::future::try_join_all;
 use std::{borrow::Borrow, sync::Arc};
 
 impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
@@ -86,16 +86,13 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
                 // metadata group plus one resident budget of optional key-slice pins.
                 // Actual complete-key pins remain charged to each prepared key;
                 // the one active collector is reserved outside pending metadata.
-                let mut prepared = FuturesOrdered::new();
                 #[expect(
                     clippy::iter_with_drain,
                     reason = "reuse the emptied group allocation for the next bounded metadata batch"
                 )]
-                for (key, delta) in group.drain(..) {
-                    prepared.push_back(prepare(key, delta));
-                }
-                while let Some(result) = prepared.next().await {
-                    let (delta, selected) = result?;
+                let prepared =
+                    try_join_all(group.drain(..).map(|(key, delta)| prepare(key, delta)));
+                for (delta, selected) in index_batch(prepared).await? {
                     let metadata = selected
                         .charge()?
                         .checked_add(std::mem::size_of::<usize>())

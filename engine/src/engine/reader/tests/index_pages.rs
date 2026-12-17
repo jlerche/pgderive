@@ -141,6 +141,54 @@ async fn authenticated_index_frames_reject_corruption_and_retry_safely() -> Resu
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn batched_index_misses_read_exact_neighbors_and_retry_after_cancellation() -> Result<()> {
+    use crate::engine::reader::{index::Node, index_batch};
+    use futures_util::future::try_join_all;
+    use std::{sync::atomic::Ordering, time::Duration};
+
+    let mut backend = Store::unpaced();
+    backend.read_delay = Duration::from_millis(10);
+    let store = Arc::new(backend);
+    let batch = Batch::from_updates((0..256_i64).map(|key| ((key, key), 1)))?;
+    let reference = ObjectBatch::write(store.clone(), &batch, "batch-index", 1).await?;
+    let object = ObjectBatch::<i64, i64>::open(store.clone(), reference, "batch-index").await?;
+    let root = object.index.node.as_ref().context("missing root")?;
+    let head = object.node(root).await?;
+    let Node::Branch(children) = head.as_ref() else { anyhow::bail!("expected branch") };
+    let pack = object.index.pack.as_ref().context("missing pack")?;
+    let pages = [&children[1], &children[3], &children[0]];
+    let read = || {
+        index_batch(try_join_all(
+            pages.map(|address| object.cache.read_index(&object.store, pack, address, true)),
+        ))
+    };
+    let nodes = || index_batch(try_join_all(pages.map(|address| object.node(address))));
+    assert!(tokio::time::timeout(Duration::from_millis(1), nodes()).await.is_err());
+    assert_eq!(store.read_active.load(Ordering::SeqCst), 0);
+    let path = Path::from(pack.path.clone());
+    let original = store.get(&path).await?.bytes().await?;
+    let mut damaged = original.to_vec();
+    damaged[usize::try_from(children[1].offset)?] ^= 1;
+    store.put(&path, damaged.into()).await?;
+    assert!(read().await.is_err());
+    store.put(&path, original.into()).await?;
+    object.cache.index.clear_encoded();
+    let before = object.cache.stats()?;
+    let frames = read().await?;
+    let after = object.cache.stats()?;
+    assert_eq!(after.index_reads - before.index_reads, 2);
+    assert_eq!(
+        after.index_read_bytes - before.index_read_bytes,
+        pages.iter().map(|p| p.length).sum::<u64>()
+    );
+    for (frame, page) in frames.iter().zip(pages) {
+        assert_eq!(crate::engine::reader::format::hash(frame), page.hash);
+    }
+    assert_eq!(tokio::time::timeout(Duration::from_secs(1), nodes()).await??.len(), pages.len());
+    Ok(())
+}
+
 #[tokio::test]
 async fn failed_index_page_load_preserves_cursor_position() -> Result<()> {
     use crate::engine::reader::index::{FANOUT, Node};

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod authenticated;
 mod frames;
+pub(super) mod reads;
 pub(super) use authenticated::Authenticated;
 
 // Keep cold navigation nodes small enough to admit under bounded metadata caches.
@@ -518,7 +519,6 @@ impl super::BlockCache {
         address: &Address<T>,
         full_scan: bool,
     ) -> Result<std::sync::Arc<Vec<u8>>> {
-        use object_store::ObjectStoreExt as _;
         address.validate(pack.bytes)?;
         let digest = &address.hash;
         let length = address.length;
@@ -548,10 +548,7 @@ impl super::BlockCache {
         } else if let Some(bytes) = self.index.frame(address) {
             return Ok(bytes);
         }
-        self.index.metrics.fetching(false);
-        let bytes =
-            store.get_range(&object_store::path::Path::from(pack.path.clone()), range).await?;
-        self.index.metrics.fetched(false, u64::try_from(bytes.len())?);
+        let bytes = reads::read(store, pack, &self.index.metrics, range).await?;
         let bytes = std::sync::Arc::new(bytes.to_vec());
         if let Some(cache) = &self.encoded {
             frames::verify(digest, length, &bytes)?;

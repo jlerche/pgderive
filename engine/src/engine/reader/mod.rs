@@ -8,6 +8,7 @@ mod format;
 mod hybrid;
 pub use hybrid::{CacheConfig, EncodedCache};
 mod index;
+pub(super) use index::reads::index_batch;
 mod object;
 pub mod packing;
 mod reachability;

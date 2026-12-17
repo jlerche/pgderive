@@ -80,6 +80,11 @@ with block ranges, hashes and tuple fences. Empty batches have neither. Point
 reads fetch and authenticate the selected compressed ranges. Packs can contain multiple blocks, and roots
 can reference multiple packs. PostgreSQL stores coarse root membership.
 
+When preparing statistics probes, the reader combines adjacent missing index
+frames in the same pack into a single GET within a 256 KiB window. It never
+fetches gaps between those frames. Each frame must pass its own checksum and
+index validation. Cancelling the group cancels its outstanding reads.
+
 During compaction the writer estimates how much of each source pack the new
 root references. At or below three-quarters coverage, it can move a complete cached block
 into an existing pending upload if the block fits. It verifies the compressed
