@@ -80,7 +80,7 @@ def validate_service(report):
         raise RuntimeError('Missing or invalid maintenance service evidence')
 
 
-def validate_lifecycle(report, steps, inventory):
+def validate_lifecycle(report, steps, inventory, rate=1000):
     fields = ('logical_ms','source_rows','checkpoints','rebased_uploads','capacity_flushes',
               'maintenance_ns','maximum_runs','maximum_memtable_bytes','restarts',
               'installed_source_rows','durable_roots','durable_cohorts')
@@ -97,7 +97,7 @@ def validate_lifecycle(report, steps, inventory):
         raise RuntimeError('Invalid checkpoint lifecycle evidence')
     validate_service(report)
     source_rows = sum(step['source_rows'] for step in steps[1:] if not step['restart'])
-    if (report['source_rows'] != source_rows or report['logical_ms'] != source_rows
+    if (report['source_rows'] != source_rows or report['logical_ms'] != source_rows * 1000 // rate
             or report['installed_source_rows'] != source_rows
             or report['durable_cohorts'] > report['durable_roots']):
         raise RuntimeError('Logical pacing or final durable progress differs from executed source rows')
@@ -115,7 +115,7 @@ def validate_lifecycle(report, steps, inventory):
         if (sample['installed_source_rows'] > sample['source_rows']
                 or sample['source_rows'] > source_rows
                 or sample['checkpoint_lag_rows'] != sample['source_rows'] - sample['installed_source_rows']
-                or sample['logical_ms'] != sample['source_rows']
+                or sample['logical_ms'] != sample['source_rows'] * 1000 // rate
                 or sample['durable_cohorts'] > sample['durable_roots']
                 or any(sample[key] < value for key, value in previous.items())
                 or sample['installed_checkpoints'] > report['checkpoints']
@@ -135,7 +135,7 @@ def validate_lifecycle(report, steps, inventory):
                 or retirement['installed_checkpoints'] != index
                 or not previous_source <= retirement['source_rows'] <= source_rows
                 or not previous_time <= retirement['logical_ms'] <= report['logical_ms']
-                or retirement['logical_ms'] < retirement['source_rows']):
+                or retirement['logical_ms'] < retirement['source_rows'] * 1000 // rate):
             raise RuntimeError('Invalid fixture retirement evidence')
         previous_source, previous_time = retirement['source_rows'], retirement['logical_ms']
     final = report.get('final_maintenance')

@@ -16,8 +16,8 @@ class LogicalSoakTests(unittest.TestCase):
         for workload in ['mixed', 'updates']:
             with self.subTest(workload=workload), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'trace.json'
-                args = SimpleNamespace(workload=workload, seconds=2, state_rows=2, groups=1)
-                steps = schedule(args.seconds)
+                args = SimpleNamespace(workload=workload, seconds=2, rate=1000, state_rows=2, groups=1)
+                steps = schedule(args.seconds, args.rate)
                 export(path, args, steps)
                 case, = json.loads(path.read_text())['cases']
                 initial, *transactions = case['steps']
@@ -48,9 +48,12 @@ class LogicalSoakTests(unittest.TestCase):
             return dict(logical_ms=end, cache=dict(io=dict(foreground=io)))
         samples = [sample(299999, 1), sample(300001, 3), sample(300005, 4)]
         steps = [dict(source_rows=n) for n in (0, 299999, 2, 4)]
-        self.assertEqual(list(read_windows(samples, steps)), [
+        self.assertEqual(list(read_windows(samples, steps, 1000)), [
             dict(end_ms=300001, gets=3, requested_bytes=6, fetched_bytes=15),
             dict(end_ms=300005, gets=1, requested_bytes=2, fetched_bytes=5)])
+        slow = [sample(610000, 1), sample(611000, 2), sample(900000, 3)]
+        transactions = [dict(source_rows=n) for n in (0, 610, 1, 289)]
+        self.assertEqual([w['end_ms'] for w in read_windows(slow, transactions, 1)], [610000, 900000])
         samples[1]['logical_ms'] -= 1
         with self.assertRaises(ValueError):
-            list(read_windows(samples, steps))
+            list(read_windows(samples, steps, 1000))

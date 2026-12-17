@@ -361,6 +361,13 @@ python3 scripts/performance/logical_soak.py --reuse artifacts/fast-validation/gr
   --output artifacts/fast-validation/growth-next
 ```
 
+For a short clock and checkpoint exercise, use `--seconds 86400 --rate 1`.
+The default remains 1,000 changes per logical second. Both modes finish the
+last transaction, so elapsed logical time can exceed the requested duration.
+The lower rate exercises a day of clock progression with roughly 86,400
+changes. It cannot establish capacity at 86.4 million changes or satisfy the
+live deployment gate.
+
 Pass `--encoded-cache` to either `logical_soak.py` or `soak.py` to measure the
 optional Foyer tier. Each new run starts with a private empty cache in its
 output directory, with a 4 MiB weighted memory tier and 256 MiB of local disk.
