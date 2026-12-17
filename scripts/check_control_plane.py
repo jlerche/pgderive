@@ -795,6 +795,15 @@ def check_workspace(lane, suffix):
         check_api_keys(owner, outsider, org, suffix)
         connection = connect_query_source(owner, path)
         check_query_errors(owner, path, connection["id"])
+        # A failed authorization check must not look like a membership denial.
+        auth = os.environ["PGDERIVE_TEST_AUTH_SERVICE_CONTAINER"]
+        subprocess.run(["docker", "pause", auth], check=True, stdout=subprocess.DEVNULL)
+        try:
+            request(owner, path, status=503)
+        finally:
+            subprocess.run(["docker", "unpause", auth], check=True, stdout=subprocess.DEVNULL)
+        request(owner, path)
+        request(outsider, path, status=403)
     elif lane == "tls":
         check_tls(owner, path + "/connections", path)
     elif lane == "benchmark":

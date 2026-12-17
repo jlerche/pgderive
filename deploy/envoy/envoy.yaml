@@ -62,6 +62,7 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
                       failure_mode_allow: false
+                      status_on_error: { code: ServiceUnavailable }
                       allowed_headers:
                         patterns:
                           - exact: cookie

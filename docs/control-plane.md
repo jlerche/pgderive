@@ -221,7 +221,10 @@ manage settings, admin/member roles, removals and invitations; members can read
 the member list and continue to work with connections and queries. Non-owners
 can leave. Removal/leave revokes subsequent Envoy-protected API access, including
 for an already signed-in session. Organization membership is checked from the
-auth database for each protected request. Ownership transfer and owner removal
+auth database for each protected request. Envoy returns HTTP 403 for a
+membership denial and HTTP 503 if it cannot reach the authorization service
+or the check times out. Both responses block the request before it reaches
+the API. Ownership transfer and owner removal
 are unavailable in this slice, and organization deletion is disabled so it
 cannot orphan running queries or durable state.
 
