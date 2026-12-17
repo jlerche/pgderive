@@ -209,7 +209,7 @@ pub struct KeyCursor<K: BatchData, V: BatchData> {
 }
 struct Collector<K: BatchData, V: BatchData> {
     ticket: super::cache::Ticket,
-    key: Arc<KeyIdentity<K>>,
+    key: KeyIdentity<K>,
     rows: Vec<Entry<K, V>>,
     charge: usize,
     limit: usize,
@@ -223,7 +223,7 @@ impl<K: BatchData, V: BatchData> KeyCursor<K, V> {
     pub(super) fn new(
         cursor: MergedCursor<K, V>,
         ticket: Option<super::cache::Ticket>,
-        key: Arc<KeyIdentity<K>>,
+        key: KeyIdentity<K>,
         limit: usize,
     ) -> Self {
         Self {

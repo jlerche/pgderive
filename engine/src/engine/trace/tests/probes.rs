@@ -391,6 +391,11 @@ async fn complete_key_reuse_preserves_page_boundaries_signed_values_and_run_mult
     let batch = object(store.clone(), cache.clone(), &input, 2).await?;
     let warm = TraceSnapshot::from_runs(vec![Run::Object(batch.clone())], 1, 1)?;
     let mut probes = warm.probes();
+    // Abandon the first scan mid-key. A complete retry must still populate the cache.
+    let mut partial = probes.cursor(&1).await?;
+    partial.advance().await?;
+    drop(partial);
+    assert_eq!(cache.stats()?.point_entries, 0);
     for key in 1..=4 {
         let expected = Batch::from_updates(
             input

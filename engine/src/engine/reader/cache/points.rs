@@ -25,7 +25,6 @@ impl std::hash::Hash for CacheScope {
     }
 }
 type Identity = (CacheScope, [u8; 32], TypeId);
-#[derive(Clone)]
 pub struct KeyIdentity<K: BatchData> {
     key: K,
     digest: [u8; 32],
@@ -35,13 +34,8 @@ impl<K: BatchData> KeyIdentity<K> {
     pub(crate) fn new(key: &K) -> Result<Self> {
         let bytes = serde_json::to_vec(key)?;
         let digest = <[u8; 32]>::from(Sha256::digest(&bytes));
-        let charge = bytes
-            .len()
-            .checked_mul(2)
-            .and_then(|bytes| {
-                bytes.checked_add(std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>())
-            })
-            .context("key identity charge overflow")?;
+        // PreparedKey already includes the inline identity. Charge its owned key payload.
+        let charge = bytes.len().checked_mul(2).context("key identity charge overflow")?;
         Ok(Self { key: key.clone(), digest, charge })
     }
     pub(crate) const fn charge(&self) -> usize {

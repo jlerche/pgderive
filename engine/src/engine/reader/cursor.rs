@@ -87,7 +87,7 @@ pub struct Cursor<K: BatchData, V: BatchData> {
 impl<K: BatchData, V: BatchData> Cursor<K, V> {
     // Finalized Batch storage is canonical by construction. Opening a cursor
     // shares those verified rows; it never copies or rescans the run.
-    pub(super) const fn memory(rows: SharedRows<K, V>) -> Self {
+    pub(crate) const fn memory(rows: SharedRows<K, V>) -> Self {
         Self { batch: None, indexed: None, rows, block: 0, position: 0, end: None }
     }
 

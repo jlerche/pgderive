@@ -9,7 +9,7 @@ use crate::engine::{
 use anyhow::{Result, anyhow};
 use std::sync::{Arc, Mutex};
 
-type Lookup<K, V> = (Option<PointRows<K, V>>, Ticket);
+type Lookup<K, V> = (Option<PointRows<K, V>>, Option<Ticket>);
 
 #[derive(Clone, Debug)]
 pub(super) struct State {
@@ -29,7 +29,6 @@ impl Head {
         self.populated = false;
     }
 }
-#[derive(Clone)]
 pub(super) struct Ticket {
     state: State,
     scope: CacheScope,
@@ -63,11 +62,12 @@ impl State {
         let rows = self.points.get(&head.scope, key, allowance).inspect_err(|_| head.clear())?;
         if rows.is_some() {
             self.points.record_hit();
+            return Ok((rows, None));
         }
         let scope = head.scope.clone();
         drop(head);
         let ticket = Ticket { state: self.clone(), scope };
-        Ok((rows, ticket))
+        Ok((None, Some(ticket)))
     }
     pub(super) fn append<K: BatchData, V: BatchData>(&self, added: &[Run<K, V>]) -> Result<Self> {
         let tag = Arc::new(());
@@ -165,12 +165,15 @@ mod tests {
         assert!(!Arc::ptr_eq(&state.tag, &next.tag));
         let key = KeyIdentity::new(&Counted(1))?;
         let (_, ticket) = next.lookup::<Counted, i64>(&key, 4096)?;
-        ticket.remember(&key, Arc::new(vec![((Counted(1), 1_i64), 1)]))?;
+        ticket
+            .ok_or_else(|| anyhow!("missing ticket"))?
+            .remember(&key, Arc::new(vec![((Counted(1), 1_i64), 1)]))?;
         assert!(next.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
         SERIALIZATIONS.store(0, Ordering::Relaxed);
         let latest = next.append(&[run])?;
         assert!(SERIALIZATIONS.load(Ordering::Relaxed) > 0);
-        let (rows, _) = latest.lookup::<Counted, i64>(&key, 4096)?;
+        let (rows, ticket) = latest.lookup::<Counted, i64>(&key, 4096)?;
+        assert!(ticket.is_none());
         assert_eq!(rows.ok_or_else(|| anyhow::anyhow!("missing updated key"))?.rows[0].1, 2);
         let _ = state.lookup::<Counted, i64>(&key, 4096)?;
         assert!(!state.head.lock().map_err(|_| anyhow::anyhow!("cache poisoned"))?.populated);
@@ -192,7 +195,9 @@ mod tests {
             State::new(&BlockCache::new(4096, 8)).ok_or_else(|| anyhow!("cache disabled"))?;
         let key = KeyIdentity::new(&Failable(1))?;
         let (_, ticket) = state.lookup::<Failable, i64>(&key, 4096)?;
-        ticket.remember(&key, Arc::new(vec![((Failable(1), 0_i64), 1)]))?;
+        ticket
+            .ok_or_else(|| anyhow!("missing ticket"))?
+            .remember(&key, Arc::new(vec![((Failable(1), 0_i64), 1)]))?;
         assert!(state.lookup::<Failable, i64>(&key, 4096)?.0.is_some());
 
         let run = Run::Memory(Arc::new(Batch::from_updates([

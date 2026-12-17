@@ -110,7 +110,7 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
                 crate::engine::reader::ReadAhead::load(plans).await?;
             for (key, delta, selected, metadata) in pending.drain(..planned) {
                 bytes -= metadata + delta.charge() + std::mem::size_of::<K>();
-                let before = read(probes.cursor_prepared(&selected).await?).await?;
+                let before = read(probes.cursor_prepared(selected).await?).await?;
                 let after = delta.apply(&key, before.as_ref())?;
                 replace(&mut changes, key, before, after)?;
             }

@@ -16,13 +16,12 @@ type PageSlot<K, V> = Option<Box<SelectedBlock<K, V>>>;
 /// Key probes retaining one reusable verified head per distinct reader.
 ///
 /// Repeated reader occurrences keep their full weighted multiplicity.
-/// Current and returned cursors can pin additional blocks independently.
+/// Returned cursors can pin additional blocks independently of the reusable heads.
 /// Failed probes preserve the reusable heads.
 pub struct KeyProbes<K: BatchData, V: BatchData> {
     runs: Vec<ProbeRun<K, V>>,
     slots: Vec<usize>,
     heads: Vec<Option<Cursor<K, V>>>,
-    current: Option<LastProbe<K, V>>,
     cache: Option<super::cache::State>,
 }
 #[expect(
@@ -30,7 +29,7 @@ pub struct KeyProbes<K: BatchData, V: BatchData> {
     reason = "resolved probes are internal capabilities, not public engine APIs"
 )]
 pub(crate) struct PreparedKey<K: BatchData, V: BatchData> {
-    key: Arc<KeyIdentity<K>>,
+    key: KeyIdentity<K>,
     // A rejected run needs one empty slot. SelectedBlock::charge includes
     // the separately allocated descriptor and its owned tuple fences.
     pages: Vec<PageSlot<K, V>>,
@@ -59,10 +58,6 @@ impl<K: BatchData, V: BatchData> PreparedKey<K, V> {
 enum ProbeRun<K: BatchData, V: BatchData> {
     Memory(Arc<Batch<K, V>>),
     Object(Arc<ObjectBatch<K, V>>),
-}
-struct LastProbe<K: BatchData, V: BatchData> {
-    key: K,
-    cursor: KeyCursor<K, V>,
 }
 impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
     pub(super) fn new(snapshot: &TraceSnapshot<K, V>) -> Self {
@@ -98,13 +93,12 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
             slots.push(index);
         }
         let heads = vec![None; runs.len()];
-        Self { runs, slots, heads, current: None, cache }
+        Self { runs, slots, heads, cache }
     }
     pub(crate) async fn prepare_key(&self, key: &K, allowance: usize) -> Result<PreparedKey<K, V>> {
-        let identity = Arc::new(KeyIdentity::new(key)?);
+        let identity = KeyIdentity::new(key)?;
         let (complete, ticket) = if let Some(cache) = &self.cache {
-            let (rows, ticket) = cache.lookup(&identity, allowance)?;
-            (rows, Some(ticket))
+            cache.lookup(&identity, allowance)?
         } else {
             (None, None)
         };
@@ -161,13 +155,8 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
     /// # Errors
     /// Returns selected-block integrity/read or consolidated coefficient errors.
     pub async fn cursor(&mut self, key: &K) -> Result<KeyCursor<K, V>> {
-        if let Some(previous) = &self.current
-            && &previous.key == key
-        {
-            return Ok(previous.cursor.clone());
-        }
         let prepared = self.prepare_key(key, 128 * 1024).await?;
-        self.cursor_prepared(&prepared).await
+        self.cursor_prepared(prepared).await
     }
     // Join visits canonical keys once. Keep only heads selected for this key,
     // so disjoint runs cannot accumulate pinned decoded blocks across the tick.
@@ -182,22 +171,18 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
                 *head = None;
             }
         }
-        self.current = None;
         Ok(cursor)
     }
     pub(crate) async fn cursor_prepared(
         &mut self,
-        prepared: &PreparedKey<K, V>,
+        prepared: PreparedKey<K, V>,
     ) -> Result<KeyCursor<K, V>> {
         let key = &prepared.key;
-        if let Some(rows) = &prepared.complete {
-            let mut cursor = MergedCursor::new(vec![Cursor::memory_key_reusing(
-                rows.rows.clone(),
-                key.key(),
-                None,
-            )]);
+        if let Some(rows) = prepared.complete {
+            // Complete cache entries already contain exactly one validated key.
+            let mut cursor = MergedCursor::new(vec![Cursor::memory(rows.rows)]);
             cursor.find().await?;
-            return Ok(KeyCursor::new(cursor, None, key.clone(), 0));
+            return Ok(KeyCursor::new(cursor, None, prepared.key, 0));
         }
         let mut selected = vec![None; prepared.pages.len()];
         // Preserve slot order and retain the old heads until every read succeeds.
@@ -235,15 +220,12 @@ impl<K: BatchData, V: BatchData> KeyProbes<K, V> {
         }
         let mut cursor = MergedCursor::new(cursors);
         cursor.find().await?;
-        let cursor =
-            KeyCursor::new(cursor, prepared.ticket.clone(), key.clone(), prepared.collector_limit);
         for (head, selected) in self.heads.iter_mut().zip(selected) {
             if let Some(cursor) = selected {
                 *head = Some(cursor);
             }
         }
-        self.current = Some(LastProbe { key: key.key().clone(), cursor: cursor.clone() });
-        Ok(cursor)
+        Ok(KeyCursor::new(cursor, prepared.ticket, prepared.key, prepared.collector_limit))
     }
 }
 
@@ -259,7 +241,7 @@ mod retention_tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn failed_final_consolidation_retains_heads_and_last_successful_probe() -> Result<()> {
+    async fn failed_final_consolidation_retains_heads_and_pinned_cursor() -> Result<()> {
         let mut runs = Vec::new();
         for weight in [i64::MAX, 1] {
             runs.push(Run::Memory(Arc::new(Batch::from_updates([
@@ -312,7 +294,6 @@ mod retention_tests {
             let cursor = probes.cursor_releasing_unselected(&key).await?;
             assert_eq!(cursor.current(), Some((&key, &key, 1)));
             assert_eq!(probes.heads.iter().flatten().count(), 1);
-            assert!(probes.current.is_none());
         }
         let Run::Object(last) = &trace.runs[7] else { anyhow::bail!("expected object") };
         crate::engine::tests::store::corrupt_block(store.as_ref(), last, 0).await?;
