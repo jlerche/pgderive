@@ -3,7 +3,7 @@ use crate::engine::{
     Batch,
     dataflow::{Arrangement, Statistics, TimedBatch},
     execution::Limits,
-    reader::{BlockCache, ObjectBatch},
+    reader::{BlockCache, ObjectBatch, cache::range::Mode},
     tests::store::Store,
 };
 use anyhow::{Context as _, Result};
@@ -616,12 +616,12 @@ async fn compact_hits_validate_metadata_after_filter_eviction() -> Result<()> {
         ObjectBatch::<i64, i64>::open_with_cache(store.clone(), root, "compact", cache.clone())
             .await?;
     let leaf = object.leaf(0).await?;
-    assert!(matches!(object.load(&leaf, true, true).await?, Page::Full(_)));
+    assert!(matches!(object.load(&leaf, Mode::Point).await?, Page::Full(_)));
     let before = cache.stats()?;
     assert_eq!(before.filter_entries, 1);
     cache.filters.reclaim();
     let reads = store.reads.load(Ordering::SeqCst);
-    assert!(matches!(object.load(&leaf, true, true).await?, Page::Indexed(_)));
+    assert!(matches!(object.load(&leaf, Mode::Point).await?, Page::Indexed(_)));
     assert_eq!(object.read(0).await?.as_slice(), rows);
     let after = cache.stats()?;
     assert_eq!(after.hits, before.hits + 2);
@@ -629,7 +629,7 @@ async fn compact_hits_validate_metadata_after_filter_eviction() -> Result<()> {
     assert_eq!(after.decoded_rows, before.decoded_rows + 3);
     assert_eq!(after.pins, 0);
     object.test_block_mut(0)?.max_weight += 1;
-    assert!(object.load(&object.leaf(0).await?, true, true).await.is_err());
+    assert!(object.load(&object.leaf(0).await?, Mode::Point).await.is_err());
     assert!(object.read(0).await.is_err());
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
     Ok(())
@@ -651,7 +651,7 @@ async fn rejected_compact_admission_charges_only_the_returned_rows() -> Result<(
     );
     object.share_cache(cache.clone());
     let leaf = object.leaf(0).await?;
-    let page = object.load(&leaf, true, true).await?;
+    let page = object.load(&leaf, Mode::Point).await?;
     assert_eq!(cache.stats()?.entries, 0);
     assert_eq!(cache.stats()?.live_bytes, charge);
     assert!(matches!(page, crate::engine::reader::object::Page::Full(hit) if hit == rows));

@@ -1,4 +1,4 @@
-use super::cache::SharedRows;
+use super::cache::{SharedRows, range::Mode};
 use super::object::{Page, Seek};
 use super::{BatchData, BlockCache, Entry, ObjectBatch, SelectedBlock};
 use anyhow::Result;
@@ -147,7 +147,17 @@ impl<K: BatchData, V: BatchData> Cursor<K, V> {
             if !batch.may_contain_leaf(&page.leaf, key)? {
                 return Ok(None);
             }
-            batch.load(&page.leaf, true, true).await?
+            // Consecutive probes into the next dense block can amortize a window.
+            let mode = if batch.span.is_none()
+                && page.leaf.dense_pack
+                && block.checked_sub(1).is_some_and(|prior| {
+                    previous.is_some_and(|head| head.holds_block(&batch, prior))
+                }) {
+                Mode::NextPoint
+            } else {
+                Mode::Point
+            };
+            batch.load(&page.leaf, mode).await?
         };
         let (rows, indexed) = match loaded {
             Page::Full(rows) => (rows, None),

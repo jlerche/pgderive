@@ -630,8 +630,13 @@ async fn sparse_prefetch_crosses_alignment_without_fetching_gaps() -> Result<()>
     assert!(plan.reserve(&remote, &pack, selected.clone(), false)?);
     assert_eq!(plan.bytes, 16);
     let guard = ReadAhead::load(vec![plan]).await?;
-    assert_eq!(ranges.read_with(&remote, &pack, selected.clone(), false).await?.len(), 12);
     assert_eq!(ranges.take_diagnostics()?["flight_stripes"], 0);
+    assert!(ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.windows.is_empty());
+    ranges.reclaim();
+    assert_eq!(
+        ranges.read_with(&remote, &pack, selected.clone(), super::super::Mode::Point).await?.len(),
+        12
+    );
     drop(guard);
     assert!(ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.windows.is_empty());
     assert_eq!(

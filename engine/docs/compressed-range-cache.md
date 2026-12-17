@@ -6,8 +6,10 @@ validation repeatedly fetched small (~4 KB) compressed pages. The worst timed
 epoch added 733 decoded misses and took 17.4 seconds, with only 8 ms in PostgreSQL
 publication. Arithmetic remained incremental; physical access amplified requests.
 
-The shared block cache now also retains compressed windows. A foreground page
-miss fetches aligned windows of at most 256 KiB, clamped to the trusted pack size.
+An isolated point miss fetches just the selected compressed block, reusing
+any resident or pinned bytes. A cursor moving to the next block in a dense
+pack can read ahead. Batched prefetch, scans and coefficient validation also
+use aligned windows up to 256 KiB, clamped to the trusted pack size.
 Neighboring pages and subsequent validation reuse those bytes. A page larger than
 the compressed budget uses its original exact range. A disabled cache retains
 nothing and also uses exact range reads.
@@ -34,7 +36,8 @@ Foreground windows have a separate weighted limit of one quarter of the
 decoded byte budget. A 16 MiB decoded cache allows 4 MiB of windows, including
 identity and metadata charges. The entry cap is the larger of the decoded
 entry cap and the number of 4 KiB cells in this allowance. Matching misses
-share one of 256 striped locks. A coalesced request takes its stripes in
+share one of 256 striped locks. Waiters recheck the cache and can fetch again
+if admission failed or the bytes were evicted. A coalesced request takes its stripes in
 order and releases the cache state lock before I/O.
 
 In the worker, each read-ahead plan reserves shared process and tenant
@@ -64,7 +67,7 @@ foreground read can admit decoded rows. This avoids a second decoded cache
 during maintenance at the cost of decoding generated pages on first use.
 
 Window identity includes qualified pack path, content hash, trusted pack length
-and aligned offset. Windows can contain not-yet-used bytes, so they are not a
+and byte range. Windows can contain not-yet-used bytes, so they are not a
 semantic integrity boundary. Each selected page still passes its exact length,
 SHA-256 and decompression checks. A point probe may search a page by row
 offset when a retained filter binds the verified contents to the schema,

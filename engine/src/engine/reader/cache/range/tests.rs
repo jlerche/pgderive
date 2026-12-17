@@ -22,6 +22,39 @@ pub(super) async fn packed(store: &Arc<dyn ObjectStore>, size: usize) -> Result<
     store.put(&Path::from(path.clone()), bytes.into()).await?;
     Ok(Pack { path, bytes: u64::try_from(size)? })
 }
+#[tokio::test(start_paused = true)]
+async fn concurrent_point_misses_fetch_only_the_selected_block_once() -> Result<()> {
+    use crate::engine::{tests::store::Store, trace::TraceSnapshot};
+    let mut store = Store::unpaced();
+    store.record_ranges();
+    store.read_delay = std::time::Duration::from_millis(20);
+    let store = Arc::new(store);
+    let batch = Batch::from_updates((0..512_i64).map(|k| ((k, k + 1), -2)))?;
+    let root = ObjectBatch::write(store.clone(), &batch, "point", 4).await?;
+    let cache = Arc::new(BlockCache::new(16 * 1024 * 1024, 512));
+    let object =
+        ObjectBatch::<i64, i64>::open_with_cache(store.clone(), root, "point", cache).await?;
+    let leaf = object.leaf(32).await?;
+    let range = leaf.block.range()?;
+    assert!(leaf.dense_pack && range.start > 0 && range.end < leaf.pack.bytes);
+    let trace = TraceSnapshot::empty().append_runs_validated(vec![Run::Object(object)], 1)?;
+    store.take_ranges()?;
+    let (left, right) = tokio::try_join!(trace.key_cursor(&129), trace.key_cursor(&130))?;
+    assert_eq!(left.current(), Some((&129, &130, -2)));
+    assert_eq!(right.current(), Some((&130, &131, -2)));
+    assert_eq!(
+        store.take_ranges()?,
+        [((leaf.pack.path.clone(), range.start, range.end), 1)].into()
+    );
+    let mut probes = trace.probes();
+    for key in [131, 132, 136, 140] {
+        let cursor = probes.cursor(&key).await?;
+        assert_eq!(cursor.current(), Some((&key, &(key + 1), -2)));
+    }
+    assert_eq!(store.take_ranges()?, [((leaf.pack.path, range.end, leaf.pack.bytes), 1)].into());
+    Ok(())
+}
+
 #[tokio::test]
 async fn windows_coalesce_concurrent_reads_cross_boundaries_and_evict() -> Result<()> {
     let store = Arc::new(crate::engine::tests::store::Store::unpaced());
@@ -440,7 +473,7 @@ fn range_eviction_tracks_hits_and_releases_all_displaced_charges() -> Result<()>
     };
     insert(0, 10)?;
     insert(10, 10)?;
-    ranges.lookup(&pack, &(0..1), 0, true)?;
+    ranges.lookup(&pack, &(0..1), 0, super::Mode::Window)?;
     insert(20, 10)?;
     {
         let state = ranges.state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;

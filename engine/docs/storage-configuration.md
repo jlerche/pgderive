@@ -81,8 +81,11 @@ Pack numbers exist only during writing. Each leaf records the resolved pack
 location, so renumbering a writer’s packs cannot change the stored digest.
 The root holds an inline leaf or points to a paged index
 with block ranges, hashes and tuple fences. Empty batches have neither. Point
-reads fetch and authenticate the selected compressed ranges. Packs can contain multiple blocks, and roots
-can reference multiple packs. PostgreSQL stores coarse root membership.
+reads use resident or pinned bytes first. An unplanned key lookup fetches only
+the missing part of the selected compressed block. The reader authenticates
+the complete block before decoding. [Read-ahead](compressed-range-cache.md)
+can cover neighboring blocks for sequential probes, batched prefetch and scans. Packs can contain
+multiple blocks, and roots can reference multiple packs. PostgreSQL stores coarse root membership.
 
 When preparing statistics probes, the reader combines missing index frames
 from the same pack within a 256 KiB window. A GET may bridge one uncached

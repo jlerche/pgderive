@@ -23,6 +23,13 @@ const WIDTH_LEVELS: usize = 7;
 const TARGET_WINDOWS: usize = 16;
 type Identity = (Pack, u64, u64);
 type CachedRange = (u64, Arc<Vec<u8>>);
+#[derive(Clone, Copy)]
+pub(in crate::engine::reader) enum Mode {
+    Point,
+    NextPoint,
+    Window,
+    Bypass,
+}
 enum Read {
     Hit(CachedRange),
     Fetch(Identity),
@@ -202,7 +209,7 @@ impl Ranges {
         pack: &Pack,
         range: Range<u64>,
     ) -> Result<Vec<u8>> {
-        self.read_with(store, pack, range, true).await
+        self.read_with(store, pack, range, Mode::Window).await
     }
     pub(in crate::engine::reader) async fn cached(
         &self,
@@ -234,7 +241,7 @@ impl Ranges {
         store: &Arc<dyn ObjectStore>,
         pack: &Pack,
         range: Range<u64>,
-        read_ahead: bool,
+        mode: Mode,
     ) -> Result<Vec<u8>> {
         ensure!(range.start < range.end, "empty cached pack range");
         ensure!(range.end <= pack.bytes, "cached range exceeds pack");
@@ -249,7 +256,7 @@ impl Ranges {
         let initial = range.start;
         let mut requested = range;
         while !requested.is_empty() {
-            let (start, bytes) = match self.lookup(pack, &requested, initial, read_ahead)? {
+            let (start, bytes) = match self.lookup(pack, &requested, initial, mode)? {
                 Read::Hit(hit) => hit,
                 Read::Fetch(identity) => (identity.1, self.fetch(store, identity).await?),
                 Read::Bypass => {
@@ -396,7 +403,7 @@ impl Ranges {
         pack: &Pack,
         requested: &Range<u64>,
         initial: u64,
-        read_ahead: bool,
+        mode: Mode,
     ) -> Result<Read> {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
@@ -412,12 +419,23 @@ impl Ranges {
         if let Some((key, window)) = state.pinned_window(pack, requested, Some(&mut bounds))? {
             return Ok(Read::Hit((key.1, window.bytes)));
         }
-        if !read_ahead {
-            return Ok(Read::Bypass);
-        }
-        let Some(width) = self.fitting_width(pack, requested.start, u64::try_from(state.width)?)?
-        else {
-            return Ok(Read::Bypass);
+        let width = match mode {
+            Mode::Point if requested.end - requested.start <= u64::try_from(WINDOW_BYTES)? => {
+                // Unplanned point misses can share an exact flight. Clip to
+                // the requested frame and any neighboring pinned bytes.
+                bounds.start = requested.start;
+                bounds.end = bounds.end.min(requested.end);
+                pack.bytes
+            }
+            Mode::Window | Mode::NextPoint => {
+                let Some(width) =
+                    self.fitting_width(pack, requested.start, u64::try_from(state.width)?)?
+                else {
+                    return Ok(Read::Bypass);
+                };
+                width
+            }
+            Mode::Point | Mode::Bypass => return Ok(Read::Bypass),
         };
         Ok(Read::Fetch(state.gap(pack, requested.start, width, bounds)?))
     }

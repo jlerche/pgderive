@@ -1,9 +1,9 @@
-use super::cursor::Indexed;
 use super::{
     BatchData, BatchReader, BlockCache, Cursor, Entry,
     format::{Block, Pack, hash, hash_matches, valid_hash, validate},
     index::{Address, Authenticated, Leaf, Node, Placed, Root},
 };
+use super::{cache::range::Mode, cursor::Indexed};
 use anyhow::{Context, Result, ensure};
 use object_store::{ObjectStore, path::Path};
 use serde::{Deserialize, Serialize};
@@ -611,7 +611,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             self.span.is_none() && leaf.dense_pack,
         )
     }
-    async fn encoded(&self, leaf: &Leaf<(K, V)>, read_ahead: bool) -> Result<Vec<u8>> {
+    async fn encoded(&self, leaf: &Leaf<(K, V)>, mode: Mode) -> Result<Vec<u8>> {
         let block = &leaf.block;
         let range = block.range()?;
         let ranges = &self.cache.ranges;
@@ -621,7 +621,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let bytes = if let Some(hit) = self.cache.scan_cover(&leaf.pack, &range)? {
             hit
         } else {
-            ranges.read_with(&self.store, &leaf.pack, range.clone(), read_ahead).await?
+            ranges.read_with(&self.store, &leaf.pack, range.clone(), mode).await?
         };
         if !hash_matches(&bytes, &block.hash) {
             self.cache.invalidate_block(&leaf.pack, &range)?;
@@ -644,7 +644,12 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         leaf: &Leaf<(K, V)>,
         read_ahead: bool,
     ) -> Result<Arc<Vec<Entry<K, V>>>> {
-        match self.load(leaf, read_ahead, false).await? {
+        let mode = if read_ahead && self.span.is_none() && leaf.dense_pack {
+            Mode::Window
+        } else {
+            Mode::Bypass
+        };
+        match self.load(leaf, mode).await? {
             Page::Full(rows) => Ok(rows),
             Page::Indexed(page) => {
                 let rows = Arc::new(Self::materialize(&page.decoded, &page.offsets)?);
@@ -654,12 +659,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             }
         }
     }
-    pub(super) async fn load(
-        &self,
-        leaf: &Leaf<(K, V)>,
-        read_ahead: bool,
-        point: bool,
-    ) -> Result<Page<K, V>> {
+    pub(super) async fn load(&self, leaf: &Leaf<(K, V)>, mode: Mode) -> Result<Page<K, V>> {
         let block = &leaf.block;
 
         let schema = &self.reference.schema;
@@ -670,11 +670,12 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             }
             return Ok(hit);
         }
-        let bytes =
-            self.encoded(leaf, read_ahead && self.span.is_none() && leaf.dense_pack).await?;
+        let bytes = self.encoded(leaf, mode).await?;
         let decoded = super::compression::decode(&bytes)?;
         let offsets = super::format::record_offsets(&decoded, block.rows)?;
-        let proof = point.then(|| super::cache::filter::identity(schema, leaf)).transpose()?;
+        let proof = matches!(mode, Mode::Point | Mode::NextPoint)
+            .then(|| super::cache::filter::identity(schema, leaf))
+            .transpose()?;
         if let Some(identity) = proof
             && (self.canonical_pack || self.cache.verified(&identity)?)
         {

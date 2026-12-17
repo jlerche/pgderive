@@ -1,6 +1,7 @@
 //! Authenticated, range-readable immutable index trees.
 use super::{
     BatchData, bounded,
+    cache::range::Mode,
     format::{Block, Pack, hash, hash_matches},
     packing::Payload,
 };
@@ -534,7 +535,8 @@ impl super::BlockCache {
             if let Some(bytes) = scan.cached(self, pack, &range, digest).await? {
                 return Ok(std::sync::Arc::new(bytes));
             }
-            let bytes = scan.read_with(store, pack, range.clone(), read_ahead).await?;
+            let mode = if read_ahead { Mode::Window } else { Mode::Bypass };
+            let bytes = scan.read_with(store, pack, range.clone(), mode).await?;
             if u64::try_from(bytes.len())? != length || !hash_matches(&bytes, digest) {
                 scan.invalidate(pack, &range)?;
                 anyhow::bail!("index frame checksum/length mismatch");
