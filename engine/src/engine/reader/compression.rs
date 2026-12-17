@@ -1,4 +1,4 @@
-use super::bounded;
+use super::{bounded, streaming::TARGET_BLOCK_BYTES};
 use anyhow::{Context as _, Result, ensure};
 
 pub(super) const STORED_LIMIT: usize = bounded::MAX_BYTES + 65_536;
@@ -21,8 +21,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-// The mode replaces the first record separator. Only difference rows
-// when a majority of corresponding bytes match across the block.
+// Keep the shorter dimension contiguous. Tall blocks group differences
+// within each row, wide blocks group them by byte position across rows.
+const fn delta_index(row: usize, column: usize, rows: usize, width: usize) -> usize {
+    if width < rows { row * width + column } else { column * (rows - 1) + row }
+}
+
+// Difference equal-width rows when most corresponding bytes match.
 pub(super) fn predict(data: &mut [u8], rows: usize) -> Result<()> {
     ensure!(
         (1..=super::format::MAX_BLOCK_ROWS).contains(&rows) && data.len() > rows,
@@ -30,52 +35,51 @@ pub(super) fn predict(data: &mut [u8], rows: usize) -> Result<()> {
     );
     let width = (data.len() - 1) / rows;
     let aligned = rows > 1
+        && width > 1
+        && data.len() <= TARGET_BLOCK_BYTES
         && (data.len() - 1).is_multiple_of(rows)
         && memchr::memchr_iter(super::format::RECORD, data).eq((0..rows).map(|i| i * width))
         && data.iter().zip(&data[width..data.len() - 1]).filter(|(a, b)| a == b).count()
             > (data.len() - 1 - width) / 2;
     if aligned {
-        // Subtract backwards so the preceding row is still intact.
-        let mut records = data.chunks_exact_mut(width).rev();
-        let mut row = records.next().context("missing last row")?;
-        for prior in records {
-            for (byte, base) in row.iter_mut().zip(prior.iter()) {
-                *byte = byte.wrapping_sub(*base);
+        let mut deltas = vec![0; (rows - 1) * width];
+        for (row, pair) in data.windows(2 * width).step_by(width).enumerate() {
+            let (prior, next) = pair.split_at(width);
+            for (i, (&byte, &base)) in next.iter().zip(prior).enumerate() {
+                deltas[delta_index(row, i, rows, width)] = byte.wrapping_sub(base);
             }
-            row = prior;
         }
+        data[width..width * rows].copy_from_slice(&deltas);
     }
-    data[0] = u8::from(aligned);
     Ok(())
 }
 
 pub(super) fn decode_rows(bytes: &[u8], rows: usize) -> Result<Vec<u8>> {
     let mut data = decode(bytes)?;
     ensure!(
-        (1..=super::format::MAX_BLOCK_ROWS).contains(&rows) && data.len() > rows && data[0] <= 1,
-        "invalid row predictor"
+        (1..=super::format::MAX_BLOCK_ROWS).contains(&rows)
+            && data.len() > rows
+            && data[0] == super::format::RECORD,
+        "invalid row framing"
     );
-    let aligned = data[0] == 1;
-    data[0] = super::format::RECORD;
-    if aligned {
-        let width = (data.len() - 1) / rows;
-        // Raw JSON cannot contain NUL. The first zero is the difference
-        // between the first two separators, independently binding the stride.
-        ensure!(
-            rows > 1
-                && width > 1
-                && (data.len() - 1).is_multiple_of(rows)
-                && memchr::memchr(0, &data) == Some(width),
-            "invalid row width"
-        );
-        let mut records = data.chunks_exact_mut(width);
-        let mut prior = records.next().context("missing first row")?;
-        for row in records {
-            ensure!(row[0] == 0, "invalid row delta");
-            for (byte, base) in row.iter_mut().zip(prior.iter()) {
-                *byte = byte.wrapping_add(*base);
-            }
-            prior = row;
+    // JSON cannot contain a raw NUL. The first zero is the difference
+    // between the first two separators, so it also identifies the stride.
+    let Some(width) = memchr::memchr(0, &data) else { return Ok(data) };
+    ensure!(
+        rows > 1
+            && width > 1
+            && data.len() <= TARGET_BLOCK_BYTES
+            && (data.len() - 1).is_multiple_of(rows)
+            && (data.len() - 1) / rows == width,
+        "invalid row deltas"
+    );
+    let deltas = data[width..width * rows].to_vec();
+    for row in 0..rows - 1 {
+        ensure!(deltas[delta_index(row, 0, rows, width)] == 0, "invalid row separator");
+        for i in 0..width {
+            let base = data[row * width + i];
+            data[(row + 1) * width + i] =
+                base.wrapping_add(deltas[delta_index(row, i, rows, width)]);
         }
     }
     Ok(data)
@@ -106,25 +110,29 @@ mod tests {
     #[test]
     fn row_prediction_round_trips_and_rejects_malformed_frames() -> Result<()> {
         let writer = Payload::new(None);
-        for (input, rows, mode) in [
-            (b"\x1e[19]\x1e[10]\x1e[11]\n".as_slice(), 3, 1),
-            (b"\x1e[1]\x1e[100]\n", 2, 0),
-            (b"\x1e[12345]\x1e[67890]\n", 2, 0),
-            (b"\x1e[1]\n", 1, 0),
+        for (input, rows, predicted) in [
+            (b"\x1e[19]\x1e[10]\x1e[11]\n".as_slice(), 3, true),
+            (b"\x1e[1]\x1e[3]\x1e[2]\x1e[9]\x1e[0]\n", 5, true),
+            (b"\x1e[1]\x1e[100]\n", 2, false),
+            (b"\x1e[12345]\x1e[67890]\n", 2, false),
+            (b"\x1e[1]\n", 1, false),
         ] {
             let mut data = input.to_vec();
             super::predict(&mut data, rows)?;
-            assert_eq!(data[0], mode);
+            assert_eq!(data.contains(&0), predicted);
             assert_eq!(super::decode_rows(&writer.compress(&data)?, rows)?, input);
         }
+        let mut oversized = vec![0; super::TARGET_BLOCK_BYTES + 1];
+        oversized[..super::TARGET_BLOCK_BYTES / 2].fill(super::super::format::RECORD);
+        assert!(super::decode_rows(&writer.compress(&oversized)?, 2).is_err());
         for (data, count) in [
-            (b"\x1e[1]\n".as_slice(), 1),
+            (b"\x01[1]\n".as_slice(), 1),
             (b"", 0),
-            (b"\x01[1]\n", 1),
-            (b"\x01[1]\x00ab\n", 2),
-            (b"\x01[1]\x00abc\x02abc\n", 3),
-            (b"\x01[1]\x00abc\n", 4),
-            (b"\x00[1]\n", usize::MAX),
+            (b"\x1e[1]\x00abc\n", 1),
+            (b"\x1e[1]\x00ab\n", 2),
+            (b"\x1e[1]\x00abc\x02abc\n", 3),
+            (b"\x1e[1]\x00abc\n", 4),
+            (b"\x1e[1]\n", usize::MAX),
         ] {
             assert!(super::decode_rows(&writer.compress(data)?, count).is_err());
         }

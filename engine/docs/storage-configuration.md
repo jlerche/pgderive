@@ -70,13 +70,18 @@ Immutable blocks store canonical full-tuple weighted rows, compressed independen
 with Zstd level 6 per block. Each compact JSON row starts with an ASCII record
 separator (0x1e). One line feed ends the block. The encoder escapes control
 characters inside strings. Framing costs one byte per row plus one per block.
-Before compression, the writer replaces the first separator with a mode byte.
-Mode 0 leaves the remaining bytes intact. Mode 1 applies to equal-width rows
-when more than half the bytes match the previous row at the same position.
-Each row after the first stores byte differences modulo 256, including its
-separator. The final line feed stays unchanged. The reader restores separators
-and accumulates differences in place after decompression. It checks boundaries and the declared row count before deserializing
-rows. Only a previously verified block can use direct point lookup. The writer targets 16 KiB decoded JSON per block and packs
+For equal-width rows in a block up to 16 KiB, the writer compares adjacent
+rows. If more than half the bytes match at corresponding positions, it keeps
+the first row intact and stores subsequent byte differences modulo 256.
+It groups differences by row when the row width in bytes is less than the
+row count, and by byte position otherwise. The difference between adjacent
+record separators is zero.
+A raw NUL cannot occur in JSON, so the first zero identifies the row width.
+The reader checks that width against the row count and verifies the separator
+differences as it reconstructs the rows. Both directions use at most 16 KiB
+of temporary space for differences. Other blocks keep their JSON framing.
+The reader checks record boundaries and the declared row count before
+deserializing rows. Only a previously verified block can use direct point lookup. The writer targets 16 KiB decoded JSON per block and packs
 compressed blocks into `pgderive/pack/<sha256>` objects, targeting 4 MiB per
 pack. A root at `pgderive/batch/<sha256>` is a single Zstd frame containing
 JSON. Its digest covers the stored frame. Reads and garbage collection verify the
