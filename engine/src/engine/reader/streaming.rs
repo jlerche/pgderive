@@ -214,7 +214,7 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
                 &self.schema,
                 self.limits.index_bytes,
                 &[self.placeholder_pack()?],
-                &[(0, block.clone())],
+                vec![(0, block.clone())],
                 self.cache.upload.clone(),
             )
             .await?;

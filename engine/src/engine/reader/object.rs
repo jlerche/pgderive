@@ -175,7 +175,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     ) -> Result<IndexUpload<K, V>> {
         let (packs, blocks) = data;
         let (mut root, packed) =
-            super::index::build(schema, limit, &packs, &blocks, cache.upload.clone()).await?;
+            super::index::build(schema, limit, &packs, blocks, cache.upload.clone()).await?;
         super::work::spend(0).await;
         let decoded = super::bounded::encode(&root)?;
         ensure!(decoded.len() <= limit, "streaming index exceeds byte budget");

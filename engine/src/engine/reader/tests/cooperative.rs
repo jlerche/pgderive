@@ -259,7 +259,7 @@ async fn index_only(unconstrained: bool) -> Result<(Vec<u8>, Polls)> {
         })
         .collect::<Result<Vec<_>>>()?;
     let packs = [pack];
-    let work = super::index::build(SCHEMA, super::bounded::MAX_BYTES, &packs, &blocks, None);
+    let work = super::index::build(SCHEMA, super::bounded::MAX_BYTES, &packs, blocks, None);
     let rows = AtomicUsize::new(0);
     let (result, polls) = if unconstrained {
         measured(tokio::task::unconstrained(work), &rows).await

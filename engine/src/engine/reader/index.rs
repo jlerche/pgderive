@@ -280,38 +280,28 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
     schema: &str,
     limit: usize,
     packs: &[Pack],
-    blocks: &[Placed<(K, V)>],
+    blocks: Vec<Placed<(K, V)>>,
     pool: Option<crate::engine::capacity::Admission>,
 ) -> Result<PackedIndex<K, V>> {
     let mut bytes = Payload::new(pool);
     if blocks.is_empty() {
         return Ok((Root { schema: schema.into(), pack: None, node: None, inline: None }, bytes));
     }
-    let dense = dense_packs(packs, blocks)?;
+    let dense = dense_packs(packs, &blocks)?;
+    let single = blocks.len() <= FANOUT;
     let mut layer = Vec::new();
-    let leaf = |(slot, block): &Placed<(K, V)>| -> Result<_> {
+    let mut entries = blocks.into_iter().map(|(slot, block)| {
         Ok(Leaf {
-            dense_pack: *dense.get(*slot).context("missing pack coverage")?,
-            block: block.clone(),
+            dense_pack: *dense.get(slot).context("missing pack coverage")?,
+            block,
             fingerprint: std::sync::OnceLock::new(),
-            pack: packs.get(*slot).context("missing index data pack")?.clone(),
+            pack: packs.get(slot).context("missing index data pack")?.clone(),
         })
-    };
-    // Inline storage costs no traversal. Stop at the byte budget even for
-    // wide fences, without cloning the entire index to decide if it fits.
-    let mut inline = Vec::new();
-    let mut size = 0;
-    for block in blocks {
-        let entry = leaf(block)?;
-        size += bounded::encoded_len(&entry)?;
-        if size > INLINE_BYTES {
-            break;
-        }
-        inline.push(entry);
-    }
-    if inline.len() == blocks.len() {
-        let node = Node::Leaf(inline);
-        if bounded::encoded_len(&node)? <= INLINE_BYTES {
+    });
+    while entries.len() > 0 {
+        super::work::spend(0).await;
+        let mut node = Node::Leaf(entries.by_ref().take(FANOUT).collect::<Result<_>>()?);
+        if single && bounded::encoded_len(&node)? <= INLINE_BYTES {
             node.validate_fences()?;
             let mut address = node.summary()?.into_owned();
             (address.length, address.hash) = inline_identity(&node)?;
@@ -321,15 +311,12 @@ pub(super) async fn build<K: BatchData, V: BatchData>(
             if bounded::encoded_len(&candidate)? <= limit {
                 return Ok((candidate, bytes));
             }
+            node = candidate.inline.context("missing inline leaf")?;
         }
-    }
-    for chunk in blocks.chunks(FANOUT) {
-        super::work::spend(0).await;
-        let node = Node::Leaf(chunk.iter().map(leaf).collect::<Result<_>>()?);
         layer.push(append(&node, &mut bytes, limit).await?);
     }
     while layer.len() > 1 {
-        layer = append_level(&layer, &mut bytes, limit).await?;
+        layer = append_level(layer, &mut bytes, limit).await?;
     }
     super::work::spend(bytes.len()).await;
     let digest = hash(&bytes);
@@ -675,20 +662,20 @@ pub(super) fn ordinal_child<'a, T>(
     None
 }
 async fn append_level<T: Ord + Clone + Serialize + Send + Sync>(
-    layer: &[Address<T>],
+    layer: Vec<Address<T>>,
     bytes: &mut Payload,
     limit: usize,
 ) -> Result<Vec<Address<T>>> {
     let groups = layer.len().div_ceil(FANOUT);
     let width = layer.len() / groups;
     let remainder = layer.len() % groups;
-    let mut next = Vec::new();
-    let mut offset = 0;
+    let mut next = Vec::with_capacity(groups);
+    let mut children = layer.into_iter();
     for group in 0..groups {
-        let end = offset + width + usize::from(group < remainder);
+        let count = width + usize::from(group < remainder);
         super::work::spend(0).await;
-        next.push(append(&Node::Branch(layer[offset..end].to_vec()), bytes, limit).await?);
-        offset = end;
+        let node = Node::Branch(children.by_ref().take(count).collect());
+        next.push(append(&node, bytes, limit).await?);
     }
     Ok(next)
 }
@@ -792,9 +779,9 @@ mod tests {
                 })
                 .collect::<Result<Vec<_>>>()?;
             let mut bytes = super::Payload::fixture(None, &vec![0; count], count)?;
-            assert!(append_level(&layer, &mut bytes, count).await.is_err());
+            assert!(append_level(layer.clone(), &mut bytes, count).await.is_err());
             assert_eq!(bytes.len(), count);
-            let parents = append_level(&layer, &mut bytes, bounded::MAX_BYTES).await?;
+            let parents = append_level(layer, &mut bytes, bounded::MAX_BYTES).await?;
             assert_eq!(parents.iter().map(|parent| parent.blocks).sum::<usize>(), count);
             assert!(parents.iter().all(|parent| (2..=FANOUT).contains(&parent.blocks)));
         }
