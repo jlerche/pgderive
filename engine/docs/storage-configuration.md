@@ -99,9 +99,10 @@ cancels its outstanding reads.
 
 During compaction the writer estimates how much of each source pack the new
 root references. At or below three-quarters coverage, it can move a complete cached block
-into an existing pending upload if the block fits. It verifies the compressed
-checksum before copying. A mismatch invalidates the cached window and fails
-the operation. A cache miss leaves the original block reference intact.
+directly into a pending upload if the block fits. It checks the full range
+is resident before appending and verifies the copied bytes before recording
+the new location. A mismatch invalidates the cached window and fails the
+operation before upload. A cache miss leaves the original block reference intact.
 Copies are limited to three times the new payload in the pending pack.
 No additional data GET or PUT is scheduled for the copy. The new index records
 the actual location, and collection still follows published root membership.

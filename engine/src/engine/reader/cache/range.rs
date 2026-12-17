@@ -113,14 +113,13 @@ impl Ranges {
         range: &Range<u64>,
     ) -> Result<Option<Vec<u8>>> {
         let mut result = Vec::new();
-        Ok(self.copy_resident(pack, range, &mut result, None)?.then_some(result))
+        Ok(self.copy_resident(pack, range, |_| Ok(Some(&mut result)))?.then_some(result))
     }
-    pub(in crate::engine::reader) fn copy_resident(
+    pub(in crate::engine::reader) fn copy_resident<'a>(
         &self,
         pack: &Pack,
         range: &Range<u64>,
-        result: &mut Vec<u8>,
-        upload: Option<&crate::engine::capacity::Admission>,
+        destination: impl FnOnce(usize) -> Result<Option<&'a mut Vec<u8>>>,
     ) -> Result<bool> {
         if range.is_empty()
             || range.end > pack.bytes
@@ -128,29 +127,36 @@ impl Ranges {
         {
             return Ok(false);
         }
+        let length = usize::try_from(range.end - range.start)?;
         let state = self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
+        let Some((key, window)) = state.resident(pack, range.start, range.start + 1)? else {
+            return Ok(false);
+        };
+        let mut position = key.1 + u64::try_from(window.bytes.len())?;
         let mut remaining = range.clone();
-        // Compression boundaries are independent of read-ahead windows. A
-        // scan can borrow adjacent resident bytes without promoting any window.
-        while !remaining.is_empty() {
-            let Some((key, window)) = state.resident(pack, remaining.start, remaining.start + 1)?
-            else {
-                return Ok(false);
-            };
-            // Reserve only on the first hit. The caller's empty payload owns
-            // the allocation through a partial miss or any subsequent error.
-            if result.is_empty()
-                && let Some(pool) = upload
-            {
-                let length = usize::try_from(range.end - range.start)?;
-                if !pool.reserve(length)? {
+        if position >= range.end {
+            // A single window can outlive eviction while we grow the upload.
+            let (start, bytes) = (key.1, window.bytes.clone());
+            drop(state);
+            let Some(result) = destination(length)? else { return Ok(false) };
+            append_window(result, &mut remaining, start, &bytes)?;
+        } else {
+            // Check every fragment before modifying the destination.
+            while position < range.end {
+                let Some((key, window)) = state.resident(pack, position, position + 1)? else {
                     return Ok(false);
-                }
-                result.reserve_exact(length);
+                };
+                position = key.1 + u64::try_from(window.bytes.len())?;
             }
-            append_window(result, &mut remaining, key.1, &window.bytes)?;
+            let Some(result) = destination(length)? else { return Ok(false) };
+            while !remaining.is_empty() {
+                let (key, window) = state
+                    .resident(pack, remaining.start, remaining.start + 1)?
+                    .context("lost resident window")?;
+                append_window(result, &mut remaining, key.1, &window.bytes)?;
+            }
+            drop(state);
         }
-        drop(state);
         self.metrics.requested(true, range.end - range.start);
         Ok(true)
     }

@@ -377,23 +377,22 @@ impl<K: BatchData, V: BatchData> Writer<K, V> {
             let (slot, block) = &mut self.blocks[ordinal];
             let pack = &self.packs[*slot];
             let range = block.range()?;
+            let offset = self.payload.len();
             if let Some(target) = self.payload_pack
                 && live[*slot]
                     <= pack.bytes - pack.bytes.div_ceil(u64::try_from(MAX_AMPLIFICATION)?)
-                && usize::try_from(block.length)? <= limit.saturating_sub(self.payload.len())
-                && let Some(bytes) = self.payload.resident(&self.cache.ranges, pack, &range)?
+                && usize::try_from(block.length)? <= limit.saturating_sub(offset)
+                && self.payload.append_resident(&self.cache.ranges, pack, &range)?
             {
+                let bytes = &self.payload[offset..];
                 super::work::spend(bytes.len()).await;
-                if !super::format::hash_matches(&bytes, &block.hash) {
+                if !super::format::hash_matches(bytes, &block.hash) {
                     self.cache.invalidate_block(pack, &range)?;
                     anyhow::bail!("repack checksum mismatch");
                 }
-                let offset = u64::try_from(self.payload.len())?;
-                if self.payload.try_append(&bytes)? {
-                    *slot = target;
-                    block.offset = offset;
-                    continue;
-                }
+                *slot = target;
+                block.offset = u64::try_from(offset)?;
+                continue;
             }
             crate::engine::execution::service::retained(block.length);
         }

@@ -48,14 +48,13 @@ impl Payload {
         Ok(Some(Self { data: Vec::with_capacity(capacity), pool: self.pool.clone() }))
     }
 
-    pub(in crate::engine::reader) fn resident(
-        &self,
+    pub(in crate::engine::reader) fn append_resident(
+        &mut self,
         ranges: &super::super::cache::range::Ranges,
         pack: &super::Pack,
         range: &std::ops::Range<u64>,
-    ) -> Result<Option<Self>> {
-        let mut frame = Self::new(self.pool.clone());
-        Ok(ranges.copy_resident(pack, range, &mut frame.data, self.pool.as_ref())?.then_some(frame))
+    ) -> Result<bool> {
+        ranges.copy_resident(pack, range, |length| self.buffer(length, false))
     }
 
     pub(in crate::engine::reader) fn take(&mut self) -> Self {
@@ -68,27 +67,28 @@ impl Payload {
             *self = other;
             return Ok(());
         }
-        self.append(&other, true)?;
+        self.buffer(other.len(), true)?.context("missing upload buffer")?.extend_from_slice(&other);
         Ok(())
     }
 
     pub(in crate::engine::reader) fn try_append(&mut self, bytes: &[u8]) -> Result<bool> {
-        self.append(bytes, false)
+        let Some(buffer) = self.buffer(bytes.len(), false)? else { return Ok(false) };
+        buffer.extend_from_slice(bytes);
+        Ok(true)
     }
 
-    fn append(&mut self, bytes: &[u8], required: bool) -> Result<bool> {
-        let length = self.len().checked_add(bytes.len()).context("upload size overflow")?;
+    fn buffer(&mut self, additional: usize, required: bool) -> Result<Option<&mut Vec<u8>>> {
+        let length = self.len().checked_add(additional).context("upload size overflow")?;
         if length > self.data.capacity() {
             // The old allocation stays live during growth, as does the input
             // of a coalesced sibling. Charge the complete replacement first.
             let capacity =
                 length.checked_next_power_of_two().context("upload capacity overflow")?;
-            let Some(mut next) = self.allocate(capacity, required)? else { return Ok(false) };
+            let Some(mut next) = self.allocate(capacity, required)? else { return Ok(None) };
             next.data.extend_from_slice(self);
             *self = next;
         }
-        self.data.extend_from_slice(bytes);
-        Ok(true)
+        Ok(Some(&mut self.data))
     }
 }
 

@@ -285,21 +285,28 @@ fn compression_reserves_full_output_before_encoding() -> Result<()> {
 async fn relocation_skips_unfunded_copies_and_releases_partial_misses() -> Result<()> {
     use crate::engine::{capacity::Pool, reader::format::Pack};
     let pool = Pool::new(8192, 8192)?;
-    let writer = packing::Payload::new(Some(pool.tenant("a")));
+    let mut writer = packing::Payload::new(Some(pool.tenant("a")));
     let cache = BlockCache::new(64 * 1024, 16);
     let pack = Pack { path: "test".into(), bytes: 8192 };
-    assert!(writer.resident(&cache.ranges, &pack, &(0..8192))?.is_none());
+    assert!(!writer.append_resident(&cache.ranges, &pack, &(0..8192))?);
     assert_eq!(pool.stats()?.peak, 0);
     cache.ranges.warm(&pack, &[1; 8192]).await?;
-    let copy = writer.resident(&cache.ranges, &pack, &(0..8192))?.context("missing copy")?;
+    assert!(writer.append_resident(&cache.ranges, &pack, &(0..8192))?);
     assert_eq!(pool.stats()?.used, 8192);
-    assert_eq!(&*copy, &[1; 8192]);
+    assert_eq!(&*writer, &[1; 8192]);
     let before = cache.stats()?.scan_io.requested_bytes;
-    assert!(writer.resident(&cache.ranges, &pack, &(0..1))?.is_none());
+    assert!(!writer.append_resident(&cache.ranges, &pack, &(0..1))?);
     assert_eq!(cache.stats()?.scan_io.requested_bytes, before);
-    drop(copy);
+    drop(writer);
+    assert_eq!(pool.stats()?.used, 0);
+    let mut writer = packing::Payload::fixture(Some(pool.tenant("a")), &[7], 8192)?;
+    // The pack has room across the cache boundary, but no scratch credit.
+    assert!(writer.append_resident(&cache.ranges, &pack, &(4095..4097))?);
+    assert_eq!(&*writer, &[7, 1, 1]);
     cache.invalidate_block(&pack, &(4096..8192))?;
-    assert!(writer.resident(&cache.ranges, &pack, &(0..8192))?.is_none());
+    assert!(!writer.append_resident(&cache.ranges, &pack, &(4095..4097))?);
+    assert_eq!(&*writer, &[7, 1, 1]);
+    drop(writer);
     assert_eq!(pool.stats()?.used, 0);
     Ok(())
 }
