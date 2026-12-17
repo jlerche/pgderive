@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
@@ -753,6 +754,22 @@ def check_routes(suffix):
     check_auth_recovery(suffix)
 
 
+def wait_for_api(owner, path):
+    # Envoy discovers the API independently of the auth service.
+    base = f"http://localhost:{os.environ.get('PGDERIVE_HTTP_PORT', '8080')}"
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            with owner.open(base + path, timeout=25) as response:
+                assert response.status == 200, response.status
+                return
+        except urllib.error.HTTPError as error:
+            with error:
+                if error.code != 503 or error.read() != b"no healthy upstream" or time.monotonic() >= deadline:
+                    raise
+            time.sleep(0.25)
+
+
 def check_workspace(lane, suffix):
     owner = browser()
     outsider = browser()
@@ -764,6 +781,7 @@ def check_workspace(lane, suffix):
     path = f"/api/v1/organizations/{org['id']}"
     owner_headers = {"x-pgderive-user-id": owner_id, "x-pgderive-organization-id": org["id"]}
 
+    wait_for_api(owner, path)
     request(browser(), path, status=401, headers=owner_headers)
     request(outsider, path, status=403, headers=owner_headers)
     request(browser(), "/internal/check" + path, status=404)
