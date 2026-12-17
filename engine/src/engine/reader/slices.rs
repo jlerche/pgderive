@@ -118,7 +118,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
     // Small selected extents carry the authenticated fences already read by
     // planning into execution. Large cold extents retain only coarse bounds.
     async fn extent_pages(&self, range: &Range<usize>) -> Result<Option<Pages<K, V>>> {
-        if range.len() > super::index::FANOUT {
+        if range.len() > 16 {
             return Ok(None);
         }
         let mut pages = Vec::new();

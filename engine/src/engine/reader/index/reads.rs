@@ -68,6 +68,12 @@ pub(in crate::engine) async fn index_batch<T>(work: impl Future<Output = Result<
                 if let Some(result) = result {
                     break result?;
                 }
+                // A cooperative yield can split adjacent misses between polls.
+                // Finish gathering the bounded group before issuing its GETs.
+                if !tokio::task::coop::has_budget_remaining() {
+                    tokio::task::yield_now().await;
+                    continue;
+                }
                 let mut requests = PENDING.with(|q| std::mem::take(&mut q.borrow_mut().requests));
                 requests.sort_unstable_by(|a, b| {
                     (&a.pack, a.range.start).cmp(&(&b.pack, b.range.start))

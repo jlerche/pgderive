@@ -140,7 +140,7 @@ async fn merge<K: BatchData, V: BatchData>(
                     // Repack tiny fragments instead of accumulating one leaf per
                     // short delta. Large payloads remain worth retaining even
                     // when a wide row forces a short block.
-                    && (leaf.block.rows >= writer.limits.block_rows.min(crate::engine::reader::index::FANOUT)
+                    && (leaf.block.rows >= writer.limits.block_rows.min(16)
                         || leaf.block.length >= reuse_bytes)
                     && other.is_none_or(|other| (&leaf.block.last.0, &leaf.block.last.1) < other)
             })

@@ -119,11 +119,10 @@ the actual location, and collection still follows published root membership.
 Pack descriptors contain the canonical path and
 size. The final path component is the SHA-256 digest. A separate digest field
 is rejected. Inline leaves fit within 16 KiB of decoded metadata and the
-configured root limit. External leaves describe up to 64 blocks so nearby
-probes can share a single read. Branches retain up to 16 children.
-A bounded root GET
-verifies both the full object size and the returned range before verifying
-the checksum.
+configured root limit. External leaves describe up to 64 blocks. A branch
+can reference up to 64 children, so a default root with 4,096 blocks needs
+only one level above its leaves. The reader verifies the full object size,
+returned range and checksum on each bounded root GET.
 
 Use fresh catalog and manifest schemas and a fresh top-level object prefix for development fixtures. Ownership checks include every ancestor of the configured prefix.
 

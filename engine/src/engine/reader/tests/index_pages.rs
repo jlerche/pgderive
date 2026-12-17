@@ -1,6 +1,6 @@
 use crate::engine::{
     Batch,
-    reader::{BatchReader as _, BlockCache, ObjectBatch, index::LEAF_BLOCKS},
+    reader::{BatchReader as _, BlockCache, ObjectBatch, ObjectRef, WriteLimits, index::FANOUT},
     tests::store::Store,
 };
 use anyhow::{Context as _, Result};
@@ -11,7 +11,7 @@ use std::sync::Arc;
 async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Result<()> {
     use crate::engine::reader::Cursor;
     let store = Arc::new(Store::unpaced());
-    let boundary = i64::try_from(3 * LEAF_BLOCKS)?;
+    let boundary = i64::try_from(3 * FANOUT)?;
     let batch = Batch::from_updates(
         (0..3 * boundary).map(|n| (((n / boundary) * 2, n), if n % 2 == 0 { 2 } else { -1 })),
     )?;
@@ -43,7 +43,7 @@ async fn cold_key_selection_descends_once_and_preserves_spanning_keys() -> Resul
     assert_eq!(weight.range, 2..3);
     assert_eq!(object.read_page(&weight.selected).await?[0], ((2, boundary), 2));
     assert_eq!(cache.stats()?.index_reads - before, u64::try_from(depth + 1)?);
-    let start = boundary + i64::try_from(LEAF_BLOCKS)? - 11;
+    let start = boundary + i64::try_from(FANOUT)? - 11;
     let offset = usize::try_from(start)?;
     let extent = object.slice(offset..offset + 33).await?;
     let before = cache.stats()?.index_reads;
@@ -198,13 +198,11 @@ async fn batched_index_misses_read_exact_neighbors_and_retry_after_cancellation(
 #[tokio::test(start_paused = true)]
 async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Result<()> {
     use crate::engine::reader::{index::Node, index_batch};
-    use futures_util::future::try_join_all;
+    use tokio::time::{Duration, timeout};
 
     let store = Arc::new(Store::unpaced());
-    // Use branch frames to exercise two skipped siblings in one GET.
-    // Probe a gap between leaves in each branch to isolate its GET.
-    let width = i64::try_from(LEAF_BLOCKS)?;
-    let rows = width * (3 * i64::try_from(crate::engine::reader::index::FANOUT)? + 1);
+    // Probe gaps inside leaf frames so each lookup needs exactly one child.
+    let rows = i64::try_from(FANOUT * FANOUT)?;
     let batch = Batch::from_updates((0..rows).map(|key| ((2 * key, key), 1)))?;
     let reference = ObjectBatch::write(store.clone(), &batch, "siblings", 1).await?;
     let open = || ObjectBatch::<i64, i64>::open(store.clone(), reference.clone(), "siblings");
@@ -215,7 +213,7 @@ async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Re
         .windows(4)
         .find(|p| p[1].length + p[2].length < p[0].length + p[3].length)
         .context("missing neighbors")?;
-    let gap = |i: usize| pages[i].first.0 + 2 * width - 1;
+    let gap = |i: usize| pages[i].first.0 + 1;
     let keys = [gap(0), gap(3)];
     let path = Path::from(object.index.pack.as_ref().context("missing index pack")?.path.clone());
     let original = store.get(&path).await?.bytes().await?;
@@ -225,12 +223,18 @@ async fn batched_descent_authenticates_each_skipped_sibling_before_reuse() -> Re
     for corrupt in [true, false] {
         let cold = open().await?;
         let before = cold.cache.stats()?;
-        assert!(
-            index_batch(try_join_all(keys.iter().map(|key| cold.key_page(key))))
-                .await?
-                .iter()
-                .all(Option::is_none)
-        );
+        let second = async {
+            // Force a cooperative suspension between the two misses.
+            while tokio::task::coop::has_budget_remaining() {
+                tokio::task::consume_budget().await;
+            }
+            tokio::task::consume_budget().await;
+            cold.key_page(&keys[1]).await
+        };
+        let probes =
+            index_batch(async { tokio::try_join!(biased; cold.key_page(&keys[0]), second) });
+        let (first, last) = Box::pin(timeout(Duration::from_secs(1), probes)).await??;
+        assert!(first.is_none() && last.is_none());
         let after = cold.cache.stats()?;
         assert_eq!(after.index_reads - before.index_reads, 1);
         assert_eq!(
@@ -266,7 +270,7 @@ async fn failed_index_page_load_preserves_cursor_position() -> Result<()> {
     let path = Path::from(object.index.pack.as_ref().context("missing index pack")?.path.clone());
     let original = store.get(&path).await?.bytes().await?;
     let mut cursor = object.cursor().await?;
-    let last = i64::try_from(LEAF_BLOCKS - 1)?;
+    let last = i64::try_from(FANOUT - 1)?;
     let next = last + 1;
     for _ in 0..last {
         cursor.advance().await?;
@@ -423,23 +427,29 @@ async fn generated_index_frames_authenticate_qualified_locations_and_cold_reopen
     Ok(())
 }
 
+// Exercise trees beyond the default 4,096 blocks without splitting the root.
+async fn single_row_blocks(
+    store: Arc<Store>,
+    batch: &Batch<i64, i64>,
+    schema: &str,
+) -> Result<ObjectRef> {
+    let limits = WriteLimits {
+        block_rows: 1,
+        index_blocks: 8192,
+        output_roots: 1,
+        ..WriteLimits::default()
+    };
+    ObjectBatch::write_stream(store, &mut batch.cursor().await?, schema, limits)
+        .await?
+        .pop()
+        .context("missing root")
+}
+
 #[tokio::test]
 async fn full_scans_leave_foreground_index_admission_and_geometry_unchanged() -> Result<()> {
     let store = Arc::new(Store::unpaced());
     let input = Batch::from_updates((0..8192_i64).map(|key| ((key, key * 2), 1)))?;
-    let mut roots = ObjectBatch::write_stream(
-        store.clone(),
-        &mut input.cursor().await?,
-        "scan-index",
-        crate::engine::reader::WriteLimits {
-            block_rows: 1,
-            index_blocks: 8192,
-            output_roots: 1,
-            ..crate::engine::reader::WriteLimits::default()
-        },
-    )
-    .await?;
-    let root = roots.pop().context("missing scan root")?;
+    let root = single_row_blocks(store.clone(), &input, "scan-index").await?;
     let cache = Arc::new(BlockCache::new(256 * 1024, 2));
     let mut object =
         ObjectBatch::<i64, i64>::open_with_cache(store, root, "scan-index", cache.clone()).await?;
@@ -564,24 +574,14 @@ async fn prepared_extents_keep_bounded_fences_across_cache_rebinding() -> Result
 
 #[tokio::test]
 async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()> {
-    use crate::engine::reader::index::FANOUT;
     let fanout = i64::try_from(FANOUT)?;
-    let leaf = i64::try_from(LEAF_BLOCKS)?;
-    for rows in [
-        fanout,
-        fanout + 1,
-        32,
-        33,
-        leaf,
-        leaf + 1,
-        fanout * fanout + 1,
-        fanout * leaf,
-        fanout * leaf + 1,
-    ] {
+    for rows in
+        [16, 17, 32, 33, fanout, fanout + 1, 257, 1024, 1025, fanout * fanout, fanout * fanout + 1]
+    {
         let store = Arc::new(Store::unpaced());
         let batch =
             Batch::from_updates((0..rows).map(|n| ((n / 3, n), if n % 2 == 0 { -2 } else { 3 })))?;
-        let root = ObjectBatch::write(store.clone(), &batch, "fanout-boundary", 1).await?;
+        let root = single_row_blocks(store.clone(), &batch, "fanout-boundary").await?;
         let inline = rows <= 33;
         assert_eq!(
             store.puts.load(std::sync::atomic::Ordering::SeqCst),
@@ -599,7 +599,7 @@ async fn navigation_fanout_boundaries_preserve_signed_cold_scans() -> Result<()>
         .await?;
         assert_eq!(object.index.pack.is_none(), inline);
         let depth = object.index.node.as_ref().context("missing index root")?.depth;
-        assert_eq!(depth, usize::from(rows > leaf) + usize::from(rows > fanout * leaf));
+        assert_eq!(depth, usize::from(rows > fanout) + usize::from(rows > fanout * fanout));
         if inline {
             assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst) - reads, 1);
         }
@@ -662,7 +662,7 @@ async fn paged_collection_requires_complete_authenticated_frames_for_the_whole_r
         object.cache.clone(),
     )
     .await?;
-    for key in (i64::try_from(LEAF_BLOCKS)?..128).step_by(LEAF_BLOCKS) {
+    for key in (i64::try_from(FANOUT)?..128).step_by(FANOUT) {
         reopened.key_page(&key).await?.context("missing key")?;
     }
     let before = store.reads.load(Ordering::SeqCst);
