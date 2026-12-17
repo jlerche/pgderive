@@ -104,6 +104,40 @@ pub(super) fn statistics() -> Statistics<i64, i64, String> {
         |k, v| Ok(Some(value(*k, i64::try_from(v[0].clone())?))),
     )
 }
+#[tokio::test(start_paused = true)]
+async fn concurrent_single_group_statistics_share_only_the_selected_block() -> Result<()> {
+    let mut store = crate::engine::tests::store::Store::unpaced();
+    store.record_ranges();
+    store.read_delay = std::time::Duration::from_millis(20);
+    let store = Arc::new(store);
+    let batch = Batch::from_updates((0..64_i64).map(|k| ((k, value(k, 1)), 1)))?;
+    let root = ObjectBatch::write(store.clone(), &batch, "single", 4).await?;
+    let object = ObjectBatch::<i64, String>::open_with_cache(
+        store.clone(),
+        root,
+        "single",
+        Arc::new(BlockCache::new(1024 * 1024, 64)),
+    )
+    .await?;
+    let leaf = object.leaf(8).await?;
+    let range = leaf.block.range()?;
+    assert!(leaf.dense_pack && range.start > 0 && range.end < leaf.pack.bytes);
+    let trace = crate::engine::trace::TraceSnapshot::empty()
+        .append_runs_validated(vec![Run::Object(object)], 1)?;
+    let input = TimedBatch { time: 2, batch: Batch::from_updates([((33, 0), 1), ((33, 1), 1)])? };
+    store.take_ranges()?;
+    let operator = statistics();
+    let evaluate = || operator.evaluate(&input, &trace, Limits::default());
+    let (result, other) = tokio::try_join!(evaluate(), evaluate())?;
+    assert_eq!(result.batch, other.batch);
+    assert_eq!(
+        result.batch,
+        Batch::from_updates([((33, value(33, 1)), -1), ((33, value(33, 3)), 1)])?
+    );
+    assert_eq!(store.take_ranges()?, [((leaf.pack.path, range.start, range.end), 1)].into());
+    Ok(())
+}
+
 async fn amplification(enabled: bool) -> Result<(usize, u128)> {
     let store = Arc::new(crate::engine::tests::store::Store::unpaced());
     let remote: Arc<dyn ObjectStore> = store.clone();

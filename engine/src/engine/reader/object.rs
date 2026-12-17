@@ -572,16 +572,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         plans: &mut Vec<super::ReadAhead>,
     ) -> Result<bool> {
         self.validate_page(page)?;
-        self.reserve_leaf(&page.leaf, plans)
-    }
-    pub(crate) async fn read_page(
-        &self,
-        page: &SelectedBlock<K, V>,
-    ) -> Result<Arc<Vec<Entry<K, V>>>> {
-        self.validate_page(page)?;
-        self.read_leaf(&page.leaf, true).await
-    }
-    fn reserve_leaf(&self, leaf: &Leaf<(K, V)>, plans: &mut Vec<super::ReadAhead>) -> Result<bool> {
+        let leaf = &page.leaf;
         let block = &leaf.block;
         if block.length > 256 * 1024 {
             return Ok(false);
@@ -610,6 +601,13 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             block.range()?,
             self.span.is_none() && leaf.dense_pack,
         )
+    }
+    pub(crate) async fn read_page(
+        &self,
+        page: &SelectedBlock<K, V>,
+    ) -> Result<Arc<Vec<Entry<K, V>>>> {
+        self.validate_page(page)?;
+        self.read_leaf(&page.leaf, true).await
     }
     async fn encoded(&self, leaf: &Leaf<(K, V)>, mode: Mode) -> Result<Vec<u8>> {
         let block = &leaf.block;

@@ -62,7 +62,10 @@ impl<K: BatchData, V: BatchData, S: BatchData> Statistics<K, V, S> {
                 // Retry an unreserved key with fresh pins after this prefix.
                 // A key too large for even an empty plan advances on demand.
                 if let Some((_, selected, _)) = pending.get(planned) {
-                    admitted = probes.plan_key(selected, &mut plans)?;
+                    // A lone remaining key already reads its runs concurrently
+                    // and can share exact point misses with other readers.
+                    admitted = (pending.len() == 1 && rows.current().is_none())
+                        || probes.plan_key(selected, &mut plans)?;
                     planned += usize::from(admitted || planned == 0);
                     continue;
                 }
