@@ -303,9 +303,9 @@ fn declared_plan(
     contract.validate()?;
     let identity =
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(contract, compiled, certified))?));
-    // v9 stores nullable SQL key fields directly. Older registrations must rebuild.
+    // v10 reuses keyed group multiplicity for COUNT(*). Older registrations must rebuild.
     let revision =
-        if certified.is_empty() { "relational-additive-v9" } else { "source-key-statistics-v9" };
+        if certified.is_empty() { "relational-additive-v10" } else { "source-key-statistics-v10" };
     let Some(Node::Output { id: output, .. }) = ir.nodes.last() else {
         anyhow::bail!("relational program must end in an output node");
     };

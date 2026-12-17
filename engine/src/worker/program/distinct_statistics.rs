@@ -24,7 +24,7 @@ fn width(spec: &Partition) -> Result<usize> {
     Ok(keys.len())
 }
 pub(super) fn input(spec: &Partition) -> Project<Key, Row, Key, Row> {
-    let spec = spec.clone();
+    let spec = statistics::measured(spec);
     Project::expand(move |key: &Key, row: &Row, emit| {
         ensure!(key.len() == width(&spec)?, "distinct group key width mismatch");
         ensure!(
@@ -48,8 +48,8 @@ pub(super) fn input(spec: &Partition) -> Project<Key, Row, Key, Row> {
     })
 }
 pub(super) fn counts(spec: &Partition) -> Statistics<Key, Row> {
-    let decoded = spec.clone();
-    let encoded = spec.clone();
+    let decoded = statistics::measured(spec);
+    let encoded = decoded.clone();
     Statistics::new(
         1,
         |_: &Row| Ok(vec![BigInt::from(1)]),
@@ -89,7 +89,7 @@ pub(super) fn counts(spec: &Partition) -> Statistics<Key, Row> {
     )
 }
 pub(super) fn membership(spec: &Partition) -> Project<Key, Row, Key, Row> {
-    let spec = spec.clone();
+    let spec = statistics::measured(spec);
     Project::new(move |key: &Key, row: &Row| {
         ensure!(key.len() == width(&spec)? + 1 && row.len() == 2, "invalid distinct state layout");
         let member =

@@ -3,7 +3,7 @@ use super::{aggregate::Linear, relational::Key};
 use crate::{
     compiler::partition::{
         Aggregate, Function, Mode, Partition,
-        statistics::{count, key_scale, sum, width},
+        statistics::{key_scale, measured, row_count, stored_width, width},
     },
     engine::dataflow::{Project, Statistics},
     transaction::Row,
@@ -13,8 +13,8 @@ use num_bigint::BigInt;
 mod scalar;
 pub(super) use scalar::Scalar;
 pub(super) fn operator(spec: &Partition) -> Statistics<Key, Row> {
-    let width = width(spec.aggregates.len());
-    let measured = spec.clone();
+    let measured = measured(spec);
+    let width = width(measured.aggregates.len());
     Statistics::with_measure(
         width,
         move |_, row| measure(&measured, row),
@@ -100,9 +100,10 @@ fn rescale_key(output: &mut Row, aggregate: &Aggregate, sum: &Scalar) -> Result<
 }
 
 pub(super) fn finalize(spec: &Partition) -> Project<Key, Row, Key, Row> {
+    let width = stored_width(spec);
     let spec = spec.clone();
     Project::new(move |key: &Key, row: &Row| {
-        let values = scalar::decode_fields(row, width(spec.aggregates.len()))?;
+        let values = scalar::decode_fields(row, width)?;
         let Mode::Grouped { keys } = &spec.mode else {
             anyhow::bail!("statistics require grouped mode");
         };
@@ -112,9 +113,14 @@ pub(super) fn finalize(spec: &Partition) -> Project<Key, Row, Key, Row> {
             .zip(key)
             .map(|(column, field)| (column.name.clone(), field.clone()))
             .collect::<Row>();
-        for (index, aggregate) in spec.aggregates.iter().enumerate() {
-            let count = &values[count(index)];
-            let sum = &values[sum(index)];
+        let mut pairs = values[1..].as_chunks::<2>().0.iter();
+        for aggregate in &spec.aggregates {
+            if row_count(&spec, aggregate) {
+                let state = Linear { count: values[0].integer()?.clone(), ..Linear::default() };
+                output.insert(aggregate.field.clone(), state.result(aggregate)?);
+                continue;
+            }
+            let [count, sum] = pairs.next().context("missing statistic pair")?;
             if key_scale(aggregate) {
                 rescale_key(&mut output, aggregate, sum)?;
                 continue;

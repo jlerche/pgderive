@@ -13,10 +13,26 @@ const KEY_SCALE: &str = "@key_scale_";
 pub fn key_scale(aggregate: &super::Aggregate) -> bool {
     aggregate.field.starts_with(KEY_SCALE)
 }
+// A global group has a synthetic seed row that COUNT(*) must exclude.
+pub const fn row_count(spec: &super::Partition, aggregate: &super::Aggregate) -> bool {
+    matches!(&spec.mode, super::Mode::Grouped { keys } if !keys.is_empty())
+        && matches!(aggregate.function, super::Function::Count)
+        && aggregate.argument.is_none()
+        && aggregate.expression.is_none()
+        && aggregate.filter.is_none()
+}
+pub fn measured(spec: &super::Partition) -> super::Partition {
+    let mut stored = spec.clone();
+    stored.aggregates.retain(|a| !row_count(spec, a));
+    stored
+}
+pub fn stored_width(spec: &super::Partition) -> usize {
+    width(spec.aggregates.iter().filter(|a| !row_count(spec, a)).count())
+}
 pub fn fits(spec: &super::Partition) -> bool {
     let super::Mode::Grouped { keys } = &spec.mode else { return false };
     let scales = keys.iter().filter(|key| key.oid == 1700).count();
-    width(spec.aggregates.len() + scales) <= crate::engine::dataflow::MAX_STATISTICS_WIDTH
+    stored_width(spec) + 2 * scales <= crate::engine::dataflow::MAX_STATISTICS_WIDTH
 }
 pub fn with_key_scales(mut spec: super::Partition) -> super::Partition {
     let super::Mode::Grouped { keys } = &spec.mode else { return spec };

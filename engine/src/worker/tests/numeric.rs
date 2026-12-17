@@ -425,22 +425,22 @@ async fn numeric_key_scales_that_exceed_the_statistics_width_use_the_partition_p
         (0..count).map(|index| format!("{aggregate} AS c{index}")).collect::<Vec<_>>().join(",")
     };
     let fitting = compile(
-        &format!("SELECT {} FROM source.bid GROUP BY price", targets(63, "COUNT(*)")),
+        &format!("SELECT {} FROM source.bid GROUP BY price", targets(63, "COUNT(auction)")),
         &native,
     )?;
     assert!(additive(&fitting));
     let plain = compile(
-        &format!("SELECT {} FROM source.bid GROUP BY auction", targets(64, "COUNT(*)")),
+        &format!("SELECT {} FROM source.bid GROUP BY auction", targets(64, "COUNT(auction)")),
         &native,
     )?;
     assert!(additive(&plain));
     let member = row(&[("id", Some("1")), ("auction", Some("7")), ("price", Some("1.50"))]);
-    for aggregate in ["COUNT(*)", "COUNT(DISTINCT auction)"] {
+    for aggregate in ["COUNT(*)", "COUNT(auction)", "COUNT(DISTINCT auction)"] {
         let compiled = compile(
             &format!("SELECT {} FROM source.bid GROUP BY price", targets(64, aggregate)),
             &native,
         )?;
-        assert!(!additive(&compiled), "{aggregate}");
+        assert_eq!(additive(&compiled), aggregate == "COUNT(*)", "{aggregate}");
         let query = relational::build(&native, &compiled, &settings())?;
         let change = batch(vec![("bid", member.clone(), 1)]);
         let prepared =

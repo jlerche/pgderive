@@ -89,7 +89,8 @@ Copies are limited to three times the new payload in the pending pack.
 No additional data GET or PUT is scheduled for the copy. The new index records
 the actual location, and collection still follows published root membership.
 
-Worker plans use revision v9. SQL keys store nullable strings directly.
+Worker plans use revision v10. Keyed groups store unfiltered `COUNT(*)` in
+the group multiplicity. SQL keys store nullable strings directly.
 Older registrations must rebuild. There is
 no reader for the previous JSON row array format. Pack descriptors contain the canonical path and
 size. The final path component is the SHA-256 digest. A separate digest field

@@ -78,6 +78,11 @@ async fn projecting_away_the_group_key_retains_colliding_output_weights() -> Res
     query.commit(work)?;
     let mut restored = relational::build_committed(&native, &compiled, &options)?;
     restored.restore_checkpoint(query.checkpoint()?).await?;
+    let groups = restored.snapshot().trace("statistics")?.materialize().await?;
+    assert_eq!(groups.iter().count(), 2);
+    for ((_, group), _) in groups.iter() {
+        assert_eq!(group.get("@statistics").and_then(Option::as_deref), Some("1"));
+    }
     let output = restored.snapshot().trace("output")?.materialize().await?;
     assert_eq!(output.iter().map(|(_, weight)| *weight).collect::<Vec<_>>(), [2]);
     Ok(())
@@ -152,7 +157,7 @@ fn complete_composite_keys_survive_rebinding_but_partial_keys_do_not() -> Result
         let compiled = compile(sql, &native)?;
         let plan = relational::committed_plan(&native, &compiled)?;
         assert_eq!(
-            plan.definition().revision.starts_with("source-key-statistics-v9:"),
+            plan.definition().revision.starts_with("source-key-statistics-v10:"),
             optimized,
             "{sql}"
         );
@@ -196,7 +201,7 @@ fn complete_composite_keys_survive_rebinding_but_partial_keys_do_not() -> Result
             relational::committed_plan(&native, &compiled)?
                 .definition()
                 .revision
-                .starts_with("source-key-statistics-v9:"),
+                .starts_with("source-key-statistics-v10:"),
             optimized
         );
     }
