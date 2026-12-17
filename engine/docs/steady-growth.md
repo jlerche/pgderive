@@ -318,8 +318,8 @@ weight. An opened object retains the maximum of its blocks; a memory batch
 computes its maximum once when finalized. Summing these maxima across every
 reader occurrence and the delta gives a conservative triangle bound. When it
 is at most `i64::MAX`, signed coefficient validation needs no old page reads.
-Uncertain bounds still require exact full-tuple accumulation; intermediate
-`BigInt` values preserve cancellation and narrowing occurs only at the end.
+Uncertain bounds require exact full-tuple accumulation. Each run supplies at
+most one `i64` per tuple, so `i128` preserves cancellation until final narrowing.
 Nonnegative-bag validation always uses exact coefficients. Duplicate occurrences
 and the unsigned magnitude of `i64::MIN` are included.
 

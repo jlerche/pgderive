@@ -1,8 +1,7 @@
 use super::Run;
 use crate::engine::reader::{BatchCursor, BatchData, BatchReader, Cursor, Entry};
 use anyhow::{Context as _, Result};
-use num_bigint::BigInt;
-use std::sync::Arc;
+use std::{cmp::Ordering, sync::Arc};
 
 #[derive(Debug)]
 pub struct CoefficientOverflow;
@@ -46,31 +45,29 @@ impl<K: BatchData, V: BatchData> Position<K, V> {
     async fn find(&mut self) -> Result<()> {
         loop {
             crate::engine::reader::work::spend(0).await;
-            let tuple = self
-                .cursors
-                .iter()
-                .enumerate()
-                .filter_map(|(ordinal, cursor)| {
-                    cursor.current().map(|(key, val, _)| (ordinal, key, val))
-                })
-                .min_by(|(_, key, val), (_, other_key, other_val)| {
-                    (key, val).cmp(&(other_key, other_val))
-                });
-            let Some((ordinal, key, val)) = tuple else {
+            let mut heads = self.cursors.iter().enumerate().filter_map(|(index, cursor)| {
+                cursor.current().map(|(key, value, weight)| (index, (key, value), weight))
+            });
+            let Some((mut ordinal, mut tuple, first)) = heads.next() else {
                 self.row = None;
                 return Ok(());
             };
-            let mut weight = BigInt::default();
+            let mut weight = i128::from(first);
             let mut last = ordinal;
-            for (index, cursor) in self.cursors.iter().enumerate() {
-                if let Some((other_key, other_val, coefficient)) = cursor.current()
-                    && (other_key, other_val) == (key, val)
-                {
-                    weight += coefficient;
-                    last = index;
+            for (index, candidate, coefficient) in heads {
+                match candidate.cmp(&tuple) {
+                    Ordering::Greater => continue,
+                    Ordering::Less => {
+                        ordinal = index;
+                        tuple = candidate;
+                        weight = 0;
+                    }
+                    Ordering::Equal => {}
                 }
+                last = index;
+                weight += i128::from(coefficient);
             }
-            if weight != BigInt::default() {
+            if weight != 0 {
                 let weight = i64::try_from(weight).map_err(|_| CoefficientOverflow)?;
                 self.row = Some((ordinal, weight));
                 return Ok(());

@@ -1,8 +1,8 @@
 use super::MergedCursor;
 use crate::engine::{
     Batch,
-    reader::{BatchCursor as _, BatchReader, Cursor},
-    weights::Accumulator,
+    reader::{BatchCursor as _, BatchReader},
+    tests::Representative,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -20,24 +20,25 @@ impl Clone for Counted {
     }
 }
 
-fn previous_selection_clones(cursors: &[Cursor<i64, Counted>]) -> Result<usize> {
-    CLONES.store(0, Ordering::Relaxed);
-    let tuple = cursors
-        .iter()
-        .filter_map(|cursor| cursor.current().map(|(key, val, _)| (*key, val.clone())))
-        .min();
-    if let Some(tuple) = tuple {
-        let mut weights = Accumulator::default();
-        for cursor in cursors {
-            if let Some((key, val, weight)) = cursor.current()
-                && (key, val) == (&tuple.0, &tuple.1)
-            {
-                weights.add(tuple.clone(), weight);
-            }
-        }
-        assert!(weights.finish()?.iter().any(|(found, weight)| found == &tuple && *weight == 1));
+#[tokio::test]
+async fn smaller_head_resets_sum_and_preserves_first_representative_on_overflow() -> Result<()> {
+    let mut cursors = Vec::new();
+    for (id, text, weight) in [
+        (2, "larger", i64::MAX),
+        (2, "also larger", 1),
+        (1, "first", i64::MIN),
+        (1, "other", -1),
+        (1, "last", 1),
+    ] {
+        let value = Representative { id, text: text.into() };
+        cursors.push(Batch::from_updates([((0_i64, value), weight)])?.cursor().await?);
     }
-    Ok(CLONES.load(Ordering::Relaxed))
+    let mut merged = MergedCursor::new(cursors);
+    merged.find().await?;
+    assert_eq!(merged.current().map(|(_, v, w)| (v.text.as_str(), w)), Some(("first", i64::MIN)));
+    assert!(merged.advance().await.is_err_and(|e| e.is::<super::CoefficientOverflow>()));
+    assert_eq!(merged.current().map(|(_, v, w)| (v.text.as_str(), w)), Some(("first", i64::MIN)));
+    Ok(())
 }
 
 #[tokio::test]
@@ -48,7 +49,6 @@ async fn minimum_selection_and_cursor_movement_borrow_pinned_identities() -> Res
         cursors.push(batch.cursor().await?);
     }
     let mut merged = MergedCursor::new(cursors);
-    assert_eq!(previous_selection_clones(&merged.position.cursors)?, 17);
     CLONES.store(0, Ordering::Relaxed);
     merged.find().await?;
     assert_eq!(merged.current(), Some((&0, &Counted(0), 1)));
@@ -61,7 +61,6 @@ async fn minimum_selection_and_cursor_movement_borrow_pinned_identities() -> Res
         let batch = Batch::from_updates([((0_i64, Counted(3)), weight)])?;
         merged.position.cursors.push(batch.cursor().await?);
     }
-    assert_eq!(previous_selection_clones(&merged.position.cursors)?, 6);
     CLONES.store(0, Ordering::Relaxed);
     merged.find().await?;
     assert_eq!(merged.current(), Some((&0, &Counted(3), 1)));

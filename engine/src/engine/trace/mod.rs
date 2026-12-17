@@ -241,10 +241,12 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
     pub(crate) async fn validate_bag_delta(&self, delta: &Batch<K, V>) -> Result<()> {
         self.validate_coefficients(delta, true).await
     }
+    // Each canonical run contributes at most one i64 per tuple. Even usize::MAX
+    // contributions fit in i128, in any order, during validation and merging.
     async fn validate_coefficients(&self, delta: &Batch<K, V>, nonnegative: bool) -> Result<()> {
         use futures_util::{TryStreamExt as _, stream::FuturesUnordered};
         let tuples = delta.iter().map(|(tuple, _)| tuple).collect::<Vec<_>>();
-        let mut totals = vec![num_bigint::BigInt::from(0); tuples.len()];
+        let mut totals = vec![0_i128; tuples.len()];
         let mut reads = FuturesUnordered::new();
         for run in &self.runs {
             let batch = match run {
@@ -417,11 +419,11 @@ fn accumulate<K: BatchData, V: BatchData>(
     rows: &[crate::engine::reader::Entry<K, V>],
     range: std::ops::Range<usize>,
     tuples: &[&(K, V)],
-    totals: &mut [num_bigint::BigInt],
+    totals: &mut [i128],
 ) {
     for position in range {
         if let Ok(index) = rows.binary_search_by(|row| row.0.cmp(tuples[position])) {
-            totals[position] += rows[index].1;
+            totals[position] += i128::from(rows[index].1);
         }
     }
 }

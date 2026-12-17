@@ -186,7 +186,7 @@ async fn consolidate<K: BatchData, V: BatchData>(
 ) -> Result<()> {
     let (key, value) = inputs[ordinal].first().context("missing compaction head")?;
     let tuple = (key.clone(), value.clone());
-    let mut weight = num_bigint::BigInt::default();
+    let mut weight = 0_i128;
     for index in 0..inputs.len() {
         if inputs[index].cursor.is_none() && inputs[index].first() == Some((&tuple.0, &tuple.1)) {
             // Loading preserves authenticated first/last fences, so later
@@ -200,10 +200,12 @@ async fn consolidate<K: BatchData, V: BatchData>(
         if input.first() != Some((&tuple.0, &tuple.1)) {
             continue;
         }
-        weight += input.cursor.as_ref().and_then(Cursor::current).context("missing loaded row")?.2;
+        let (_, _, coefficient) =
+            input.cursor.as_ref().and_then(Cursor::current).context("missing loaded row")?;
+        weight += i128::from(coefficient);
         input.consume(1).await?;
     }
-    if weight != num_bigint::BigInt::default() {
+    if weight != 0_i128 {
         let weight =
             i64::try_from(weight).map_err(|_| crate::engine::trace::CoefficientOverflow)?;
         let row: Entry<K, V> = (tuple, weight);

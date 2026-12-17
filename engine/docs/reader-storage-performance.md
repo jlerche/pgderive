@@ -63,8 +63,8 @@ bound. Streaming writer buffers and output limits remain separate budgets.
 Cache hits avoid repeated JSON decode, row-order validation and checksum hashing
 of immutable resident data, while rechecking object-specific fences/counts.
 Uncontended merge spans stop strictly before every other run's current full
-identity. Overlap falls back to exact scalar BigInt consolidation. Advancing a
-span stages cloned cursor positions and the next consolidated head; a failed
+identity. Overlapping runs sum signed weights in `i128` before narrowing to `i64`.
+Advancing a span stages cursor positions and the next consolidated head. A failed
 GET, checksum, fence or coefficient check leaves the prior position retryable.
 Tests include restricted keys spanning blocks, sharing/pin eviction, type/schema
 isolation, cached fence mismatch, simultaneous cancellation and real compaction,

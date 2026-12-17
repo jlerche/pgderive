@@ -149,18 +149,12 @@ There is no time-based expiration or universal bound on unresolved records.
 
 ## Borrowed merge-head selection
 
-The trace merge compares borrowed `(key, full value)` heads and clones only the
-selected identity. Matching coefficients accumulate directly in one BigInt
-before final i64 narrowing, without a single-identity temporary ordered map.
-This path serves key probes, full scans, validation and physical compaction;
-transactional cursor staging and lazy fallible block loads remain unchanged.
-The durable format, plan identity and restart behavior are unchanged.
+The trace merge selects the least borrowed `(key, full value)` and sums its
+weights in one pass. The first matching run pins the representative without
+cloning it. If the sum cancels, the last matching run pins the identity while
+earlier matches advance in order. Failed reads leave the original cursor intact.
 
-A deterministic clone-count fixture compares the prior head-selection code with
-the new path: sixteen different live heads require 17 versus one value clone;
-three equal heads with coefficients `i64::MAX, 1, -i64::MAX` require six versus
-one, both producing coefficient one. These count selection work only, excluding
-cursor construction/staging, JSON decoding, object requests and wall time.
-Subsequent decoded-block sharing and merged spans are described in
-[reader/storage measurements](reader-storage-performance.md). Memory cursors still
-clone source rows; cache accounting does not establish an RSS bound.
+Each canonical run contributes at most one `i64` per identity. Even on a 64-bit
+host, the magnitude of any partial sum is at most `(2^64 - 1) * 2^63`, which
+fits in `i128`. Validation, scans and compaction narrow only the final sum to
+`i64`. This bound does not cover products of weights in joins.
