@@ -11,6 +11,7 @@ mod authenticated;
 mod frames;
 pub(super) mod reads;
 pub(super) use authenticated::Authenticated;
+pub(super) use frames::Identity;
 
 // Keep cold navigation nodes small enough to admit under bounded metadata caches.
 pub const FANOUT: usize = 16;
@@ -516,7 +517,7 @@ impl super::BlockCache {
         &self,
         store: &std::sync::Arc<dyn object_store::ObjectStore>,
         pack: &Pack,
-        address: &Address<T>,
+        (address, sibling): (&Address<T>, Option<Identity>),
         full_scan: bool,
     ) -> Result<std::sync::Arc<Vec<u8>>> {
         address.validate(pack.bytes)?;
@@ -548,7 +549,7 @@ impl super::BlockCache {
         } else if let Some(bytes) = self.index.frame(address) {
             return Ok(bytes);
         }
-        let bytes = reads::read(store, pack, &self.index.metrics, range).await?;
+        let bytes = reads::read(store, pack, &self.index, range, sibling).await?;
         let bytes = std::sync::Arc::new(bytes.to_vec());
         if let Some(cache) = &self.encoded {
             frames::verify(digest, length, &bytes)?;

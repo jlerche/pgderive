@@ -1,6 +1,6 @@
-//! Combine contiguous index misses from one bounded probe group. Every page
+//! Combine nearby index misses from one bounded probe group. Every page
 //! still goes through its own digest and parent-summary checks before use.
-use super::Pack;
+use super::{Address, Cache, Identity, Pack};
 use crate::engine::reader::cache::{metrics::Metrics, range::WINDOW_BYTES};
 use anyhow::{Context as _, Result, ensure};
 use bytes::Bytes;
@@ -12,13 +12,35 @@ use tokio::sync::oneshot;
 struct Request {
     store: Arc<dyn ObjectStore>,
     pack: Pack,
-    metrics: Arc<Metrics>,
+    cache: Arc<Cache>,
+    sibling: Option<Identity>,
     range: Range<u64>,
     reply: Option<oneshot::Sender<Bytes>>,
 }
 
+type Seed = (Arc<Cache>, Identity, Vec<u8>);
+
+#[derive(Default)]
+struct Batch {
+    requests: Vec<Request>,
+    seeds: Vec<Seed>,
+}
+
 tokio::task_local! {
-    static PENDING: RefCell<Vec<Request>>;
+    static PENDING: RefCell<Batch>;
+}
+
+pub(in crate::engine::reader) fn sibling<T>(
+    address: &Address<T>,
+    children: &[Address<T>],
+) -> Option<Identity> {
+    if PENDING.try_with(|_| ()).is_err() {
+        return None;
+    }
+    let end = address.offset.checked_add(address.length)?;
+    let next = children.get(children.partition_point(|child| child.offset < end))?;
+    (next.offset == end && next.length <= address.length.min(4096))
+        .then(|| (next.hash.clone(), next.length))
 }
 
 // Drive the callers and their reads in the same scope. A failed GET or
@@ -27,17 +49,19 @@ pub(in crate::engine) async fn index_batch<T>(work: impl Future<Output = Result<
     PENDING
         .scope(RefCell::default(), async {
             tokio::pin!(work);
-            loop {
+            let output = loop {
                 let result = poll_fn(|cx| match work.as_mut().poll(cx) {
                     Poll::Ready(result) => Poll::Ready(Some(result)),
-                    Poll::Pending if PENDING.with(|q| !q.borrow().is_empty()) => Poll::Ready(None),
+                    Poll::Pending if PENDING.with(|q| !q.borrow().requests.is_empty()) => {
+                        Poll::Ready(None)
+                    }
                     Poll::Pending => Poll::Pending,
                 })
                 .await;
                 if let Some(result) = result {
-                    return result;
+                    break result?;
                 }
-                let mut requests = PENDING.with(RefCell::take);
+                let mut requests = PENDING.with(|q| std::mem::take(&mut q.borrow_mut().requests));
                 requests.sort_unstable_by(|a, b| {
                     (&a.pack, a.range.start).cmp(&(&b.pack, b.range.start))
                 });
@@ -48,28 +72,55 @@ pub(in crate::engine) async fn index_batch<T>(work: impl Future<Output = Result<
                 tokio::select! {
                     biased;
                     loaded = try_join_all(groups.map(load)) => { loaded?; }
-                    result = &mut work => return result,
+                    result = &mut work => break result?,
                 }
+            };
+            // Demand gets first claim on both local and tenant capacity.
+            for (cache, identity, bytes) in PENDING.with(RefCell::take).seeds {
+                cache.frames.seed(identity, bytes)?;
             }
+            Ok(output)
         })
         .await
 }
 
 fn adjacent(a: &Request, b: &Request, width: u64) -> bool {
-    if a.range.end != b.range.start {
+    if !Arc::ptr_eq(&a.store, &b.store)
+        || !Arc::ptr_eq(&a.cache, &b.cache)
+        || a.pack != b.pack
+        || a.range.start / width != (b.range.end - 1) / width
+    {
         return false;
     }
-    Arc::ptr_eq(&a.store, &b.store)
-        && Arc::ptr_eq(&a.metrics, &b.metrics)
-        && a.pack == b.pack
-        && a.range.start / width == (b.range.end - 1) / width
+    // Bridge at most one authenticated frame per pair, and never double
+    // the requested bytes or reread a cached neighbor.
+    a.range.end == b.range.start
+        || a.sibling.as_ref().is_some_and(|next| {
+            a.range.end.checked_add(next.1) == Some(b.range.start) && a.cache.frames.vacant(next)
+        })
 }
 
 async fn load(requests: &mut [Request]) -> Result<()> {
     let first = &requests[0];
     let start = first.range.start;
     let end = requests.last().context("empty index batch")?.range.end;
-    let bytes = fetch(&first.store, &first.pack, &first.metrics, start..end).await?;
+    let bytes = fetch(&first.store, &first.pack, &first.cache.metrics, start..end).await?;
+    for pair in requests.windows(2) {
+        let left = &pair[0];
+        let right = &pair[1];
+        if left.range.end < right.range.start {
+            let gap = usize::try_from(left.range.end - start)?
+                ..usize::try_from(right.range.start - start)?;
+            let sibling = left.sibling.clone().context("missing index sibling")?;
+            // Copy the small gap so a seed cannot pin an entire GET response.
+            PENDING.with(|pending| {
+                let mut batch = pending.borrow_mut();
+                if batch.seeds.len() < crate::engine::reader::READ_CONCURRENCY {
+                    batch.seeds.push((left.cache.clone(), sibling, bytes[gap].to_vec()));
+                }
+            });
+        }
+    }
     for request in requests {
         let range = usize::try_from(request.range.start - start)?
             ..usize::try_from(request.range.end - start)?;
@@ -82,17 +133,19 @@ async fn load(requests: &mut [Request]) -> Result<()> {
 pub(super) async fn read(
     store: &Arc<dyn ObjectStore>,
     pack: &Pack,
-    metrics: &Arc<Metrics>,
+    cache: &Arc<Cache>,
     range: Range<u64>,
+    sibling: Option<Identity>,
 ) -> Result<Bytes> {
     // Large standalone frames must not wait for slower siblings while pinned.
     if range.end - range.start <= u64::try_from(WINDOW_BYTES)?
         && let Ok(response) = PENDING.try_with(|pending| {
             let (reply, response) = oneshot::channel();
-            pending.borrow_mut().push(Request {
+            pending.borrow_mut().requests.push(Request {
                 store: store.clone(),
                 pack: pack.clone(),
-                metrics: metrics.clone(),
+                cache: cache.clone(),
+                sibling,
                 range: range.clone(),
                 reply: Some(reply),
             });
@@ -101,7 +154,7 @@ pub(super) async fn read(
     {
         return response.await.context("index batch dropped");
     }
-    fetch(store, pack, metrics, range).await
+    fetch(store, pack, &cache.metrics, range).await
 }
 
 async fn fetch(
@@ -127,6 +180,52 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test(start_paused = true)]
+    async fn demanded_frames_take_priority_over_gap_under_pressure() -> Result<()> {
+        use crate::engine::{
+            capacity::{Pool, Reclaim},
+            reader::{BlockCache, format::hash},
+        };
+        let store: Arc<dyn ObjectStore> = Arc::new(Store::unpaced());
+        let pack = Pack { path: "pressure".into(), bytes: 4 };
+        store.put(&Path::from(pack.path.clone()), vec![0, 1, 2, 3].into()).await?;
+        let pages = [0_u8, 1, 2, 3].map(|i| Address {
+            offset: u64::from(i),
+            length: 1,
+            hash: hash(&[i]),
+            first: i,
+            last: i,
+            blocks: 1,
+            rows: 1,
+            payload_bytes: 1,
+            max_weight: 1,
+            depth: 0,
+        });
+        // Each frame weighs at least 1 KiB. Exercise each ceiling independently.
+        for (local, shared) in [(16384, 8192), (32768, 3072)] {
+            let pool = Pool::new(shared, shared)?;
+            let tenant = pool.tenant("reader");
+            let cache = Arc::new(
+                BlockCache::new(local, 3)
+                    .with_capacity(Some((tenant.clone(), pool.tenant("reader"))))?,
+            );
+            let owner: Arc<dyn Reclaim> = cache.clone();
+            tenant.register(&owner)?;
+            cache.read_index(&store, &pack, (&pages[3], None), true).await?;
+            let gap = Some((pages[1].hash.clone(), pages[1].length));
+            index_batch(try_join_all([
+                cache.read_index(&store, &pack, (&pages[0], gap), true),
+                cache.read_index(&store, &pack, (&pages[2], None), true),
+            ]))
+            .await?;
+            assert_eq!(cache.stats()?.index_reads, 2);
+            for (i, page) in pages.iter().enumerate() {
+                assert_eq!(cache.index.frame(page).is_some(), i != 1);
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn large_and_queued_frames_progress_with_one_store_permit() -> Result<()> {
         let mut backend = Store::unpaced();
         backend.read_delay = Duration::from_millis(10);
@@ -134,15 +233,15 @@ mod tests {
         let size = WINDOW_BYTES + 2;
         let pack = Pack { path: "mixed-index".into(), bytes: u64::try_from(size)? };
         store.put(&Path::from(pack.path.clone()), vec![7; size].into()).await?;
-        let metrics = Arc::new(Metrics::default());
+        let cache = Arc::new(Cache::new(4096, 4, false));
         let split = pack.bytes - 1;
         let work = index_batch(try_join_all(
-            [0..split, split..pack.bytes].map(|range| read(&store, &pack, &metrics, range)),
+            [0..split, split..pack.bytes].map(|range| read(&store, &pack, &cache, range, None)),
         ));
         let frames = tokio::time::timeout(Duration::from_secs(1), work).await??;
         assert_eq!(frames[0].len(), size - 1);
         assert_eq!(frames[1].as_ref(), &[7]);
-        assert_eq!(metrics.total_io().gets, 2);
+        assert_eq!(cache.metrics.total_io().gets, 2);
         Ok(())
     }
 }

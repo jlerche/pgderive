@@ -501,6 +501,13 @@ also include frame length and Rust type in their identity. Expected addresses,
 summary fences, row counts and coefficients still validate on reads. Corruption,
 failed reads and cancellation cannot advance a cursor or authorize a GC sweep.
 
+Within a statistics probe group, adjacent index misses can share one range GET.
+Two misses can also share a GET across one uncached sibling identified by the
+parent. The gap must fit within 4 KiB and be no larger than the preceding frame.
+The reader copies at most 32 such gaps (128 KiB) per group, then verifies and
+admits them with spare capacity after requested pages finish. A damaged gap
+is discarded. A later demand for it still requires a verified read.
+
 Generated frames warm the same bounded encoded cache without reading bytes back
 from storage. Leaf warming does not eagerly deserialize the generated leaves.
 Cache hits share immutable frame bytes. Identical authenticated content may be

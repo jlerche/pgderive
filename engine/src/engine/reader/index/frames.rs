@@ -8,7 +8,7 @@ pub(super) fn verify(digest: &str, length: u64, bytes: &[u8]) -> Result<()> {
     ensure!(hash_matches(bytes, digest), "index frame checksum mismatch");
     Ok(())
 }
-type Identity = (String, u64);
+pub(in crate::engine::reader) type Identity = (String, u64);
 #[derive(Debug)]
 pub(super) struct Frames {
     pub(super) capacity: Option<crate::engine::capacity::Admission>,
@@ -39,15 +39,35 @@ impl Frames {
     }
     pub(super) fn insert(&self, digest: &str, length: u64, bytes: Arc<Vec<u8>>) -> Result<()> {
         verify(digest, length, &bytes)?;
-        let identity = (digest.into(), length);
+        self.admit((digest.into(), length), bytes, false)
+    }
+    pub(super) fn vacant(&self, identity: &Identity) -> bool {
+        let Ok(len) = usize::try_from(identity.1) else { return false };
+        Self::charge(identity, len).max(self.minimum)
+            <= self.bytes.saturating_sub(self.cache.usage())
+            && !self.cache.contains(identity)
+    }
+    pub(super) fn seed(&self, identity: Identity, bytes: Vec<u8>) -> Result<()> {
+        // A corrupt speculative sibling must never fail a valid point lookup.
+        if self.vacant(&identity) && verify(&identity.0, identity.1, &bytes).is_ok() {
+            self.admit(identity, Arc::new(bytes), true)?;
+        }
+        Ok(())
+    }
+    fn admit(&self, identity: Identity, bytes: Arc<Vec<u8>>, speculative: bool) -> Result<()> {
         let charge = Self::charge(&identity, bytes.len()).max(self.minimum);
         if charge > self.bytes || self.cache.get(&identity).is_some() {
             return Ok(());
         }
-        if let Some(pool) = &self.capacity
-            && !pool.retain(bytes.clone(), charge)?
-        {
-            return Ok(());
+        if let Some(pool) = &self.capacity {
+            let admitted = if speculative {
+                pool.try_admit(bytes.clone(), charge)?
+            } else {
+                pool.retain(bytes.clone(), charge)?
+            };
+            if !admitted {
+                return Ok(());
+            }
         }
         drop(self.cache.insert(identity, bytes));
         Ok(())

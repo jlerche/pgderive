@@ -353,7 +353,7 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         if let Some(hit) = self.cached_child(address)? {
             return Ok(hit);
         }
-        self.fetch_node(address).await
+        self.fetch_node(address, None).await
     }
     fn cached_child(&self, address: &Address<(K, V)>) -> Result<Option<SharedNode<K, V>>> {
         let pack = self.index.pack.as_ref().context("missing index pack")?;
@@ -363,7 +363,11 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             .map(|node| node.checked(address, pack.bytes))
             .transpose()
     }
-    async fn fetch_node(&self, address: &Address<(K, V)>) -> Result<SharedNode<K, V>> {
+    async fn fetch_node(
+        &self,
+        address: &Address<(K, V)>,
+        sibling: Option<super::index::Identity>,
+    ) -> Result<SharedNode<K, V>> {
         let _flight = self.cache.index.flight(&address.hash).await;
         if let Some(hit) = self.cached_child(address)? {
             return Ok(hit);
@@ -371,8 +375,10 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
         let pack = self.index.pack.as_ref().context("missing index pack")?;
         let mut qualified = pack.clone();
         qualified.path = self.reference.child_path(&pack.path);
-        let bytes =
-            self.cache.read_index(&self.store, &qualified, address, self.span.is_none()).await?;
+        let bytes = self
+            .cache
+            .read_index(&self.store, &qualified, (address, sibling), self.span.is_none())
+            .await?;
         let decoded = super::compression::decode(&bytes)?;
         let node: SharedNode<K, V> = Arc::new(serde_json::from_slice(&decoded)?);
         let authenticated = Arc::new(Authenticated::new(node.clone(), address, pack.bytes)?);
@@ -404,10 +410,15 @@ impl<K: BatchData, V: BatchData> ObjectBatch<K, V> {
             if let Some(hit) = self.cached_child(address)? {
                 node = hit;
             } else {
-                // Keep only the selected descriptor across a cache miss.
+                // Do not pin a wide parent while the bounded group waits for I/O.
+                let sibling = if self.span.is_none() {
+                    super::index::reads::sibling(address, children)
+                } else {
+                    None
+                };
                 let address = address.clone();
                 drop(node);
-                node = self.fetch_node(&address).await?;
+                node = self.fetch_node(&address, sibling).await?;
             }
         }
         Ok(Some(node))
