@@ -1,6 +1,8 @@
 //! Typed reversible scalar folds erased only at the operator registry boundary.
 use crate::engine::{
-    execution::{Limits, paired_record_size, record_size, weighted_record_size},
+    execution::{
+        Limits, charge_contribution, paired_record_size, record_size, weighted_record_size,
+    },
     reader::BatchData,
 };
 use anyhow::{Context, Result, ensure};
@@ -20,6 +22,8 @@ pub trait Additive:
     fn add_scaled(&mut self, other: &Self, weight: i64) -> Result<()>;
     /// Whether every hidden contribution is zero, including scale/special counts.
     fn is_zero(&self) -> bool;
+    /// Out-of-line scalar structure in addition to the serialized payload.
+    fn indirect_bytes(&self) -> usize;
     /// Charge a JSON pair of an exactly measured tuple and this scalar.
     /// `tuple_bytes` must be the tuple's canonical JSON encoded length.
     ///
@@ -31,11 +35,18 @@ pub trait Additive:
 }
 impl Additive for BigInt {
     fn add_scaled(&mut self, other: &Self, weight: i64) -> Result<()> {
-        *self += other * weight;
+        match weight {
+            1 => *self += other,
+            -1 => *self -= other,
+            _ => *self += other * weight,
+        }
         Ok(())
     }
     fn is_zero(&self) -> bool {
         self == &Self::default()
+    }
+    fn indirect_bytes(&self) -> usize {
+        0
     }
     fn record_size(&self, tuple_bytes: usize, limit: usize) -> Result<usize> {
         weighted_record_size(tuple_bytes, self, limit)
@@ -106,17 +117,25 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> Accumulator<K, V, S>
             return Ok(None);
         }
         let serialized = usize::try_from(self.budget.bytes - before)?;
-        let charge = self
-            .values
-            .capacity()
-            .checked_mul(std::mem::size_of::<A>())
-            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Pending<K, V, S, A>>()))
-            .and_then(|bytes| bytes.checked_add(serialized))
-            .ok_or_else(|| anyhow::anyhow!("statistics pending charge overflow"))?;
+        let charge = retained_bytes(&self.values, serialized)?
+            .checked_add(size_of::<Pending<K, V, S, A>>())
+            .context("statistics pending charge overflow")?;
         let values = std::mem::replace(&mut self.values, vec![A::default(); self.algebra.width]);
         Ok(Some(Box::new(Pending { algebra: self.algebra.clone(), values, charge })))
     }
 }
+
+pub(super) fn retained_bytes<A: Additive>(values: &Vec<A>, serialized: usize) -> Result<usize> {
+    let slots =
+        values.capacity().checked_mul(size_of::<A>()).context("statistics slot overflow")?;
+    values.iter().try_fold(
+        serialized.checked_add(slots).context("statistics vector overflow")?,
+        |bytes, value| {
+            bytes.checked_add(value.indirect_bytes()).context("statistics payload overflow")
+        },
+    )
+}
+
 pub(super) type Delta<K, S> = Box<dyn Finalize<K, S>>;
 pub(super) trait Finalize<K, S>: Send {
     fn charge(&self) -> usize;
@@ -155,11 +174,16 @@ impl Budget {
         Self { limits, contributions: 0, entries: 0, bytes: 0, key_bytes: None }
     }
     fn add<K: BatchData, A: Additive>(&mut self, key: &K, column: usize, value: &A) -> Result<()> {
-        ensure!(
-            self.contributions < self.limits.contributions,
-            crate::engine::execution::CapacityExceeded("contribution limit exceeded")
-        );
-        self.contributions += 1;
+        charge_contribution(&mut self.contributions, self.limits.contributions)?;
+        self.size(key, column, value)?;
+        Ok(())
+    }
+    fn size<K: BatchData, A: Additive>(
+        &mut self,
+        key: &K,
+        column: usize,
+        value: &A,
+    ) -> Result<usize> {
         let key_bytes = if let Some(bytes) = self.key_bytes {
             bytes
         } else {
@@ -167,8 +191,7 @@ impl Budget {
             self.key_bytes = Some(bytes);
             bytes
         };
-        value.record_size(tuple_size(key_bytes, column)?, self.limits.record_bytes)?;
-        Ok(())
+        value.record_size(tuple_size(key_bytes, column)?, self.limits.record_bytes)
     }
     pub(super) fn finish<K: BatchData, A: Additive>(
         &mut self,
@@ -176,31 +199,23 @@ impl Budget {
         values: &[A],
     ) -> Result<()> {
         self.key_bytes = None;
-        let mut key_bytes = None;
         for (column, value) in values.iter().enumerate().filter(|(_, value)| !value.is_zero()) {
             self.entries = self.entries.checked_add(1).context("output entry count overflow")?;
             ensure!(
                 self.entries <= self.limits.output_entries,
                 crate::engine::execution::CapacityExceeded("output entry limit exceeded")
             );
-            let bytes = if let Some(bytes) = key_bytes {
-                bytes
-            } else {
-                let bytes = record_size(key, self.limits.record_bytes)?;
-                key_bytes = Some(bytes);
-                bytes
-            };
+            let bytes = self.size(key, column, value)?;
             self.bytes = self
                 .bytes
-                .checked_add(u64::try_from(
-                    value.record_size(tuple_size(bytes, column)?, self.limits.record_bytes)?,
-                )?)
+                .checked_add(u64::try_from(bytes)?)
                 .context("output byte count overflow")?;
             ensure!(
                 self.bytes <= self.limits.output_bytes,
                 crate::engine::execution::CapacityExceeded("output byte limit exceeded")
             );
         }
+        self.key_bytes = None;
         Ok(())
     }
 }

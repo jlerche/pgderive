@@ -1,7 +1,7 @@
 //! Bounded raw additive state; SQL encoding occurs only at snapshot completion.
 use super::{
     Additive,
-    algebra::{Algebra, Budget},
+    algebra::{Algebra, Budget, retained_bytes},
 };
 use crate::engine::{
     execution::{Consolidator, Limits, Sealed},
@@ -85,10 +85,11 @@ impl<K: BatchData, V: BatchData, S: BatchData, A: Additive> SnapshotFold<K, V, S
         for (total, value) in values.values.iter_mut().zip(measured) {
             total.add_scaled(&value, weight)?;
         }
-        let charge = crate::engine::execution::record_size(
+        let serialized = crate::engine::execution::record_size(
             &(key, &values.values),
             self.limits.record_bytes,
         )?;
+        let charge = retained_bytes(&values.values, serialized)?;
         ensure!(
             charge <= self.limits.resident_bytes - self.partial_bytes,
             crate::engine::execution::CapacityExceeded(

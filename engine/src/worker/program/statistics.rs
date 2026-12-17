@@ -46,7 +46,7 @@ pub(super) fn measure(spec: &Partition, row: &Row) -> Result<Vec<Scalar>> {
                 _ => None,
             };
             values.push(Scalar::Integer(i32::from(value.is_some()).into()));
-            values.push(Scalar::Numeric(value.unwrap_or_default()));
+            values.push(Scalar::Numeric(Box::new(value.unwrap_or_default())));
             continue;
         }
         let mut state = Linear::default();

@@ -159,3 +159,46 @@ fn integer_accumulator_sizes_match_serde_and_capacity_errors() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn integer_slots_exclude_decimal_storage_and_preserve_signed_weights() -> Result<()> {
+    use super::Scalar;
+    use crate::{engine::dataflow::Additive, numeric::sum::Sum};
+    use num_bigint::BigInt;
+
+    assert!(size_of::<Scalar>() < size_of::<Sum>());
+    let mut total = Scalar::default();
+    let value = BigInt::from(1) << 96_u32;
+    let input = Scalar::Integer(value.clone());
+    let mut expected = BigInt::default();
+    for weight in [i64::MIN, 1, -1, i64::MAX, 1] {
+        total.add_scaled(&input, weight)?;
+        expected += &value * weight;
+        assert_eq!(total.integer()?, &expected);
+        assert_eq!(total.indirect_bytes(), 0);
+    }
+    let decimal = Scalar::Numeric(Box::new(Sum::measure("1.20")?));
+    total.add_scaled(&decimal, 1)?;
+    assert_eq!(total.indirect_bytes(), size_of::<Sum>());
+    total.add_scaled(&decimal, -1)?;
+    assert!(total.is_zero());
+    assert_eq!(total.indirect_bytes(), size_of::<Sum>());
+    Ok(())
+}
+
+#[test]
+fn snapshot_charges_numeric_slots_even_when_the_measure_is_null() -> Result<()> {
+    use crate::engine::execution::{CapacityExceeded, Limits};
+    let spec = spec(Function::Sum, 1700);
+    let row = [("price".to_owned(), None)].into();
+    let key = super::Key::default();
+    let values = super::measure(&spec, &row)?;
+    let record_bytes = serde_json::to_vec(&(&key, &values))?.len();
+    let resident_bytes = 2 * record_bytes + size_of_val(values.as_slice());
+    let limits = Limits { resident_bytes, record_bytes, ..Limits::default() };
+    let mut fold = super::operator(&spec).snapshot_fold(limits)?;
+    let error = fold.observe(&key, &row, 1).err().context("unaccounted numeric slot")?;
+    assert!(error.is::<CapacityExceeded>());
+    assert_eq!(error.to_string(), "snapshot statistic exceeds resident budget");
+    Ok(())
+}

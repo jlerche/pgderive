@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 pub(in crate::worker::program) enum Scalar {
     Integer(BigInt),
-    Numeric(Sum),
+    Numeric(Box<Sum>),
 }
 impl Default for Scalar {
     fn default() -> Self {
@@ -35,10 +35,10 @@ impl Additive for Scalar {
             && value == &BigInt::default()
             && matches!(other, Self::Numeric(_))
         {
-            *self = Self::Numeric(Sum::default());
+            *self = Self::Numeric(Box::default());
         }
         match (self, other) {
-            (Self::Integer(total), Self::Integer(value)) => *total += value * weight,
+            (Self::Integer(total), Self::Integer(value)) => total.add_scaled(value, weight)?,
             (Self::Numeric(total), Self::Numeric(value)) => total.add_scaled(value, weight),
             (Self::Numeric(_), Self::Integer(value)) if value == &BigInt::default() => {}
             _ => anyhow::bail!("incompatible statistic scalar domains"),
@@ -49,6 +49,13 @@ impl Additive for Scalar {
         match self {
             Self::Integer(value) => value == &BigInt::default(),
             Self::Numeric(value) => value.is_zero(),
+        }
+    }
+
+    fn indirect_bytes(&self) -> usize {
+        match self {
+            Self::Integer(_) => 0,
+            Self::Numeric(_) => size_of::<Sum>(),
         }
     }
 
@@ -89,7 +96,7 @@ pub(super) fn decode_fields(row: &Row, width: usize) -> Result<Vec<Scalar>> {
                     value.has_canonical_scale() && serde_json::to_string(&value)? == text,
                     "noncanonical numeric statistic"
                 );
-                Ok(Scalar::Numeric(value))
+                Ok(Scalar::Numeric(Box::new(value)))
             } else {
                 Ok(Scalar::Integer(super::integer(text)?))
             }
@@ -119,7 +126,7 @@ pub(super) fn normalize(values: &mut [Scalar]) -> Result<bool> {
         match &mut value[0] {
             Scalar::Integer(sum) => super::validate_integer_sum(count, sum)?,
             Scalar::Numeric(sum) => {
-                *sum = sum.canonical(count)?;
+                **sum = sum.canonical(count)?;
             }
         }
     }
