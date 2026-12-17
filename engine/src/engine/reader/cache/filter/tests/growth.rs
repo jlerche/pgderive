@@ -2,6 +2,7 @@
 use super::{operator, value};
 use crate::engine::{
     Batch,
+    capacity::Reclaim as _,
     dataflow::{Arrangement, TimedBatch},
     execution::Limits,
     reader::{BatchReader as _, BlockCache},
@@ -236,10 +237,20 @@ impl Fixture {
             input_data_bytes,
         })
     }
-    async fn cycle(&mut self, cycle: i64, coalesced: bool) -> Result<serde_json::Value> {
+    async fn cycle(&mut self, cycle: i64, reclaimed: bool) -> Result<serde_json::Value> {
         let compaction = self.measure_compaction().await?;
+        if reclaimed {
+            self.cache.reclaim();
+        }
         self.cache.ranges.take_diagnostics()?;
         let before = self.cache.stats()?;
+        if reclaimed {
+            assert_eq!(self.cache.ranges.snapshot()?.0, 0);
+            assert_eq!(
+                (before.live_bytes, before.point_bytes, before.filter_bytes, before.index_bytes),
+                (0, 0, 0, 0)
+            );
+        }
         self.store.read_peak.store(0, Ordering::SeqCst);
         let reads = self.store.reads.load(Ordering::SeqCst);
         let read_bytes = self.store.range_bytes.load(Ordering::SeqCst);
@@ -265,7 +276,8 @@ impl Fixture {
                 sum.checked_add(charge).ok_or_else(|| anyhow::anyhow!("root charge overflow"))
             })?;
         assert!(after.filter_bytes <= 4 * 1024 * 1024 && after.filter_entries <= 8192);
-        let mut report = serde_json::json!({"rows":self.size,"cycle":cycle,"coalesced":coalesced,
+        let mut report = serde_json::json!({"rows":self.size,"cycle":cycle,
+            "coalesced":self.cache.ranges.coalesces(),"reclaimed":reclaimed,
             "changes":4096,"virtual_io_us":elapsed,"wall_us":wall_us,"phases":phases,
             "compactions":compaction.count,"compaction_reads":compaction.reads,
             "compaction_read_bytes":compaction.bytes,"compaction_wall_us":compaction.wall_us,
@@ -316,12 +328,22 @@ impl Fixture {
 #[tokio::test(start_paused = true)]
 #[ignore = "explicit unpaced growing-state multi-compaction qualification"]
 async fn growing_statistics_compactions() -> Result<()> {
+    growth_matrix(false).await
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "explicit growing-state qualification after cache reclamation"]
+async fn reclaimed_statistics_compactions() -> Result<()> {
+    growth_matrix(true).await
+}
+
+async fn growth_matrix(reclaimed: bool) -> Result<()> {
     for coalesced in [false, true] {
         let mut fixture = Fixture::new(coalesced)?;
         for size in [32_000, 64_000, 128_000, 262_144, 524_288] {
             fixture.grow(size)?;
             for cycle in 0..2 {
-                println!("{}", fixture.cycle(cycle, coalesced).await?);
+                println!("{}", fixture.cycle(cycle, reclaimed).await?);
                 fixture.verify().await?;
             }
         }
@@ -338,7 +360,7 @@ async fn long_lived_statistics_compactions() -> Result<()> {
     for size in [524_288, 1_048_576, 2_097_152, 4_194_304] {
         fixture.grow(size)?;
         for cycle in 0..36 {
-            let mut report = fixture.cycle(cycle, true).await?;
+            let mut report = fixture.cycle(cycle, false).await?;
             // Declared before qualification: eight warmup cycles followed by
             // twenty-eight measured cycles; all retain oracle/resource checks.
             report["warmup"] = (cycle < 8).into();
@@ -363,7 +385,7 @@ async fn cold_statistics_compactions() -> Result<()> {
     for size in [2_097_152, 4_194_304] {
         fixture.grow(size)?;
         for cycle in 0..4 {
-            let mut report = fixture.cycle(cycle, true).await?;
+            let mut report = fixture.cycle(cycle, false).await?;
             report["retirement"] = fixture.retire(&mut gc).await?;
             report["logical_elapsed_seconds"] = start.elapsed().as_secs().into();
             println!("{report}");

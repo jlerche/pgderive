@@ -51,8 +51,9 @@ impl Frames {
         }
         Ok(())
     }
-    pub(super) fn clear(&self) {
-        self.cache.clear();
+    pub(super) fn reclaim(&self) {
+        // Foyer 0.22.6 clear() drains entries without releasing their weight.
+        self.cache.evict_all();
     }
 }
 
@@ -78,6 +79,14 @@ mod tests {
         assert!(frames.insert(&hash(&[1, 2]), 1, Arc::new(vec![1, 2])).is_err());
         assert!(frames.insert(&hash(&[1, 2]), 2, Arc::new(vec![2, 1])).is_err());
         assert_eq!(frames.stats(), before);
+        for _ in 0..3 {
+            frames.reclaim();
+            assert_eq!(frames.stats(), (0, 0));
+            for byte in [1, 2] {
+                frames.insert(&hash(&[byte]), 1, Arc::new(vec![byte]))?;
+            }
+            assert_eq!(frames.stats(), (4096, 2));
+        }
         let disabled = Frames::new(0, 0);
         disabled.insert(&hash(&[1]), 1, Arc::new(vec![1]))?;
         assert_eq!(disabled.stats(), (0, 0));

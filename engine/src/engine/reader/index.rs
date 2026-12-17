@@ -425,7 +425,7 @@ impl Cache {
     }
     #[cfg(test)]
     pub(super) fn clear_encoded(&self) {
-        self.frames.clear();
+        self.frames.reclaim();
     }
     pub(super) async fn flight(&self, hash: &str) -> tokio::sync::MutexGuard<'_, ()> {
         use std::hash::{Hash as _, Hasher as _};
@@ -693,7 +693,7 @@ impl Cache {
             state.entries = hashlink::LinkedHashMap::new();
             state.bytes = 0;
         }
-        self.frames.clear();
+        self.frames.reclaim();
     }
 }
 

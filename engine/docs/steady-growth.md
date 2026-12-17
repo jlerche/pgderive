@@ -401,9 +401,15 @@ all failed runs remain under ignored artifacts. Nothing was pushed or deployed.
 
 Use `python3 scripts/fast_validation.py --mode steady --release --output PATH`
 with a new ignored output directory before scheduling another native soak.
-The fixed matrix carries production arrangements and their bounded caches through
-32k, 64k, 128k, 262k and 524k rows, with two complete compactions per size and
-ordinary tiered flushes between them. Each cycle executes 4,096 affected-key
+The runner executes two independent matrices at 32k, 64k, 128k, 262k and
+524k rows, with two complete compactions per size and ordinary tiered flushes
+between them. The retained matrix keeps the writer-warmed caches. The reclaimed
+matrix invokes production cache reclamation after every compaction and checks
+that decoded blocks, compressed windows, key slices, filters and index entries
+have released their charges before the probes begin. The latter must record
+foreground data GETs, returned bytes and positive virtual I/O time in every
+cycle, including the uncoalesced control. This models cache pressure within a
+running process. Recovery after restart is measured separately. Each cycle executes 4,096 affected-key
 changes, checks every statistics result against an independent map, and cold
 reopens the final weighted bag. It reuses the existing statistics operator,
 arrangement writer, test store, compaction counters and fast-validation runner.
@@ -422,8 +428,8 @@ The runner saves `assessment.json` and `result.json` even when work continues to
 grow. It requires no GET/byte regression against the control, at most 5% more decoding
 or virtual elapsed I/O, and no more than 25% growth in
 reads, bytes, decoding and virtual I/O per change between the largest two sizes.
-Missing, duplicate or malformed case evidence fails. Wall timing is diagnostic,
-not a noisy regression threshold. Do not weaken a failed bound or turn an
+Both matrices must independently pass all checks. Missing, duplicate,
+out-of-order or malformed evidence fails. Wall timing is diagnostic. Do not weaken a failed bound or turn an
 improvement against the control into a plateau claim.
 
 ### Coalescing adjacent cold windows

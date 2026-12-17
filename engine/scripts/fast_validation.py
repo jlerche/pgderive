@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from fast_replay import LIFECYCLE, endurance, export, preloaded, traces
-from fast_steady import TEST as STEADY_TEST, assess as assess_steady
+from fast_steady import RECLAIMED_TEST, TEST as STEADY_TEST, assess as assess_steady
 from fast_longevity import COLD_TEST, TEST as LONGEVITY_TEST, assess as assess_longevity
 from performance.common import ROOT, save, sha256
 
@@ -363,11 +363,18 @@ def main():
             binary = test_binary(output, args.release)
             report['steps'].append(json.loads((output / 'build.json').read_text()))
             report['test_binary_sha256'] = sha256(pathlib.Path(binary))
-            test = STEADY_TEST if args.mode == 'steady' else COLD_TEST if args.mode == 'cold' else LONGEVITY_TEST
-            report['steps'].append(execute([binary, test, '--exact', '--ignored', '--nocapture'], output, 'steady-work'))
-            validate_tests(output/'steady-work.log', {test})
-            assessment = (assess_steady(output/'steady-work.log') if args.mode == 'steady'
-                          else assess_longevity(output/'steady-work.log', cold=args.mode == 'cold'))
+            def run_matrix(test, name):
+                report['steps'].append(execute([binary, test, '--exact', '--ignored', '--nocapture'], output, name))
+                path = output / (name + '.log')
+                validate_tests(path, {test})
+                return path
+
+            if args.mode == 'steady':
+                assessment = assess_steady(run_matrix(STEADY_TEST, 'steady-work'),
+                                           run_matrix(RECLAIMED_TEST, 'reclaimed-work'))
+            else:
+                test = COLD_TEST if args.mode == 'cold' else LONGEVITY_TEST
+                assessment = assess_longevity(run_matrix(test, 'steady-work'), cold=args.mode == 'cold')
             save(output/'assessment.json', assessment)
             passed = (assessment['non_regression'] and assessment['component_plateau']
                       if args.mode == 'steady' else assessment['cold_capacity_passed']

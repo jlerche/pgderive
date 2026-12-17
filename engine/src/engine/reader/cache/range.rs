@@ -185,7 +185,7 @@ impl Ranges {
             reason = "the instance flag exists only for the paired test control"
         )
     )]
-    const fn coalesces(&self) -> bool {
+    pub(in crate::engine::reader) const fn coalesces(&self) -> bool {
         #[cfg(test)]
         {
             self.coalesce

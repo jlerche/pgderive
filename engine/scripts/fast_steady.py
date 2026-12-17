@@ -3,18 +3,45 @@ import json
 
 SIZES = (32000, 64000, 128000, 262144, 524288)
 TEST = 'engine::reader::cache::filter::tests::growth::growing_statistics_compactions'
+RECLAIMED_TEST = 'engine::reader::cache::filter::tests::growth::reclaimed_statistics_compactions'
 
 
-def assess(path):
+def assess(retained, reclaimed):
+    profiles = {'retained': matrix(retained, False), 'reclaimed': matrix(reclaimed, True)}
+    return {
+        'scope': 'Statistics, validation, flush and compaction with paused Tokio I/O and a cold-reopen weighted oracle after every cycle. Excludes live CDC, GC and freshness.',
+        'state_sizes': list(SIZES), 'cycles_per_size': 2, 'profiles': profiles,
+        'component_plateau': all(p['component_plateau'] for p in profiles.values()),
+        'non_regression': all(p['non_regression'] for p in profiles.values()),
+        'full_worker_steady_state_proven': False,
+    }
+
+
+def matrix(path, reclaimed):
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.startswith('{')]
-    expected = {(size, cycle, coalesced) for size in SIZES for cycle in range(2) for coalesced in (False, True)}
-    identities = [(r.get('rows'), r.get('cycle'), r.get('coalesced')) for r in rows]
-    counters = ('changes', 'reads', 'read_bytes', 'decoded_bytes', 'virtual_io_us', 'wall_us', 'filter_bytes', 'filter_entries', 'compactions', 'compaction_reads', 'compaction_read_bytes', 'compaction_wall_us')
-    if (set(identities) != expected or len(rows) != len(expected)
-            or any(type(r.get('rows')) is not int or type(r.get('cycle')) is not int for r in rows)
-            or any(type(r.get('coalesced')) is not bool or r.get('changes') != 4096 or r.get('compactions', 0) < 1 for r in rows)
-            or any(type(r.get(k)) is not int or r[k] < 0 for r in rows for k in counters)):
-        raise ValueError('Missing or invalid multi-compaction evidence')
+    expected = [(size, cycle, coalesced) for coalesced in (False, True) for size in SIZES for cycle in range(2)]
+    counters = ('changes', 'reads', 'read_bytes', 'data_reads', 'data_read_bytes', 'index_reads',
+                'index_read_bytes', 'decoded_bytes', 'virtual_io_us', 'wall_us', 'filter_bytes',
+                'filter_entries', 'compactions', 'compaction_reads', 'compaction_read_bytes', 'compaction_wall_us')
+    if len(rows) != len(expected):
+        raise ValueError('Incomplete multi-compaction evidence')
+    for row, identity in zip(rows, expected, strict=True):
+        if (type(row.get('rows')) is not int or type(row.get('cycle')) is not int
+                or type(row.get('coalesced')) is not bool or row.get('reclaimed') is not reclaimed
+                or (row['rows'], row['cycle'], row['coalesced']) != identity
+                or any(type(row.get(k)) is not int or row[k] < 0 for k in counters)
+                or row['changes'] != 4096 or row['compactions'] < 1
+                or row['data_reads'] + row['index_reads'] > row['reads']
+                or row['data_read_bytes'] + row['index_read_bytes'] > row['read_bytes']):
+            raise ValueError('Invalid multi-compaction evidence')
+        if reclaimed:
+            phases = row.get('phases')
+            if (not isinstance(phases, list) or len(phases) != 8
+                    or any(not isinstance(p, dict) or type(p.get('evaluate_data_gets')) is not int
+                           or p['evaluate_data_gets'] < 0 for p in phases)
+                    or not 0 < sum(p['evaluate_data_gets'] for p in phases) <= row['data_reads']
+                    or not (row['decoded_bytes'] and row['data_read_bytes'] and row['virtual_io_us'])):
+                raise ValueError('Reclaimed cycle did not exercise foreground storage')
     totals = {(size, coalesced): {key: (max if key in ('filter_bytes', 'filter_entries') else sum)(
                 r[key] for r in rows if r['rows'] == size and r['coalesced'] == coalesced)
                 for key in counters} for size in SIZES for coalesced in (False, True)}
@@ -34,8 +61,10 @@ def assess(path):
         limit = early * 1.25
         checks.append({'metric': metric + '_per_change', 'early': early, 'late': late,
                        'limit': limit, 'passed': late <= limit})
-    return {'scope': 'Unpaced production statistics, validation, flush and compaction with paused Tokio I/O; cold reopen and independent weighted-bag oracle after every cycle. Excludes source CDC, sink publication, GC, CPU scheduling and real freshness.',
-            'state_sizes': list(SIZES), 'cycles_per_size': 2, 'comparisons': comparisons,
-            'checks': checks, 'component_plateau': all(c['passed'] for c in checks),
-            'non_regression': all(c['reads_not_worse'] and c['bytes_not_worse'] and c['decode_not_worse'] and c['virtual_io_not_worse'] for c in comparisons),
-            'full_worker_steady_state_proven': False}
+    return {
+        'comparisons': comparisons, 'checks': checks,
+        'component_plateau': all(c['passed'] for c in checks),
+        'non_regression': all(c['reads_not_worse'] and c['bytes_not_worse']
+                              and c['decode_not_worse'] and c['virtual_io_not_worse']
+                              for c in comparisons),
+    }

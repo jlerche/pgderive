@@ -151,11 +151,9 @@ impl Points {
         drop(self.cache.insert(identity, Cached { rows, charge }));
         Ok(true)
     }
-}
-
-impl Points {
     pub(super) fn reclaim(&self) {
-        self.cache.clear();
+        // Eviction releases the entry weights as well as the rows.
+        self.cache.evict_all();
     }
 }
 
@@ -201,6 +199,22 @@ mod tests {
         let disabled = Points::new(0);
         insert(&disabled, &scope, &key, &[((1, 3_i64), 1)])?;
         assert_eq!(disabled.stats(), (0, 0, 0));
+        Ok(())
+    }
+    #[test]
+    fn repeated_eviction_restores_the_whole_point_budget() -> Result<()> {
+        let points = Points::new(4096);
+        let scope = CacheScope::new();
+        for _ in 0..3 {
+            for key in 0..8_i64 {
+                insert(&points, &scope, &key, &[((key, key), 1)])?;
+            }
+            assert_eq!(points.stats(), (4096, 8, 0));
+            let pinned = points.get::<i64, i64>(&scope, &0, 4096)?.context("missing point")?;
+            points.reclaim();
+            assert_eq!(points.stats(), (0, 0, 0));
+            assert_eq!(pinned.rows.as_slice(), &[((0, 0), 1)]);
+        }
         Ok(())
     }
     #[test]
