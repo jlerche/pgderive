@@ -98,9 +98,28 @@ invariant failures drain all peers. Failed final checkpoints cannot produce a
 successful shutdown. JSON diagnostics include tenant/database/catalog/query
 identity and process capacity totals with only the emitting tenant's usage.
 
-Historical process-sharing measurements are in [the experiment notes](multi-query-memory.md).
-They predate pooled capacity and are not measurements of this implementation's
-steady-state memory or capacity isolation.
+## Worker placement goals
+
+A worker should host queries across PostgreSQL connections and tenants.
+The engine accepts a fixed set at startup. The [local supervisor](../../services/api/src/jobs.rs)
+still takes a global lock and starts one child process per query. It cannot
+move a busy query between workers today.
+
+Before pooled capacity, the [historical experiment](multi-query-memory.md)
+measured mean RSS of 75.21 MiB for two queries on one tenant and 193.87 MiB
+for six queries across three tenants.
+The difference averaged 29.67 MiB per added query over 90 seconds. The
+workload mix also changed. Use that figure for initial estimates only.
+Measure worker overhead separately and leave room for concurrent checkpoints,
+cold recovery and growth under the current shared pools.
+
+When a query degrades its peers, the scheduler should be able to move just
+that query. Verify that the old owner can no longer publish or acknowledge
+WAL before the new owner resumes from durable progress on the same slot.
+Exercise a crash during transfer and compare results with PostgreSQL.
+Measure peer freshness and WAL backlog throughout the move.
+
+## Capacity test
 
 The manual capacity test measures reservation and diagnostic cost with
 100,000 weak-backed cache entries.
