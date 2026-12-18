@@ -12,7 +12,11 @@ pack can read ahead. Batched prefetch and scans use aligned windows up to
 256 KiB, clamped to the trusted pack size. Adjacent misses share one GET.
 For an isolated prefetch window, if the unused prefix and suffix together
 exceed 128 KiB, the reader fetches only the span from the first requested
-byte through the last. Reservations still cover the full planned window.
+byte through the last. When a requested span of at
+most 128 KiB spans a group of exactly two adjacent misses, both wider than
+128 KiB with the same retention policy, the reader fetches that span in one GET
+and admits it like an isolated miss. Reservations still cover
+the full planned windows.
 Neighboring pages and subsequent validation reuse those bytes. A page larger than
 the compressed budget uses its original exact range. A disabled cache retains
 nothing and also uses exact range reads.

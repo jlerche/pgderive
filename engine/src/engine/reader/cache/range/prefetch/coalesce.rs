@@ -72,6 +72,18 @@ pub(super) fn missing_after(
 }
 impl Group {
     pub(super) async fn load(mut self) -> Result<()> {
+        // A small demand straddling two wide windows can use the same
+        // compact read as an isolated miss. Both reservations stay charged.
+        if let [(_, first), (_, last)] = self.windows.as_mut_slice()
+            && last.needed.end - first.needed.start <= u64::try_from(super::MAX_UNUSED_EDGES)?
+            && first.length > super::MAX_UNUSED_EDGES
+            && last.length > super::MAX_UNUSED_EDGES
+            && first.retain == last.retain
+        {
+            first.needed.end = last.needed.end;
+            first.length += last.length;
+            self.windows.pop();
+        }
         if let [(key, plan)] = self.windows.as_mut_slice() {
             if let Some((_, bytes)) = plan.bytes.take() {
                 return self.pin.insert(key.clone(), Window::new(bytes));

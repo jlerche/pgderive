@@ -699,6 +699,16 @@ async fn scattered_probes_bound_read_ahead_and_coalesce_neighbors() -> Result<()
     }
     assert_eq!(store.reads.load(Ordering::SeqCst), 2);
     assert_eq!(store.range_bytes.load(Ordering::SeqCst), 4096 - 128 + 512 * 1024);
+    let mut plan = ReadAhead::new(ranges.clone())?.context("missing planner")?;
+    let span = 5 * width - 1024..5 * width + 1024;
+    assert!(plan.reserve(&remote, &pack, span.clone(), true)?);
+    let before = store.range_bytes.load(Ordering::SeqCst);
+    let guard = ReadAhead::load(vec![plan]).await?;
+    drop(guard);
+    let data = ranges.read(&remote, &pack, span.clone()).await?;
+    assert_eq!(data, span.map(|i| u8::try_from(i % 251)).collect::<Result<Vec<_>, _>>()?);
+    assert_eq!(store.reads.load(Ordering::SeqCst), 3);
+    assert_eq!(store.range_bytes.load(Ordering::SeqCst) - before, 2048);
     Ok(())
 }
 
