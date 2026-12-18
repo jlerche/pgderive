@@ -368,6 +368,13 @@ The lower rate exercises a day of clock progression with roughly 86,400
 changes. It cannot establish capacity at 86.4 million changes or satisfy the
 live deployment gate.
 
+During replay, `engine-replay.log` records one `progress ` line per
+transaction crossing one or more five-minute logical boundaries. Each JSON record
+contains the latest lifecycle sample, transaction count and Foyer usage.
+Subtract consecutive cumulative counters for window costs. The last sample
+can precede final drain and cold verification. Only a successful exit with
+`summary.json` establishes a completed run.
+
 Both soak harnesses use Foyer by default. Use `--cache-memory-mib` and
 `--cache-disk-mib` to override the 1 MiB memory and 64 MiB disk defaults.
 Live workers start with a fresh temporary cache, including after restart.

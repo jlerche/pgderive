@@ -239,7 +239,9 @@ def run_replay(binary, output, *, isolate_compilers=False, cache_config=None):
     env.pop('PGDERIVE_FAST_CACHE_CONFIG', None)
     if cache_config:
         env['PGDERIVE_FAST_CACHE_CONFIG'] = str(cache_config)
-    result = execute([binary, REPLAY, '--exact', '--nocapture'], output, 'engine-replay',
+    # Serial libtest prefixes the first progress record with the test name.
+    # Keep its result line intact for validate_tests. Only one exact test runs.
+    result = execute([binary, REPLAY, '--exact', '--nocapture', '--test-threads=2'], output, 'engine-replay',
                      env, isolate_compilers=isolate_compilers)
     validate_tests(output/'engine-replay.log', {REPLAY})
     return result

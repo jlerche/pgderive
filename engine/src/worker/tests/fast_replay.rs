@@ -234,6 +234,25 @@ fn configure_diagnostics(query: &program::relational::Query) -> Result<()> {
     }
     Ok(())
 }
+fn log_progress(
+    report: &lifecycle::Report,
+    prior_ms: u64,
+    settings: &crate::engine::plan::Settings,
+) -> Result<()> {
+    // Match the logical soak's five-minute windows at transaction boundaries.
+    if prior_ms / 300_000 != report.logical_ms / 300_000 {
+        let sample = report.samples.last().context("missing replay sample")?;
+        let cache = settings.encoded_cache.as_ref().context("replay cache missing")?.usage();
+        eprintln!(
+            "progress {}",
+            serde_json::json!({
+                "sample": sample, "transactions": report.samples.len(), "encoded_cache": cache,
+            })
+        );
+    }
+    Ok(())
+}
+
 async fn run(
     case: Case,
     limits: crate::engine::execution::Limits,
@@ -295,6 +314,7 @@ async fn run(
                 lifecycle.committed(&mut query, step.source_rows).await?;
                 lifecycle.advance(prior_ms).await;
                 lifecycle.observe(&query, prepare_ns, cpu_started)?;
+                log_progress(&lifecycle.report, prior_ms, &settings)?;
             }
         }
         oracle_checks +=
