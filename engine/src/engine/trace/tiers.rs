@@ -27,9 +27,12 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
         let selected =
             if changed { select_tier(&runs, &cohorts)? } else { vec![false; cohorts.len()] };
         let selected = super::window::restrict(&runs, &cohorts, &selected)?;
-        let super::ranges::Selection { mut retained, mut retained_cohorts, merging } =
-            super::ranges::select(&runs, &cohorts, &selected, writer).await?;
-        if !merging.is_empty() {
+        let mut admitted = selected.clone();
+        let (parts, merging) = super::ranges::select(&runs, &cohorts, &mut admitted).await?;
+        let objects = merging.iter().filter(|r| matches!(r, Run::Object(_))).count();
+        let output = if merging.is_empty() {
+            Vec::new()
+        } else {
             let subset = Self::from_runs(merging, self.generation, self.time)?;
             let compacted = match subset.compact_with(writer).await {
                 Ok(compacted) => compacted,
@@ -39,10 +42,17 @@ impl<K: BatchData, V: BatchData> TraceSnapshot<K, V> {
                 }
                 Err(error) => return Err(error),
             };
-            if compacted.run_count() > 0 {
-                retained_cohorts.push(compacted.run_count());
-                retained.extend(compacted.runs);
-            }
+            compacted.runs
+        };
+        // A capped rewrite that did not reduce physical fan-in leaves
+        // the same peers eligible again. Freeze their remaining fragments
+        // together until new work accumulates.
+        let frozen = if output.len() >= objects { &selected } else { &admitted };
+        let (mut retained, mut retained_cohorts) =
+            super::ranges::retain(parts, &cohorts, frozen, writer).await?;
+        if !output.is_empty() {
+            retained_cohorts.push(output.len());
+            retained.extend(output);
         }
         if retained.len() > 128 {
             crate::engine::execution::service::escalation(false);

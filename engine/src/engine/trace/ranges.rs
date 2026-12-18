@@ -86,61 +86,52 @@ async fn parts<K: BatchData, V: BatchData>(
     Ok(parts)
 }
 
-pub(super) struct Selection<K: BatchData, V: BatchData> {
-    pub(super) retained: Vec<Run<K, V>>,
-    pub(super) retained_cohorts: Vec<usize>,
-    pub(super) merging: Vec<Run<K, V>>,
-}
 pub(super) async fn select<K: BatchData, V: BatchData>(
     runs: &[Run<K, V>],
     cohorts: &[usize],
-    selected: &[bool],
-    writer: &crate::engine::dataflow::Arrangement<K, V>,
-) -> Result<Selection<K, V>> {
+    selected: &mut [bool],
+) -> Result<(Vec<Parts<K, V>>, Vec<Run<K, V>>)> {
     let mut parts = parts(runs, selected).await?;
-    let mut selected = selected.to_vec();
-    super::budget::restrict(runs, cohorts, &mut selected, &mut parts)?;
+    super::budget::restrict(runs, cohorts, selected, &mut parts)?;
+    let mut merging = Vec::new();
     for part in &mut parts {
-        if let Some(Run::Object(object)) = &mut part.merging {
-            object.prepare_extent().await?;
+        if let Some(mut run) = part.merging.take() {
+            if let Run::Object(object) = &mut run {
+                object.prepare_extent().await?;
+            }
+            merging.push(run);
         }
     }
+    Ok((parts, merging))
+}
+pub(super) async fn retain<K: BatchData, V: BatchData>(
+    parts: Vec<Parts<K, V>>,
+    cohorts: &[usize],
+    selected: &[bool],
+    writer: &crate::engine::dataflow::Arrangement<K, V>,
+) -> Result<(Vec<Run<K, V>>, Vec<usize>)> {
     let mut retained = Vec::new();
     let mut retained_cohorts = Vec::new();
-    let mut merging = Vec::new();
     let mut remainders = Vec::new();
-    let mut offset = 0_usize;
-    for count in cohorts.iter().copied() {
-        let mut kept = 0_usize;
-        let group = &parts[offset..offset + count];
-        merging.extend(group.iter().filter_map(|part| part.merging.clone()));
-        let flags = &selected[offset..offset + count];
-        remainders.extend(
-            group
-                .iter()
-                .zip(flags)
-                .filter(|(_, selected)| **selected)
-                .flat_map(|(part, _)| part.retained.iter().cloned()),
-        );
-        for run in group
-            .iter()
-            .zip(flags)
-            .filter(|(_, selected)| !**selected)
-            .flat_map(|(part, _)| &part.retained)
-        {
-            if let Run::Memory(batch) = run {
-                let uploaded = writer.upload_flush(batch).await?;
-                kept += uploaded.len();
-                retained.extend(uploaded);
-            } else {
-                kept += 1;
-                retained.push(run.clone());
+    let mut inputs = parts.into_iter().zip(selected);
+    for &count in cohorts {
+        let start = retained.len();
+        for (part, &freeze) in inputs.by_ref().take(count) {
+            if freeze {
+                remainders.extend(part.retained);
+                continue;
+            }
+            for run in part.retained {
+                if let Run::Memory(batch) = run {
+                    retained.extend(writer.upload_flush(&batch).await?);
+                } else {
+                    retained.push(run);
+                }
             }
         }
-        if kept > 0 {
-            retained_cohorts.push(kept);
+        if retained.len() > start {
+            retained_cohorts.push(retained.len() - start);
         }
-        offset += count;
     }
     // Untouched extents share one frozen scheduling cohort. They remain
     // separate weighted runs, charged by their real rows and root count;
@@ -149,5 +140,5 @@ pub(super) async fn select<K: BatchData, V: BatchData>(
         retained_cohorts.push(remainders.len());
         retained.extend(remainders);
     }
-    Ok(Selection { retained, retained_cohorts, merging })
+    Ok((retained, retained_cohorts))
 }

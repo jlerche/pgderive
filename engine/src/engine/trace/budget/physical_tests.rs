@@ -158,3 +158,24 @@ async fn root_pressure_escalation_is_counted_and_reduces_retained_fan_in() -> Re
     assert_eq!(report["first"]["runs"], 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn nonshrinking_capped_merge_waits_for_new_peers_after_reopen() -> Result<()> {
+    let mut f = fixture(48, 4000, 0).await?;
+    f.trace.cohorts = vec![6; 8];
+    // One row per output block forces a multipack rewrite with no fan-in gain.
+    f.writer = Arrangement::new(f.store.clone(), SCHEMA.into(), 1)?;
+    let first = execute(&mut f, false, 2).await?;
+    assert_eq!(first.runs, 48);
+    assert_eq!(first.service.selected_runs, 16);
+    f.trace = f.writer.reopen(f.trace.manifest()?).await?;
+    let mut selected_bytes = 0;
+    for time in 3..=10 {
+        let job = execute(&mut f, false, time).await?;
+        assert!(job.runs < 96);
+        selected_bytes += job.service.selected_bytes;
+    }
+    assert!(selected_bytes < first.service.selected_bytes);
+    assert_eq!(f.trace.materialize().await?, f.oracle);
+    Ok(())
+}
