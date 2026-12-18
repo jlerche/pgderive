@@ -28,6 +28,7 @@ pub(in crate::engine::reader) enum Mode {
     Point,
     NextPoint,
     Window,
+    IndexFrame,
     Bypass,
 }
 enum Read {
@@ -415,7 +416,11 @@ impl Ranges {
         let mut state =
             self.state.lock().map_err(|_| anyhow::anyhow!("range cache lock poisoned"))?;
         state.pins.retain(|pin| pin.strong_count() > 0);
-        if let Some(hit) = state.hit(pack, requested.start, requested.start + 1)? {
+        // A scan owns one index window. A frame split over two aligned
+        // windows would evict its own prefix on every descent.
+        let end =
+            if matches!(mode, Mode::IndexFrame) { requested.end } else { requested.start + 1 };
+        if let Some(hit) = state.hit(pack, requested.start, end)? {
             return Ok(Read::Hit(hit));
         }
         // Prefetch has already attempted admission. A live guard owns its
@@ -426,6 +431,7 @@ impl Ranges {
         if let Some((key, window)) = state.pinned_window(pack, requested, Some(&mut bounds))? {
             return Ok(Read::Hit((key.1, window.bytes)));
         }
+        let window = u64::try_from(state.width)?;
         let width = match mode {
             Mode::Point if requested.end - requested.start <= u64::try_from(WINDOW_BYTES)? => {
                 // Unplanned point misses can share an exact flight. Clip to
@@ -435,14 +441,17 @@ impl Ranges {
                 pack.bytes
             }
             Mode::Window | Mode::NextPoint => {
-                let Some(width) =
-                    self.fitting_width(pack, requested.start, u64::try_from(state.width)?)?
-                else {
+                let Some(width) = self.fitting_width(pack, requested.start, window)? else {
                     return Ok(Read::Bypass);
                 };
                 width
             }
-            Mode::Point | Mode::Bypass => return Ok(Read::Bypass),
+            Mode::IndexFrame if requested.end - requested.start <= window => {
+                // Small packs place the branch after the leaves it references.
+                let start = if pack.bytes <= window { 0 } else { requested.start };
+                return Ok(Read::Fetch((pack.clone(), start, window)));
+            }
+            Mode::Point | Mode::Bypass | Mode::IndexFrame => return Ok(Read::Bypass),
         };
         Ok(Read::Fetch(state.gap(pack, requested.start, width, bounds)?))
     }

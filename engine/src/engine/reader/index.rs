@@ -533,7 +533,7 @@ impl super::BlockCache {
             if let Some(bytes) = scan.cached(self, pack, &range, digest).await? {
                 return Ok(std::sync::Arc::new(bytes));
             }
-            let mode = if read_ahead { Mode::Window } else { Mode::Bypass };
+            let mode = if read_ahead { Mode::IndexFrame } else { Mode::Bypass };
             let bytes = scan.read_with(store, pack, range.clone(), mode).await?;
             if u64::try_from(bytes.len())? != length || !hash_matches(&bytes, digest) {
                 scan.invalidate(pack, &range)?;

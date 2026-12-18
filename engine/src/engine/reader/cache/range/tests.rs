@@ -572,3 +572,36 @@ fn scan_requires_complete_resident_coverage_across_windows() -> Result<()> {
     assert_eq!(scan.ranges.snapshot()?.1, 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn scan_keeps_index_frames_in_one_window() -> Result<()> {
+    let store = Arc::new(crate::engine::tests::store::Store::unpaced());
+    let remote: Arc<dyn ObjectStore> = store.clone();
+    let boundary = super::WINDOW_BYTES - 512;
+    for (size, offsets) in [(super::WINDOW_BYTES * 3, [boundary, boundary]), (2048, [1024, 0])] {
+        let pack = packed(&remote, size).await?;
+        let scan = BlockCache::scan(Arc::new(BlockCache::new(0, 0)));
+        let before = store.reads.load(Ordering::SeqCst);
+        for start in offsets {
+            let frame = (start..start + 1024)
+                .map(|i| u8::try_from(i % 251))
+                .collect::<Result<Vec<_>, _>>()?;
+            let address = crate::engine::reader::index::Address {
+                offset: u64::try_from(start)?,
+                length: u64::try_from(frame.len())?,
+                hash: crate::engine::reader::format::hash(&frame),
+                first: 1,
+                last: 2,
+                blocks: 2,
+                rows: 2,
+                payload_bytes: 1,
+                max_weight: 1,
+                depth: usize::from(start == 1024),
+            };
+            let bytes = scan.read_index(&remote, &pack, (&address, vec![]), true).await?;
+            assert_eq!(*bytes, frame);
+        }
+        assert_eq!(store.reads.load(Ordering::SeqCst) - before, 1);
+    }
+    Ok(())
+}
