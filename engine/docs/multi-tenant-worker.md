@@ -36,9 +36,15 @@ for a shared SaaS process. Query cache and memtable settings remain additional
 local ceilings. Unused shared capacity can be borrowed by another query or tenant.
 No decoded cache entries or logical state are shared between tenants. Encoded
 Foyer caches reserve their weighted memory tier plus 1.5 MiB per directory
-until shutdown releases ownership. The default 2.5 MiB reservation and 64 MiB
+until shutdown releases ownership. The default 2.5 MiB reservation and 128 MiB
 disk tier apply once per tenant per worker process. The API currently starts a
-separate process per query. Budget for each process separately. A 128 MiB
+separate process per query. Budget for each process separately.
+Each default device opens eight 16 MiB partitions and one lock file. For
+eight active tenants in one process, budget 1 GiB of local disk and 72 file
+descriptors for the caches alone. Allow additional space for spills, and
+remember that a tmpfs-backed cache consumes memory.
+
+A 128 MiB
 cache pool can cover at most 51 default tenant reservations, with very little
 space left for other cache families at that count. Startup rejects reservations
 above either ceiling. That allowance covers two 256 KiB disk

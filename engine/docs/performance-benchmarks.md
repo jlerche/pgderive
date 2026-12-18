@@ -376,7 +376,7 @@ can precede final drain and cold verification. Only a successful exit with
 `summary.json` establishes a completed run.
 
 Both soak harnesses use Foyer by default. Use `--cache-memory-mib` and
-`--cache-disk-mib` to override the 1 MiB memory and 64 MiB disk defaults.
+`--cache-disk-mib` to override the 1 MiB memory and 128 MiB disk defaults.
 Live workers start with a fresh temporary cache, including after restart.
 Logical replay uses the same temporary device setup and
 disconnects it for the final cold verification. Its summary includes the

@@ -375,6 +375,8 @@ async fn cancelled_drain_skips_seeding_until_the_same_marker_completes() -> Resu
 #[tokio::test]
 async fn shared_default_device_isolates_catalogs_and_writes_to_disk() -> Result<()> {
     let config: CacheConfig = serde_json::from_str("{}")?;
+    assert_eq!(config.disk_bytes, 128 * 1024 * 1024);
+    assert_eq!(config.reservation()?, 2_621_440);
     let shared = config.open_with_capacity(None, None).await?;
     let a = shared.scoped("a".into());
     let b = shared.scoped("b".into());

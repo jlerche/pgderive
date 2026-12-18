@@ -27,7 +27,7 @@ pub struct CacheConfig {
 }
 impl Default for CacheConfig {
     fn default() -> Self {
-        Self { directory: None, memory_bytes: 1024 * 1024, disk_bytes: 64 * 1024 * 1024 }
+        Self { directory: None, memory_bytes: 1024 * 1024, disk_bytes: 128 * 1024 * 1024 }
     }
 }
 /// Foyer memory/disk cache of immutable encoded blocks, never authoritative state.

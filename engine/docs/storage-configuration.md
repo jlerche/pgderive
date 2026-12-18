@@ -134,7 +134,7 @@ complete before its root PUT. All root PUTs precede PostgreSQL publication.
 Acknowledgement waits for checkpoint-covered durable progress.
 
 Workers enable Foyer by default. Each tenant in a worker process gets a
-1 MiB weighted memory tier and 64 MiB of disk for encoded immutable blocks
+1 MiB weighted memory tier and 128 MiB of disk for encoded immutable blocks
 and index frames. Queries share the device and write queue within that tenant.
 Keys include the durable catalog ID. Separate processes use separate devices.
 
@@ -148,7 +148,7 @@ across restarts, configure a dedicated path on the same worker host.
 [encoded_cache]
 directory = "/var/cache/pgderive/my-tenant"
 memory_bytes = 1048576
-disk_bytes = 67108864
+disk_bytes = 134217728
 ```
 
 Each field is optional. An override applies to the entire tenant in that worker
